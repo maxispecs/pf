@@ -13,19 +13,19 @@ It is the first extension of the **pulpfixer suite**: the extensions that go wit
 | Package | Ships | What |
 |---------|-------|------|
 | `@pulpfixer/ext-bg-tone` | on its own, never pinned by core | One `bg-tone.vsix` (extension id `local.bg-tone`) |
-| `@pulpfixer/preset-suite` | on its own, never pinned by core | `preset.json` listing the extension packages of the suite |
+| `@pulpfixer/suite` | on its own, never pinned by core | `suite.json` listing the suite's features; the `cursor` feature names the extension packages |
 
 ## Install and update
 
 ```bash
-pf sys apply suite            # the Cursor standard, then the suite extensions Cursor lacks (older ones are updated)
-pf sys diff suite             # show what would change
+pf suite enable cursor        # the Cursor standard, then the suite extensions Cursor lacks (older ones are updated)
+pf suite enable cursor --dry-run   # show what would change
 pf sys update                 # update only the suite extensions already installed (--check, --dry-run)
 pf update                     # does the same as a step ("Cursor extensions")
 pf rp                         # offers the install for a repo that is set up for pf
 ```
 
-pf fetches the latest `@pulpfixer/preset-suite` and each extension package it lists from the registry into `~/.pf/sys/presets`, compares the version in the package with what `cursor --list-extensions --show-versions` reports, and runs `cursor --install-extension <file>.vsix --force`. A newer installed version is left alone. `pf update` never installs a missing extension (that is `pf sys apply suite` or the question in `pf rp`), it only updates the ones you have. Reload the Cursor window afterwards.
+pf fetches the latest `@pulpfixer/suite` and each extension package its `cursor` feature lists from the registry into `~/.pf/sys/presets`, compares the version in the package with what `cursor --list-extensions --show-versions` reports, and runs `cursor --install-extension <file>.vsix --force`. A newer installed version is left alone. `pf update` never installs a missing extension (that is `pf suite enable cursor` or the question in `pf rp`), it only updates the ones you have. Reload the Cursor window afterwards.
 
 ## Settings live in the repo
 
@@ -53,7 +53,7 @@ The colors the extension derives from these values (`workbench.colorCustomizatio
 
 ## Versions
 
-In a repo with a `versions.json` (kept by the `ver` skill, `pf ver`), Source Control gets a **Versions** view under Repo Identity. It lists the stack and every package with its version and two `[+]` buttons, like `pf v`: the one before the version bumps **major**, the one after it bumps **minor**. Hover a button to see the result (for example `minor 1.2 -> 1.3, stack 3.23 -> 3.24`).
+In a repo with a `versions.json` (kept by the `ver` skill, `pf ver`), Source Control gets a **Versions** view under Repo Identity. It lists the stack and every package with its version and two `[+]` buttons, like `pf v`: the one before the version bumps **major**, the one after it bumps **minor**. Hover a button to see the result (for example `minor 1.2 -> 1.3, stack 3.23 -> 3.24`). Packages the repo features (`pf ver feature <package>`, the `featured` array of `versions.json`) are listed first, right after the stack, in the order they were featured and with bold names; the rest follow alphabetically. Each package row has a star at its left: click it to feature or unfeature the package (the same as `pf ver feature` / `unfeature`: it only edits the `featured` array, no version changes, and a newly featured package goes last among the featured). The star is filled for featured packages and appears faintly when you hover an unfeatured row. Names are right-aligned against the buttons, the folder a package is stored in (`packages/`, `apps/`, ...) is left out, so each row shows just the package's own name (two packages with the same name keep enough of their path to be told apart; the tooltip has the full path), and a name that is still too long loses its left part, not the end.
 
 A package bump also raises the stack minor, but only **once until the next commit**. The stack counts as already bumped when its version differs from the one in `HEAD:versions.json` (or `HEAD` has no `versions.json`), so a bump made in a terminal counts too, and any commit starts over. A click on the stack's own `[+]` always bumps the stack. Without git the stack is raised on every package bump.
 
@@ -93,4 +93,4 @@ Safety: the page only sends an action id; the extension looks it up in pf's list
 
 `packages/ext-bg-tone` has two manifests: `package.json` is the npm package (its version is the one `pnpm ver` bumps) and `extension/package.json` is the VS Code manifest. `pnpm --filter @pulpfixer/ext-bg-tone package` builds `bg-tone.vsix`, stamping the npm version into the extension manifest. The npm package's `pf.extension` block (`{ "id", "vsix" }`) tells `pf sys` which extension the file is and which file to install; the file name must be plain, inside the package.
 
-Change the extension, then `pnpm ver bump packages/ext-bg-tone minor` and publish. Core is not bumped along. The next `pf update` installs the new version into Cursor. A new suite extension is another `packages/ext-<name>` package with a `pf.extension` block, listed in `packages/preset-suite/preset.json` `packages` and in `ORDER` in `scripts/release.mjs`.
+Change the extension, then `pnpm ver bump packages/ext-bg-tone minor` and publish. Core is not bumped along. The next `pf update` installs the new version into Cursor. A new suite extension is another `packages/ext-<name>` package with a `pf.extension` block, listed in the `cursor` feature's `packages` in `packages/suite/suite.json` and in `ORDER` in `scripts/release.mjs`.

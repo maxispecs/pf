@@ -32,6 +32,8 @@ export interface VersionsFile {
 	data: Record<string, unknown> & { stack: Entry; packages: Record<string, Entry> };
 	stack: Entry;
 	packages: Record<string, Entry>;
+	/** The `featured` array (the ver CLI's `feature`): package paths to list first, in order. Unknown paths are skipped. */
+	featured: string[];
 }
 
 const has = (object: object, key: string): boolean => Object.prototype.hasOwnProperty.call(object, key);
@@ -68,7 +70,13 @@ export function parseVersionsFile(text: string | null): VersionsFile | undefined
 		}
 	}
 	data.packages = rawPackages;
-	return { data: data as VersionsFile['data'], stack: data.stack, packages: data.packages as Record<string, Entry> };
+	// A malformed `featured` is the CLI's error to report; here it only means nothing is featured (and it is kept on write).
+	const rawFeatured = data.featured;
+	const featured =
+		Array.isArray(rawFeatured) && rawFeatured.every(x => typeof x === 'string')
+			? rawFeatured.filter((x, i) => rawFeatured.indexOf(x) === i && has(rawPackages, x))
+			: [];
+	return { data: data as VersionsFile['data'], stack: data.stack, packages: data.packages as Record<string, Entry>, featured };
 }
 
 /** `major.minor` after a bump: major gives `X+1.0`, minor gives `X.Y+1`. */
@@ -161,6 +169,52 @@ export function planBump(
 	return { ok: true, text: `${JSON.stringify({ ...data, packages }, null, 2)}\n`, changes };
 }
 
+export type FeaturePlan = { ok: true; text: string; changed: boolean } | { ok: false; reason: string };
+
+/**
+ * The new file text after featuring (`on`) or unfeaturing a package, like the CLI's `feature` / `unfeature`:
+ * a featured package is appended to the `featured` array (so it lists last among the featured), an unfeatured
+ * one is removed, and the array sits right after `stack` and is left out when empty. No version changes. The
+ * stack cannot be featured. Entries for packages that no longer exist are kept (the CLI warns about them).
+ */
+export function planFeature(text: string | null, target: unknown, on: unknown): FeaturePlan {
+	const file = parseVersionsFile(text);
+	if (!file) {
+		return { ok: false, reason: 'versions.json is missing or not a valid ver file' };
+	}
+	if (typeof on !== 'boolean') {
+		return { ok: false, reason: 'featuring needs a yes or no' };
+	}
+	if (typeof target !== 'string' || target === STACK_TARGET || !has(file.packages, target)) {
+		return { ok: false, reason: 'unknown package' };
+	}
+	const raw = file.data.featured;
+	if (raw !== undefined && (!Array.isArray(raw) || !raw.every(x => typeof x === 'string'))) {
+		return { ok: false, reason: 'the "featured" key of versions.json is not a list of package paths (fix it with the ver CLI)' };
+	}
+	const list: string[] = raw === undefined ? [] : [...(raw as string[])];
+	const at = list.indexOf(target);
+	if (on && at < 0) {
+		list.push(target);
+	} else if (!on && at >= 0) {
+		list.splice(at, 1);
+	} else {
+		return { ok: true, text: text as string, changed: false };
+	}
+	const packages = Object.fromEntries(Object.entries(file.data.packages).sort(([a], [b]) => a.localeCompare(b)));
+	const out: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(file.data)) {
+		if (key === 'featured') {
+			continue;
+		}
+		out[key] = key === 'packages' ? packages : value;
+		if (key === 'stack' && list.length > 0) {
+			out.featured = list;
+		}
+	}
+	return { ok: true, text: `${JSON.stringify(out, null, 2)}\n`, changed: true };
+}
+
 /**
  * Whether the stack was already bumped since the last commit: `HEAD` has no valid `versions.json`, or its
  * stack version differs from the working copy's. That also counts a bump made from a terminal.
@@ -190,10 +244,12 @@ export function previewBump(file: VersionsFile, target: string, part: VersionPar
 export interface VersionRow {
 	/** `stack` or the package path: what a click sends back. */
 	target: string;
-	/** Shown name: the package path without the folder every package shares (usually `packages/`). */
+	/** Shown name: the package's own folder name, without the folder it is stored in (see `shortLabels`). */
 	label: string;
 	version: string;
 	since: string;
+	/** A featured package (listed first, name in bold). */
+	featured: boolean;
 	tips: { major: string; minor: string };
 }
 
@@ -208,13 +264,37 @@ export interface VersionsState {
 
 export const NO_VERSIONS: VersionsState = { rows: [], canBump: false, stackDone: false, hint: '' };
 
-/** The leading folder every package path shares (`packages/`), '' when they differ or there is a single level. */
-function sharedFolder(paths: string[]): string {
-	if (paths.length === 0) {
-		return '';
+/**
+ * Short names for package paths: the folder a package is stored in (`packages/`, `apps/`, ...) is redundant, so
+ * each name is its last path segment. Only when two packages would end up with the same name (`apps/web` and
+ * `libs/web`) do they keep as many trailing segments as it takes to tell them apart.
+ */
+export function shortLabels(paths: string[]): Map<string, string> {
+	const parts = new Map(paths.map(p => [p, p.split('/').filter(Boolean)] as const));
+	const take = new Map<string, number>(paths.map(p => [p, 1]));
+	const label = (p: string) => (parts.get(p) as string[]).slice(-(take.get(p) as number)).join('/') || p;
+	for (let round = 0; round < 32; round++) {
+		const byLabel = new Map<string, string[]>();
+		for (const p of paths) {
+			byLabel.set(label(p), [...(byLabel.get(label(p)) ?? []), p]);
+		}
+		let grew = false;
+		for (const group of byLabel.values()) {
+			if (group.length < 2) {
+				continue;
+			}
+			for (const p of group) {
+				if ((take.get(p) as number) < (parts.get(p) as string[]).length) {
+					take.set(p, (take.get(p) as number) + 1);
+					grew = true;
+				}
+			}
+		}
+		if (!grew) {
+			break;
+		}
 	}
-	const first = paths[0].split('/')[0];
-	return paths.every(p => p.includes('/') && p.split('/')[0] === first) ? `${first}/` : '';
+	return new Map(paths.map(p => [p, label(p)] as const));
 }
 
 export function versionsState(
@@ -224,20 +304,28 @@ export function versionsState(
 	if (!file) {
 		return NO_VERSIONS;
 	}
-	const row = (target: string, label: string, entry: Entry): VersionRow => ({
+	const row = (target: string, label: string, entry: Entry, featured = false): VersionRow => ({
 		target,
 		label,
 		version: entry.version,
 		since: typeof entry.since === 'string' ? entry.since : '',
+		featured,
 		tips: {
 			major: previewBump(file, target, 'major', options.stackDone),
 			minor: previewBump(file, target, 'minor', options.stackDone),
 		},
 	});
-	const paths = Object.keys(file.packages).sort((a, b) => a.localeCompare(b));
-	const shared = sharedFolder(paths);
+	// Featured packages first, in the order they were featured (as the CLI lists them); the rest alphabetically.
+	const rest = Object.keys(file.packages)
+		.filter(p => !file.featured.includes(p))
+		.sort((a, b) => a.localeCompare(b));
+	const labels = shortLabels([...file.featured, ...rest]);
 	return {
-		rows: [row(STACK_TARGET, STACK_TARGET, file.stack), ...paths.map(p => row(p, p.slice(shared.length), file.packages[p]))],
+		rows: [
+			row(STACK_TARGET, STACK_TARGET, file.stack),
+			...file.featured.map(p => row(p, labels.get(p) ?? p, file.packages[p], true)),
+			...rest.map(p => row(p, labels.get(p) ?? p, file.packages[p])),
+		],
 		canBump: options.canBump,
 		stackDone: options.stackDone,
 		hint: options.hint ?? '',
@@ -253,10 +341,12 @@ export function parseVersionsState(raw: unknown): VersionsState {
 	if (!Array.isArray(s.rows)) {
 		return NO_VERSIONS;
 	}
-	const rows = s.rows.filter(
-		(r): r is VersionRow =>
-			!!r && typeof r.target === 'string' && typeof r.label === 'string' && typeof r.version === 'string' && typeof r.since === 'string' &&
-			!!r.tips && typeof r.tips.major === 'string' && typeof r.tips.minor === 'string',
-	);
+	const rows = s.rows
+		.filter(
+			(r): r is VersionRow =>
+				!!r && typeof r.target === 'string' && typeof r.label === 'string' && typeof r.version === 'string' && typeof r.since === 'string' &&
+				!!r.tips && typeof r.tips.major === 'string' && typeof r.tips.minor === 'string',
+		)
+		.map(r => ({ ...r, featured: r.featured === true }));
 	return { rows, canBump: s.canBump === true, stackDone: s.stackDone === true, hint: typeof s.hint === 'string' ? s.hint : '' };
 }
