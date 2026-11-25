@@ -55,6 +55,7 @@ Afterwards, `pf doctor` checks the machine and `pf rp` (in a repo) hooks pf's he
 | `packages/plugin-db` | `@pulpfixer/plugin-db` | database plugin (`pf db`, query helpers, the `db` IO adapter, the built-in SQLite driver); drivers `packages/db-postgres`, `db-mysql`, `db-dynamodb` are separate plugins |
 | `packages/plugin-io` | `@pulpfixer/plugin-io` | IO plugin (`pf io`): IO adapters and pipes (`@pulpfixer/pipe-<name>` packages, `definePipes`, the chain helpers) |
 | `packages/plugin-csv` | `@pulpfixer/plugin-csv` | CSV plugin (`pf csv`, the `csv` IO adapter) |
+| `packages/plugin-json` | `@pulpfixer/plugin-json` | JSON plugin (the `json` IO adapter: an array of objects, or JSON Lines) |
 | `packages/plugin-pdf` | `@pulpfixer/plugin-pdf` | PDF plugin (`pf pdf`, the `pdf` IO adapter: extract text and data, write PDFs from layout templates) |
 | `packages/pulpfixer` | `pulpfixer` | the `pf` binary: dispatch, built-in commands, agent, host mode, skills |
 | `packages/docs` | `@pulpfixer/docs` | the documentation site (Nextra); private, never published |

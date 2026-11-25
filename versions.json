@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "3.47",
+    "version": "3.48",
     "since": "2026-11-25"
   },
   "featured": [
@@ -26,7 +26,7 @@
       "type": "node"
     },
     "packages/docs": {
-      "version": "2.24",
+      "version": "2.25",
       "since": "2026-11-25",
       "type": "node"
     },
@@ -65,6 +65,11 @@
       "since": "2026-11-20",
       "type": "node"
     },
+    "packages/plugin-json": {
+      "version": "1.0",
+      "since": "2026-11-25",
+      "type": "node"
+    },
     "packages/plugin-pdf": {
       "version": "1.0",
       "since": "2026-11-20",
@@ -91,7 +96,7 @@
       "type": "node"
     },
     "packages/pulpfixer": {
-      "version": "7.16",
+      "version": "7.17",
       "since": "2026-11-25",
       "type": "node"
     },

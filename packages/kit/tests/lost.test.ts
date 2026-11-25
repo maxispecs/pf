@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LOST_HEIGHT, LOST_MIN_ROWS, LOST_WIDTH, lostFits, renderLost, trueColor, xterm256 } from '../src/ui/lost.js';
+import { LOST_HEIGHT, LOST_MIN_ROWS, LOST_WIDTH, halfBlocks, lostFits, renderLost, trueColor, xterm256 } from '../src/ui/lost.js';
 import { palette, stripAnsi, type Palette } from '../src/ui/palette.js';
-import { TRAVOLTA_BG, TRAVOLTA_CHARS, TRAVOLTA_DOTS, TRAVOLTA_FG } from '../src/ui/travolta-art.js';
+import { TRAVOLTA_BG, TRAVOLTA_CHARS, TRAVOLTA_DOTS, TRAVOLTA_FG, TRAVOLTA_HALF_CHARS } from '../src/ui/travolta-art.js';
 
 const withColor = (on: boolean): Palette => ({ ...palette(process.stderr), on });
 
@@ -22,15 +22,27 @@ test('travolta is braille dots without color and a colored picture with it', () 
   assert.ok(plain.includes(TRAVOLTA_DOTS[8]!));
   assert.equal(plain.split('\n').length, LOST_HEIGHT);
 
+  // The third argument pins the block style: left to itself it follows TERM_PROGRAM, so this test would fail in Apple Terminal.
   for (const full of [true, false]) {
-    const rows = renderLost(withColor(true), full).split('\n').slice(1);
+    const rows = renderLost(withColor(true), full, false).split('\n').slice(1);
     assert.equal(rows.length, TRAVOLTA_CHARS.length);
     rows.forEach((row, i) => {
       assert.equal(stripAnsi(row), '  ' + TRAVOLTA_CHARS[i]);
       assert.ok(row.endsWith('\x1b[0m'), 'every row resets its colors');
     });
-    assert.equal(renderLost(withColor(true), full).includes(';2;'), full, 'true color only when asked for');
+    assert.equal(renderLost(withColor(true), full, false).includes(';2;'), full, 'true color only when asked for');
   }
+});
+
+test('the flat style draws the half-block picture, and the environment picks the style', () => {
+  const rows = renderLost(withColor(true), true, true).split('\n').slice(1);
+  assert.equal(rows.length, TRAVOLTA_HALF_CHARS.length);
+  rows.forEach((row, i) => assert.equal(stripAnsi(row), '  ' + TRAVOLTA_HALF_CHARS[i]));
+  assert.equal(halfBlocks({}), false);
+  assert.equal(halfBlocks({ TERM_PROGRAM: 'Apple_Terminal' }), true, 'Apple Terminal draws block characters unevenly');
+  assert.equal(halfBlocks({ TERM_PROGRAM: 'iTerm.app' }), false);
+  assert.equal(halfBlocks({ TERM_PROGRAM: 'Apple_Terminal', PF_TRAVOLTA_BLOCKS: 'quadrant' }), false, 'the override wins');
+  assert.equal(halfBlocks({ PF_TRAVOLTA_BLOCKS: 'half' }), true);
 });
 
 test('colors map to true color or the nearest xterm-256 color', () => {
