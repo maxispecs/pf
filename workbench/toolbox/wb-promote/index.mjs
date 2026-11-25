@@ -1,6 +1,6 @@
 // Make a scratch tool permanent.
 // With nothing given and a terminal (the menu), it asks which tool, where it goes and what it does.
-//   pf wb-promote <name> "<description>" [--dry-run]         move it to tools/ and register it with pf
+//   pf wb-promote <name> "<description>" [--dry-run]         move it to toolbox/ and register it with pf
 //   pf wb-promote <name> --repo ["<description>"] [--dry-run] [--no-git] [--no-repo]
 //                                                            make it a repo of its own in the suite's repos folder
 import { spawnSync } from 'node:child_process';
@@ -32,7 +32,7 @@ if (!name && canAsk()) {
   name = tools.length === 1 ? tools[0] : await choose('Which scratch tool?', tools);
   if (name === null) process.exit(130);
   const where = await choose(`Where does "${name}" go?`, [
-    { value: 'tools', label: 'tools/ here, registered as a pf command' },
+    { value: 'toolbox', label: 'toolbox/ here, registered as a pf command' },
     { value: 'repo', label: 'a repo of its own in the repos folder' },
   ]);
   if (where === null) process.exit(130);
@@ -89,30 +89,30 @@ async function promoteToRepo() {
   console.log(`\nNext:\n  cd ${shown(kit, plan.target)}\n  pnpm install\n  pf ${name}`);
 }
 
-function promoteToTools() {
+function promoteToToolbox() {
   const from = path.join(ROOT, 'scratch', name);
-  const to = path.join(ROOT, 'tools', name);
+  const to = path.join(ROOT, 'toolbox', name);
   if (!fs.existsSync(path.join(from, 'index.mjs'))) throw new Error(`scratch/${name}/index.mjs not found (a tool is a folder with an index.mjs)`);
-  if (fs.existsSync(to)) throw new Error(`tools/${name} already exists`);
+  if (fs.existsSync(to)) throw new Error(`toolbox/${name} already exists`);
 
   const manifestPath = path.join(ROOT, 'pulpfixer.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   manifest.commands ??= {};
   if (manifest.commands[name]) throw new Error(`pulpfixer.json already has a command "${name}"`);
-  manifest.commands[name] = { run: `node tools/${name}/index.mjs`, description, group: 'Tools' };
+  manifest.commands[name] = { run: `node toolbox/${name}/index.mjs`, description, group: 'Toolbox' };
 
-  if (dry) console.log(`would move scratch/${name} to tools/${name} and register "pf ${name}": ${description}`);
+  if (dry) console.log(`would move scratch/${name} to toolbox/${name} and register "pf ${name}": ${description}`);
   else {
     fs.renameSync(from, to);
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
-    console.log(`moved to tools/${name}; registered as: pf ${name}\nIt is now tracked by git (see README to exclude it). Its files stay in files/${name}.`);
+    console.log(`moved to toolbox/${name}; registered as: pf ${name}\nIt is now tracked by git (see README to exclude it). Its files stay in files/${name}.`);
   }
 }
 
 try {
   checkName(name);
   if (repoMode) await promoteToRepo();
-  else promoteToTools();
+  else promoteToToolbox();
 } catch (e) {
   console.error(e.message);
   process.exit(1);
