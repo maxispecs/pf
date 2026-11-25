@@ -51,7 +51,7 @@
 	 * state is unchanged, so the periodic refresh does not rebuild buttons under the pointer.
 	 */
 	function render(versions, post, inCard) {
-		const v = versions && Array.isArray(versions.rows) ? versions : { rows: [], canBump: false, stackDone: false, hint: '' };
+		const v = versions && Array.isArray(versions.rows) ? versions : { rows: [], pending: null, canBump: false, stackDone: false, hint: '' };
 		const next = JSON.stringify([v, !!inCard]);
 		if (next === key) {
 			return element;
@@ -65,12 +65,24 @@
 		if (inCard) {
 			section.append(h('div', 'versions-title', 'Versions'));
 		}
+		// Shown at the top while a bump waits for a commit (versions.json differs from HEAD). No payload leaves
+		// the page: the extension works out the files and the message itself and commits without asking.
+		if (v.pending && typeof v.pending.message === 'string') {
+			const commit = h('button', 'ver-commit');
+			commit.type = 'button';
+			commit.title = v.canBump ? v.pending.message : v.pending.message + ' (trust this workspace to commit versions)';
+			commit.setAttribute('aria-label', 'Commit versions: ' + v.pending.message);
+			commit.disabled = !v.canBump;
+			commit.append(h('span', 'codicon codicon-git-commit'), h('span', undefined, 'Commit versions'));
+			commit.addEventListener('click', () => post({ type: 'commitVersions' }));
+			section.append(commit);
+		}
 		const list = h('div', 'versions-list');
 		list.setAttribute('role', 'list');
 		for (const row of v.rows) {
 			const el = h('div', 'ver-row' + (row.target === 'stack' ? ' ver-stack' : '') + (row.featured ? ' ver-featured' : ''));
 			el.setAttribute('role', 'listitem');
-			// Right-aligned and cut from the left (see .ver-name): the end of a path is the name that matters.
+			// Left-aligned and cut from the left (see .ver-name): the end of a path is the name that matters.
 			const name = h('span', 'ver-name');
 			name.append(h('bdi', undefined, row.label));
 			name.title = row.target + (row.featured ? ' (featured)' : '') + (row.since ? ' (since ' + row.since + ')' : '');

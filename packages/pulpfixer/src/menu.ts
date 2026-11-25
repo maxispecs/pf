@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { defaultMeta } from './actionmeta.js';
 import { findCheckout, runDevCycle } from './devcycle.js';
@@ -22,6 +23,7 @@ import { updateCommand } from './commands/update.js';
 import { pluginCommand } from './commands/plugin.js';
 import { profileCommand } from './commands/profile.js';
 import { repoCommand } from './commands/repo.js';
+import { newCommand } from './commands/new.js';
 import { templateCommand } from './commands/template.js';
 import { verCommand } from './commands/ver.js';
 import { versionsCommand } from './commands/versions.js';
@@ -34,7 +36,7 @@ import { candidates } from '@pulpfixer/kit/detect/resolve';
 import type { Task } from '@pulpfixer/kit/detect/stacks';
 import { formatCmd, runCmd, shellCmd, withArgs } from '@pulpfixer/kit/exec';
 import { findVersionsRoot } from './commands/ver.js';
-import { lastMenuChoice, rememberMenuChoice } from '@pulpfixer/kit/config';
+import { lastMenuChoice, loadRepoConfig, rememberMenuChoice } from '@pulpfixer/kit/config';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { pick } from '@pulpfixer/kit/ui/picker';
 import { h2, termLine } from '@pulpfixer/kit/ui/text';
@@ -69,6 +71,54 @@ export function runCustom(ctx: Context, name: string, args: string[]): Promise<n
   return runCmd(withArgs(shellCmd(cfg.run, path.resolve(root, cfg.cwd ?? '.')), args), { base: root });
 }
 
+/** The workbench tools shown first in its submenu; the others follow in file order. */
+const WORKBENCH_ORDER = ['wb-new', 'wb-promote', 'ddb-check'];
+
+/**
+ * In the pulpfixer checkout's root: one `workbench` entry (Agent group, next to `agent` and
+ * `troubleshoot`) that opens a submenu of the tools registered in `workbench/pulpfixer.json`.
+ * They run from `workbench/` (the folder pf would read them from), so `cli` says how to run the
+ * same thing from a shell. The tools ask for missing inputs themselves when there is a terminal.
+ */
+export function workbenchEntries(ctx: Context): Entry[] {
+  if (!ctx.repo) return [];
+  const checkout = findCheckout(ctx.repo.root);
+  if (!checkout || checkout !== path.resolve(ctx.repo.root)) return [];
+  const dir = path.join(checkout, 'workbench');
+  if (!fs.existsSync(dir)) return [];
+  const rank = (n: string) => {
+    const i = WORKBENCH_ORDER.indexOf(n);
+    return i === -1 ? WORKBENCH_ORDER.length : i;
+  };
+  const tools = Object.entries(loadRepoConfig(dir).commands)
+    .map(([name, cfg], i) => ({ name, cfg, i }))
+    .sort((a, b) => rank(a.name) - rank(b.name) || a.i - b.i);
+  if (!tools.length) return [];
+  const sub: Entry[] = tools.map(({ name, cfg }) => ({
+    name,
+    summary: cfg.description ?? cfg.run,
+    group: 'Workbench',
+    cli: `(cd workbench && pf ${name})`,
+    run: () => runCmd(shellCmd(cfg.run, path.resolve(dir, cfg.cwd ?? '.')), { base: dir }),
+  }));
+  return [
+    {
+      name: 'workbench',
+      summary: 'Ad-hoc and repeatable tools (new, promote, ddb-check)',
+      group: 'Agent',
+      detail: `${sub.length} tool${sub.length === 1 ? '' : 's'}`,
+      cli: '(cd workbench && pf)',
+      run: () =>
+        runMenu(ctx, {
+          entries: sub,
+          title: 'Workbench. What do you want to do?',
+          heading: 'workbench',
+          historyKey: `workbench:${checkout}`,
+        }),
+    },
+  ];
+}
+
 function groupRank(g: string): number {
   const i = (GROUPS as readonly string[]).indexOf(g);
   return i === -1 ? GROUPS.indexOf('Tools') - 0.5 : i; // custom groups sit between Docs & deploy and Tools
@@ -98,6 +148,7 @@ export function entriesFor(ctx: Context): Entry[] {
   if (ctx.repo) {
     entries.push(agentEntry(ctx));
     entries.push(tool(troubleshootCommand, 'Agent', profileDetail(ctx)));
+    entries.push(...workbenchEntries(ctx));
     for (const t of TASK_COMMANDS) {
       const list = candidates(t.name as Task, ctx);
       if (list.length === 0) continue;
@@ -241,6 +292,7 @@ export function entriesFor(ctx: Context): Entry[] {
     const localCli = localCliFor(ctx);
     if (localCli) fromRepo.push({ ...tool(toolsCommand, 'Tools', `${localCli.commands.length} in ${localCli.entry}`), ...action('tools', ['tools']) });
     entries.push(tool(skillCommand, 'Tools'));
+    entries.push(tool(newCommand, 'Tools'));
     entries.push(tool(pluginCommand, 'Tools'));
     entries.push(tool(versionsCommand, 'Tools'));
     entries.push(tool(repoCommand, 'Tools'));
@@ -253,6 +305,7 @@ export function entriesFor(ctx: Context): Entry[] {
     entries.push(agentEntry(ctx));
     entries.push({ ...tool(skillCommand, 'Tools'), name: 'skill', summary: 'Run a skill' });
     entries.push(tool(pluginCommand, 'Tools'));
+    entries.push(tool(newCommand, 'Tools'));
     entries.push(tool(templateCommand, 'Tools'));
     entries.push(tool(versionsCommand, 'Tools'));
     entries.push(tool(profileCommand, 'Tools', profileDetail(ctx)));
