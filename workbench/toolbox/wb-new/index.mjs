@@ -8,7 +8,7 @@ import { ask, canAsk } from '../../lib/prompt.mjs';
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const dry = process.argv.includes('--dry-run');
-const taken = (n) => fs.existsSync(path.join(ROOT, 'scratch', n)) || fs.existsSync(path.join(ROOT, 'tools', n));
+const taken = (n) => fs.existsSync(path.join(ROOT, 'scratch', n)) || fs.existsSync(path.join(ROOT, 'toolbox', n));
 let name = args[0];
 if (!name && canAsk()) {
   name = await ask('Name of the new tool', {
@@ -19,7 +19,7 @@ if (!name && canAsk()) {
       } catch (e) {
         return e.message;
       }
-      return taken(v) ? `"${v}" already exists (scratch/ or tools/)` : undefined;
+      return taken(v) ? `"${v}" already exists (scratch/ or toolbox/)` : undefined;
     },
   });
   if (name === null) process.exit(130);
@@ -29,7 +29,7 @@ if (!name) (console.error('usage: pf wb-new <name> [--dry-run]'), process.exit(2
 try {
   checkName(name);
   const dir = path.join(ROOT, 'scratch', name);
-  if (taken(name)) throw new Error(`"${name}" already exists (scratch/ or tools/)`);
+  if (taken(name)) throw new Error(`"${name}" already exists (scratch/ or toolbox/)`);
   const file = path.join(dir, 'index.mjs');
   const body = `// ${name}: what this tool does, in one line.   node scratch/${name}/index.mjs [--live]
 // Simulates unless --live. Inputs go in files/${name}/in, outputs come out in files/${name}/out (git never sees files/).

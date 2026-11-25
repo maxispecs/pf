@@ -12,5 +12,5 @@ node_modules/
 .DS_Store
 
 # To keep ALL permanent tools out of git too, uncomment the next line.
-# (Files git already tracks stay tracked: also run  git rm -r --cached tools )
-# tools/
+# (Files git already tracks stay tracked: also run  git rm -r --cached toolbox )
+# toolbox/

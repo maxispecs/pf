@@ -6,6 +6,7 @@ import { criPlugin } from '@pulpfixer/plugin-cri';
 import { csvPlugin } from '@pulpfixer/plugin-csv';
 import { dbPlugin } from '@pulpfixer/plugin-db';
 import { ioPlugin } from '@pulpfixer/plugin-io';
+import { jsonPlugin } from '@pulpfixer/plugin-json';
 import { pdfPlugin } from '@pulpfixer/plugin-pdf';
 import { systemPlugin } from '@pulpfixer/plugin-system';
 import { yubikeyPlugin } from '@pulpfixer/plugin-yubikey';
@@ -14,7 +15,7 @@ import { TOOLS } from '../agent/tools.js';
 import { loadedPlugins } from './loader.js';
 
 /** Plugins that ship inside pf. A new one is one import and one line here. */
-export const BUILTIN_PLUGINS: Plugin[] = [awsPlugin, criPlugin, yubikeyPlugin, systemPlugin, dbPlugin, ioPlugin, csvPlugin, pdfPlugin];
+export const BUILTIN_PLUGINS: Plugin[] = [awsPlugin, criPlugin, yubikeyPlugin, systemPlugin, dbPlugin, ioPlugin, csvPlugin, jsonPlugin, pdfPlugin];
 
 /** Built-in plugins, then the ones installed from the registry (loaded at startup). */
 export function activePlugins(): Plugin[] {
