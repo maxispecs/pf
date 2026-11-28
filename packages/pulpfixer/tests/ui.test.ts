@@ -31,6 +31,15 @@ test('banner always carries the version', () => {
   assert.equal(renderBanner({ version: '2.1.0', repo: 'web', stacks: ['Node (pnpm)'] }, off), 'pf v2.1  ·  web  Node (pnpm)');
 });
 
+test('banner shows the stack version when the build has one', () => {
+  assert.equal(renderBanner({ version: '7.23.0', stack: '12.4.0' }, off), 'pf v7.23 (stack v12.4)');
+  assert.equal(renderBanner({ version: '7.23.0', stack: null }, off), 'pf v7.23');
+  assert.equal(
+    renderBanner({ version: '7.23.0', stack: '12.4.0', repo: 'web' }, off),
+    'pf v7.23 (stack v12.4)  ·  web',
+  );
+});
+
 test('banner hints at a newer version only when there is one', () => {
   assert.match(renderBanner({ version: '2.0.0', latest: '2.1.0' }, off), /v2\.1 available, run pf update/);
   assert.doesNotMatch(renderBanner({ version: '2.1.0', latest: '2.1.0' }, off), /available/);

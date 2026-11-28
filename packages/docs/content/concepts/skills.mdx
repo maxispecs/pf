@@ -58,7 +58,7 @@ pf runs their helper files itself (`pf ver`, `pf repo`, the agent's version tool
 
 `pf update` also:
 
-- removes an old registry install of `ver` or `pnpm` from `~/.pf/skills` (they used to come from `@pf-skills/ver` and `@pf-skills/pnpm`; a symlinked checkout or a hand-made folder is left alone and reported, because it would win over the skill pf ships);
+- removes an old registry install of `ver` or `pnpm` from `~/.pf/skills` (they used to come from `@pf-skills/ver` and `@pf-skills/pnpm`; a symlink named `ver` or `pnpm` there and the `ver.rev<N>.bak` backups of those packages go too, because they would win over or shadow the skill pf ships; only the link is removed, never the checkout it points to, and a hand-made folder is left alone and reported);
 - inside a repo, refreshes the repo's own copies from the pf that is running: `scripts/version.mjs` (when its revision is older; a newer one is kept) and `scripts/tasks.mjs` (only a copy that is already the pnpm helper).
 
 It never installs a helper into a repo (that is `pf repo`), never commits, and `--check` and `--dry-run` only report.

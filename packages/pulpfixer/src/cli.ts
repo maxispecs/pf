@@ -17,7 +17,7 @@ import { loadOwnPackage, shouldLoadOwn } from './plugins/own.js';
 import { installDbDriver } from './plugins/manage.js';
 import { setDbDriverInstaller } from '@pulpfixer/kit/db';
 import { cachedLatest, refreshInBackground } from './update/check.js';
-import { version } from '@pulpfixer/kit/version';
+import { buildStack, version } from '@pulpfixer/kit/version';
 
 const NO_UPDATE_CHECK = new Set(['update', 'setup', 'uninstall', 'doctor', 'mcp']);
 
@@ -91,6 +91,7 @@ export async function main(argv: string[]): Promise<number> {
   printBanner(
     {
       version: ctx.version,
+      ...(buildStack() ? { stack: buildStack()! } : {}),
       ...(local ? { local: true } : {}),
       ...(ctx.repo ? { repo: ctx.repo.name, stacks: ctx.stacks.map((s) => s.label) } : {}),
       ...(cachedLatest() ? { latest: cachedLatest()! } : {}),

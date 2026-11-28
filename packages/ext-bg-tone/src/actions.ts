@@ -200,6 +200,19 @@ export function commandLine(pf: string, argv: string[], platform: string = proce
 }
 
 /**
+ * Actions whose button click must not stop at a prompt: a click is the confirmation, so the button passes the
+ * flag that skips pf's own question. (`pf repo commit` shows the files and message, then continues.) The menu
+ * and the plain command keep asking.
+ */
+const BUTTON_FLAGS: Readonly<Record<string, string>> = { 'repo:commit': '--yes' };
+
+/** The pf arguments a button click runs: the action's argv plus its non-interactive flag, once. */
+export function buttonArgv(action: Pick<RepoAction, 'id' | 'argv'>): string[] {
+	const flag = BUTTON_FLAGS[action.id];
+	return flag && !action.argv.includes(flag) ? [...action.argv, flag] : action.argv;
+}
+
+/**
  * `current` PATH with the `extra` directories appended when missing. A GUI-launched editor has a short
  * PATH without node, and pf is a `#!/usr/bin/env node` script, so it needs the usual install places.
  */

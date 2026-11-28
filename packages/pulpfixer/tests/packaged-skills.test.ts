@@ -47,7 +47,7 @@ test('pf skill update recopies a shipped skill that is older than the one in pf,
   assert.equal(inspectPath(dest).version, packagedSkill('version')!.version);
 });
 
-test('retireStackSkills removes the old registry installs of ver and pnpm in pf\'s folder, never a symlink or a hand-made folder', () => {
+test('retireStackSkills removes the old registry installs of ver and pnpm in pf\'s folder, and their symlinks and backups, never a hand-made folder', () => {
   const pf = targetDir('pf');
   fs.mkdirSync(pf, { recursive: true });
   const mk = (name: string, pkg: string) => {
@@ -67,11 +67,19 @@ test('retireStackSkills removes the old registry installs of ver and pnpm in pf\
 
   const checkout = mkRepo({ 'ver/SKILL.md': '---\nname: ver\n---\n' });
   fs.symlinkSync(path.join(checkout, 'ver'), path.join(pf, 'ver'));
+  mk('ver.rev6.bak', '@pf-skills/ver');
+  mk('ver.rev7.bak', 'something-else');
   fs.mkdirSync(path.join(pf, 'pnpm'));
   fs.writeFileSync(path.join(pf, 'pnpm', 'SKILL.md'), '---\nname: pnpm\n---\n');
+  assert.equal(retireStackSkills({ dryRun: true }), 0);
+  assert.equal(fs.lstatSync(path.join(pf, 'ver')).isSymbolicLink(), true, 'dry run keeps the link');
   assert.equal(retireStackSkills(), 0);
-  assert.equal(fs.lstatSync(path.join(pf, 'ver')).isSymbolicLink(), true);
-  assert.ok(fs.existsSync(path.join(pf, 'pnpm', 'SKILL.md')));
+  // The link goes, what it pointed to stays.
+  assert.ok(!fs.existsSync(path.join(pf, 'ver')) && !fs.lstatSync(path.join(pf, 'ver'), { throwIfNoEntry: false }));
+  assert.ok(fs.existsSync(path.join(checkout, 'ver', 'SKILL.md')));
+  assert.ok(!fs.existsSync(path.join(pf, 'ver.rev6.bak')));
+  assert.ok(fs.existsSync(path.join(pf, 'ver.rev7.bak')), 'a backup of something else is not ours');
+  assert.ok(fs.existsSync(path.join(pf, 'pnpm', 'SKILL.md')), 'a hand-made folder stays');
 });
 
 test('discovery finds the shipped skills with the pulpfixer label, and an agent copy of the same name wins', () => {

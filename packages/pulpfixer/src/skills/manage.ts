@@ -151,22 +151,51 @@ function place(skill: RemoteSkill, targets: TargetId[], opts: { dryRun?: boolean
 /**
  * The ver and pnpm skills used to be registry installs of `@pf-skills/ver` and `@pf-skills/pnpm` in pf's own
  * folder. pf now ships both (the `version` and `pnpm` skills), and a copy in `~/.pf/skills` would shadow the
- * shipped one, so a registry install is removed. A symlink (a skills checkout) or a hand-made folder is never
- * touched; it is reported. `check` and `dryRun` only report.
+ * shipped one, so a registry install is removed. So is a symlink there (a skills checkout: only the link is
+ * unlinked, never what it points to), and the `<name>.rev<N>.bak` backups the old ver skill left next to them
+ * (only folders that carry a retired package's `package.json`). A hand-made folder is never touched; it is
+ * reported. `check` and `dryRun` only report.
  */
 export function retireStackSkills(opts: { check?: boolean; dryRun?: boolean; home?: string } = {}): number {
   const r = reporter(out());
+  const root = targetDir('pf', opts.home);
+  const only = !!(opts.check || opts.dryRun);
+  const drop = (dir: string, why: string, link = false): void => {
+    if (only) {
+      r.info(`would remove ${dir}: ${why}`);
+      return;
+    }
+    // A link is unlinked, so a skills checkout behind it is never followed or deleted.
+    if (link) fs.unlinkSync(dir);
+    else fs.rmSync(dir, { recursive: true, force: true });
+    r.ok(`removed ${dir}: ${why}`);
+  };
   for (const name of ['ver', 'pnpm']) {
-    const dir = path.join(targetDir('pf', opts.home), name);
+    const dir = path.join(root, name);
+    const shipped = `pf ships its own ${name === 'ver' ? 'version' : name} skill now`;
     const mine = inspectPath(dir);
-    if (mine.kind === 'registry' && RETIRED_SKILL_PACKAGES.includes(mine.package ?? '')) {
-      if (opts.check || opts.dryRun) r.info(`would remove ${dir}: pf ships its own ${name === 'ver' ? 'version' : name} skill now`);
-      else {
-        fs.rmSync(dir, { recursive: true, force: true });
-        r.ok(`removed ${dir}: pf ships its own ${name === 'ver' ? 'version' : name} skill now`);
+    if (mine.kind === 'registry' && RETIRED_SKILL_PACKAGES.includes(mine.package ?? '')) drop(dir, shipped);
+    else if (mine.kind === 'link') drop(dir, `a symlink pf no longer uses (${shipped}); the folder it points to is untouched`, true);
+    else if (mine.kind === 'other' && name === 'pnpm') {
+      r.info(`${dir} is a folder pf no longer uses, and it wins over the pnpm skill that ships with pf: left alone`);
+    }
+    let entries: string[] = [];
+    try {
+      entries = fs.readdirSync(root);
+    } catch {
+      // no folder, nothing to clean
+    }
+    for (const entry of entries.filter((e) => new RegExp(`^${name}\\.rev\\d+\\.bak$`).test(e)).sort()) {
+      const backup = path.join(root, entry);
+      const info = inspectPath(backup);
+      // inspectPath calls a folder with a retired package.json `other` (its name is not a skill package), so read it.
+      let pkg: string | undefined;
+      try {
+        pkg = (JSON.parse(fs.readFileSync(path.join(backup, 'package.json'), 'utf8')) as { name?: string }).name;
+      } catch {
+        // no package.json: not ours
       }
-    } else if (mine.kind === 'link' || (mine.kind === 'other' && name === 'pnpm')) {
-      r.info(`${dir} is ${mine.kind === 'link' ? 'a symlink' : 'a folder'} pf no longer uses${name === 'pnpm' ? ', and it wins over the pnpm skill that ships with pf' : ''}: left alone`);
+      if (info.kind !== 'link' && info.kind !== 'missing' && RETIRED_SKILL_PACKAGES.includes(pkg ?? '')) drop(backup, `an old backup of the registry ${name} skill`);
     }
   }
   return 0;

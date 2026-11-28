@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compareStack, conditionHolds, evaluateWhen, parsePfInfo, type ActionFacts, commandLine, diffFeatured, isMissingInterpreter, mergePath, parseAction, parseActions, quoteArg, statusNotice } from '../src/actions.ts';
+import { compareStack, conditionHolds, evaluateWhen, parsePfInfo, type ActionFacts, buttonArgv, commandLine, diffFeatured, isMissingInterpreter, mergePath, parseAction, parseActions, quoteArg, statusNotice } from '../src/actions.ts';
 
 const doc = (actions: unknown[], over: Record<string, unknown> = {}) =>
 	JSON.stringify({ schema: 1, repo: 'arbiter', actions, ...over });
@@ -73,6 +73,12 @@ test('commandLine puts pf first and quotes the path to it', () => {
 	assert.equal(commandLine('pf', ['deploy', 'staging'], 'darwin'), 'pf deploy staging');
 	assert.equal(commandLine('/Users/me/my tools/pf', ['dev'], 'darwin'), `'/Users/me/my tools/pf' dev`);
 	assert.equal(commandLine('pf', ['my cmd'], 'darwin'), `pf 'my cmd'`);
+});
+
+test('buttonArgv makes the commit button skip pf\'s confirmation, and only that one', () => {
+	assert.deepEqual(buttonArgv({ id: 'repo:commit', argv: ['repo', 'commit'] }), ['repo', 'commit', '--yes']);
+	assert.deepEqual(buttonArgv({ id: 'repo:commit', argv: ['repo', 'commit', '--yes'] }), ['repo', 'commit', '--yes']);
+	assert.deepEqual(buttonArgv({ id: 'git:push', argv: ['git', 'push'] }), ['git', 'push']);
 });
 
 test('diffFeatured lists what the picker turned on and off', () => {

@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { PfInfo, RepoAction, commandLine, isMissingInterpreter, mergePath, parseActions } from './actions.ts';
+import { PfInfo, RepoAction, buttonArgv, commandLine, isMissingInterpreter, mergePath, parseActions } from './actions.ts';
 import { primaryFolder } from './store.ts';
 
 /** Files whose change can add or remove an action (what pf's detection reads, plus its own config). */
@@ -321,7 +321,7 @@ export class ActionsService implements vscode.Disposable {
 		const reusable = existing?.shellIntegration !== undefined ? existing : undefined;
 		const terminal = reusable ?? vscode.window.createTerminal({ name, cwd: folder.uri });
 		terminal.show();
-		terminal.sendText(commandLine(pfCommand(), action.argv));
+		terminal.sendText(commandLine(pfCommand(), buttonArgv(action)));
 		return true;
 	}
 

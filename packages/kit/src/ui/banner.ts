@@ -5,6 +5,8 @@ import { compareVersions } from '../util.js';
 
 export interface BannerInfo {
   version: string;
+  /** The stack (whole repo) version this pf was built from; absent for a pf with no build stamp. */
+  stack?: string | null;
   /** Repo name, when inside a repo. */
   repo?: string;
   /** Detected stack labels. */
@@ -17,7 +19,7 @@ export interface BannerInfo {
 
 /** The one-line banner every pf invocation prints. Goes to stderr so stdout stays pipeable. */
 export function renderBanner(info: BannerInfo, c = err()): string {
-  const parts = [`${c.bold(c.red('pf'))} ${c.bold('v' + displayVersion(info.version))}${info.local ? ' ' + c.yellow('(local)') : ''}`];
+  const parts = [`${c.bold(c.red('pf'))} ${c.bold('v' + displayVersion(info.version))}${info.local ? ' ' + c.yellow('(local)') : ''}${info.stack ? ' ' + c.dim('(stack v' + displayVersion(info.stack) + ')') : ''}`];
   if (info.repo) {
     const stacks = info.stacks?.length ? `  ${c.dim(info.stacks.join(', '))}` : '';
     parts.push(`${c.cyan(info.repo)}${stacks}`);
