@@ -7,6 +7,8 @@ import {
 	toRelativeLogoPath,
 	logoPathFromDrop,
 	normalizeLogoLocations,
+	normalizeLogoFit,
+	normalizeLogoAlign,
 	normalizeTitlePrefix,
 	buildWindowTitle,
 	DEFAULT_TITLE_TEMPLATE,
@@ -100,4 +102,16 @@ test('isGeneratedTitle recognizes our own prefixed titles only', () => {
 	assert.equal(isGeneratedTitle('my custom title', '${rootName}'), false);
 	assert.equal(isGeneratedTitle('way too long prefix ${rootName}', '${rootName}'), false);
 	assert.equal(isGeneratedTitle(undefined, undefined), false);
+});
+
+test('normalizeLogoFit and normalizeLogoAlign keep a known choice and default anything else', () => {
+	assert.equal(normalizeLogoFit('height'), 'height');
+	assert.equal(normalizeLogoFit('contain'), 'contain');
+	for (const bad of [undefined, null, '', 'cover', 'HEIGHT', 1, {}]) {
+		assert.equal(normalizeLogoFit(bad), 'contain', String(bad));
+		assert.equal(normalizeLogoAlign(bad), 'center', String(bad));
+	}
+	assert.equal(normalizeLogoAlign('left'), 'left');
+	assert.equal(normalizeLogoAlign('right'), 'right');
+	assert.equal(normalizeLogoAlign('center'), 'center');
 });

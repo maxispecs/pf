@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { makeSession, type DbSession } from '@pulpfixer/kit/db';
 import { out } from '@pulpfixer/kit/ui/palette';
 import { connect, makeDb } from '../src/client.js';
+import { useParamAsker } from '@pulpfixer/kit/params-prompt';
 import { defineQueries, parseParams, queryUsage } from '../src/define.js';
 import { render, toCsv } from '../src/output.js';
 import { sql } from '../src/sql.js';
@@ -198,6 +199,40 @@ test('makeDb with a deny policy refuses writes and dry only reports them', async
   await dryDb.all('SELECT 1');
   assert.deepEqual(dry, ['DELETE FROM t']);
   assert.deepEqual(log, ['SELECT 1']);
+});
+
+test('own entries are one action per query, and a dry-run twin only when it writes', () => {
+  const entries = packageWith().own!(ctx());
+  assert.deepEqual(
+    entries.map((e) => e.id),
+    ['revrec:monthly', 'revrec:fix', 'revrec:fix:dry-run', 'revrec:sneaky'],
+  );
+  assert.deepEqual(entries[0]!.argv, ['revrec', 'monthly']);
+  assert.equal(entries[0]!.icon, 'play');
+  assert.equal(entries[0]!.group, 'queries');
+  assert.equal(entries[0]!.featured, false);
+  assert.deepEqual(entries[2]!.argv, ['revrec', 'fix', '--dry-run']);
+  assert.equal(entries[2]!.icon, 'beaker');
+  assert.match(entries[2]!.cli ?? '', /pf revrec fix --id <id> --dry-run/);
+});
+
+test('a missing required flag is asked for in a terminal and refused without one', async () => {
+  freshHome();
+  const d = installFake();
+  putConnection('billing', { driver: 'fake', form: 'params', params: { host: 'h' }, secrets: {} });
+  d.respond = () => ({ rows: [{ product: 'widget' }] });
+  const p = packageWith();
+  useParamAsker({ tty: true, pick: async () => null, ask: async () => '2026-11' });
+  try {
+    const asked = await run(p, 'monthly');
+    assert.equal(asked.code, 0, asked.stderr);
+    assert.deepEqual(d.log[0]!.values, ['2026-11']);
+  } finally {
+    useParamAsker(null);
+  }
+  const missing = await run(p, 'monthly');
+  assert.equal(missing.code, 2);
+  assert.match(missing.stderr, /--month is required/);
 });
 
 test('Db.insert on a DynamoDB connection writes PartiQL VALUE {}', async () => {

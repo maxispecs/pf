@@ -12,6 +12,8 @@ export const REPO_KEYS = [
 	'baseColors',
 	'accentBorder',
 	'logo',
+	'logoFit',
+	'logoAlign',
 	'logoLocations',
 	'titleEmoji',
 	'palette',

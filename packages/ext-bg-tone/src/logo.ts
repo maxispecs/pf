@@ -112,6 +112,28 @@ export function normalizeLogoLocations(input: unknown): LogoLocation[] {
 	return ALL_LOGO_LOCATIONS.filter(l => input.includes(l));
 }
 
+/**
+ * How the logo image is sized in the card. `contain` fits the whole image inside the square box (a wide logo gets
+ * small). `height` makes the image as tall as the box and lets the box grow in width for a wide logo (up to a
+ * share of the card); what still does not fit is cropped, on the side `LogoAlign` says.
+ */
+export type LogoFit = 'contain' | 'height';
+export const ALL_LOGO_FITS: readonly LogoFit[] = ['contain', 'height'];
+export const DEFAULT_LOGO_FIT: LogoFit = 'contain';
+
+/** Where the image sits horizontally inside the logo box (and which side is cropped when it is wider). */
+export type LogoAlign = 'left' | 'center' | 'right';
+export const ALL_LOGO_ALIGNS: readonly LogoAlign[] = ['left', 'center', 'right'];
+export const DEFAULT_LOGO_ALIGN: LogoAlign = 'center';
+
+export function normalizeLogoFit(input: unknown): LogoFit {
+	return ALL_LOGO_FITS.find(f => f === input) ?? DEFAULT_LOGO_FIT;
+}
+
+export function normalizeLogoAlign(input: unknown): LogoAlign {
+	return ALL_LOGO_ALIGNS.find(a => a === input) ?? DEFAULT_LOGO_ALIGN;
+}
+
 const MAX_TITLE_PREFIX_CHARS = 8;
 
 /** Cleans the title prefix: trimmed, no variable syntax, limited length. Empty if unusable. */

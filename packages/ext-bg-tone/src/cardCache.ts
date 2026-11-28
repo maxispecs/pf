@@ -1,3 +1,4 @@
+import { LogoAlign, LogoFit, normalizeLogoAlign, normalizeLogoFit } from './logo.ts';
 import { NO_VERSIONS, VersionsState, parseVersionsState } from './versions.ts';
 
 /** workspaceState key of the last Repo Identity card the extension drew in this workspace. */
@@ -7,6 +8,9 @@ export interface CardLogo {
 	/** The logo's URI as a string; each webview turns it into its own resource URL. */
 	uri: string;
 	mtime: number;
+	/** How the image is sized and where it sits in its box (`bgTone.logoFit` / `logoAlign`). */
+	fit: LogoFit;
+	align: LogoAlign;
 }
 
 export interface CardAgent {
@@ -84,7 +88,11 @@ export function parseSnapshot(raw: unknown): CardSnapshot | undefined {
 	if (typeof s.name !== 'string' || typeof s.color !== 'string' || !Array.isArray(s.agents) || !s.actions || !Array.isArray(s.actions.buttons)) {
 		return undefined;
 	}
-	const logo = s.logo && typeof s.logo.uri === 'string' && typeof s.logo.mtime === 'number' ? s.logo : null;
+	// A snapshot from before fit and align existed has neither: it gets the defaults.
+	const logo =
+		s.logo && typeof s.logo.uri === 'string' && typeof s.logo.mtime === 'number'
+			? { uri: s.logo.uri, mtime: s.logo.mtime, fit: normalizeLogoFit(s.logo.fit), align: normalizeLogoAlign(s.logo.align) }
+			: null;
 	const version = typeof s.version === 'string' ? s.version : '';
 	const changes = typeof s.changes === 'number' && Number.isInteger(s.changes) && s.changes >= 0 ? s.changes : null;
 	const commits = Array.isArray(s.commits) ? s.commits : [];

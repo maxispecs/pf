@@ -1,7 +1,7 @@
 {
   "stack": {
-    "version": "3.58",
-    "since": "2026-11-25"
+    "version": "3.75",
+    "since": "2026-11-28"
   },
   "featured": [
     "packages/pulpfixer",
@@ -49,19 +49,19 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.29",
-      "since": "2026-11-25",
+      "version": "2.33",
+      "since": "2026-11-28",
       "type": "node"
     },
     "packages/ext-bg-tone": {
-      "version": "2.12",
-      "since": "2026-11-25",
+      "version": "2.13",
+      "since": "2026-11-27",
       "type": "node",
       "category": "cursor"
     },
     "packages/kit": {
-      "version": "6.16",
-      "since": "2026-11-25",
+      "version": "6.17",
+      "since": "2026-11-27",
       "type": "node"
     },
     "packages/plugin-aws": {
@@ -83,14 +83,14 @@
       "category": "io"
     },
     "packages/plugin-db": {
-      "version": "1.4",
-      "since": "2026-11-20",
+      "version": "1.7",
+      "since": "2026-11-28",
       "type": "node",
       "category": "db"
     },
     "packages/plugin-io": {
-      "version": "1.0",
-      "since": "2026-11-20",
+      "version": "1.2",
+      "since": "2026-11-28",
       "type": "node",
       "category": "io"
     },
@@ -125,8 +125,8 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "7.19",
-      "since": "2026-11-25",
+      "version": "7.23",
+      "since": "2026-11-28",
       "type": "node"
     },
     "packages/skill-repo": {
@@ -154,14 +154,14 @@
       "category": "io"
     },
     "packages/template-pipe-package": {
-      "version": "1.0",
-      "since": "2026-11-20",
+      "version": "1.2",
+      "since": "2026-11-28",
       "type": "node",
       "category": "io"
     },
     "packages/template-query-package": {
-      "version": "1.0",
-      "since": "2026-11-19",
+      "version": "1.2",
+      "since": "2026-11-28",
       "type": "node",
       "category": "db"
     },

@@ -8,7 +8,7 @@ const cached: CardSnapshot = {
 	version: '3.5',
 	changes: 4,
 	color: '#111111',
-	logo: { uri: 'file:///repo/logo.svg', mtime: 1 },
+	logo: { uri: 'file:///repo/logo.svg', mtime: 1, fit: 'height', align: 'left' },
 	agents: [{ title: 'Fix login', status: 'success', updatedAt: 5 }],
 	commits: [{ hash: 'abc1234', title: 'Fix login bug', updatedAt: 6 }],
 	actions: { buttons: [{ id: 'dev', label: 'Run', icon: 'play' }], canEdit: true, hint: '' },
@@ -70,6 +70,9 @@ test('parseSnapshot accepts a stored snapshot and rejects anything else', () => 
 	assert.equal(parseSnapshot(old)?.changes, null);
 	assert.equal(parseSnapshot({ ...cached, changes: -1 })?.changes, null);
 	assert.equal(parseSnapshot({ ...cached, logo: { uri: 1 } })?.logo, null);
+	// A logo stored before sizing existed, or with a value that is not a choice, gets the defaults.
+	assert.deepEqual(parseSnapshot({ ...cached, logo: { uri: 'file:///repo/a.png', mtime: 2 } })?.logo, { uri: 'file:///repo/a.png', mtime: 2, fit: 'contain', align: 'center' });
+	assert.deepEqual(parseSnapshot({ ...cached, logo: { uri: 'file:///repo/a.png', mtime: 2, fit: 'stretch', align: 'top' } })?.logo, { uri: 'file:///repo/a.png', mtime: 2, fit: 'contain', align: 'center' });
 	// ...nor a versions list.
 	const { versions: _versions, ...older } = cached;
 	assert.deepEqual(parseSnapshot(older)?.versions, NO_VERSIONS);

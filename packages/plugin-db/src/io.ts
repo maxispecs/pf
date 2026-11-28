@@ -16,6 +16,13 @@ export interface DbSourceConfig {
 interface DbSinkBase {
   connection: string;
   driver?: string;
+  /**
+   * Hold one transaction open for the whole pipe (default `true`). With `false` nothing is held: every
+   * statement commits on its own (a `write` may open short transactions of its own with `db.transaction`),
+   * and a pipe that fails keeps what it already wrote. For writes too big for one transaction (DynamoDB
+   * allows 100 statements), where the pipe itself must be safe to run again.
+   */
+  transaction?: boolean;
 }
 
 /** Write rows into a table with batched inserts. */
@@ -64,6 +71,9 @@ function check(config: unknown, role: 'source' | 'sink'): DbConfig {
   if (!c || typeof c !== 'object') throw new DbError('the db adapter needs a configuration object');
   if (typeof c.connection !== 'string' || c.connection === '') throw new DbError('the db adapter needs a connection name (see pf db)');
   if (c.driver !== undefined && typeof c.driver !== 'string') throw new DbError('driver must be a driver id such as "postgres"');
+  if ((c as { transaction?: unknown }).transaction !== undefined && typeof (c as { transaction?: unknown }).transaction !== 'boolean') {
+    throw new DbError('transaction must be true or false');
+  }
   if (role === 'source') {
     if (c.query === undefined || c.query === null) throw new DbError('a db source needs a query (a sql fragment)');
   } else if (typeof c.table === 'string') {
@@ -82,7 +92,8 @@ const valuesText = (values: unknown[]): string => (values.length ? `   ${JSON.st
 /**
  * The database as rows to read and a place to write them. A source streams the result of a query in
  * batches (a driver that can fetch in pieces never holds the whole table). A sink runs inside one
- * transaction: everything is committed when the pipe has worked and rolled back when it has not. Under
+ * transaction: everything is committed when the pipe has worked and rolled back when it has not (unless
+ * `transaction: false`, then every statement commits by itself). Under
  * `--dry-run` a sink writes nothing, it reports what it would do.
  */
 export const dbAdapter: IoAdapter<DbConfig> = {
@@ -120,7 +131,7 @@ export const dbAdapter: IoAdapter<DbConfig> = {
     // The transaction is a callback on a Db; it is held open here until close() says commit or roll back.
     let tx: Db = db;
     const held: { finish: ((ok: boolean) => Promise<void>) | null } = { finish: null };
-    if (!io.dryRun) {
+    if (!io.dryRun && c.transaction !== false) {
       try {
         let decide: (ok: boolean) => void = () => undefined;
         const decision = new Promise<boolean>((resolve) => (decide = resolve));
@@ -168,7 +179,10 @@ export const dbAdapter: IoAdapter<DbConfig> = {
 /** An input that reads the result of `query` on a saved connection. */
 export const dbSource = (config: DbSourceConfig): IoRef<DbSourceConfig> => ioRef('db', config);
 
-/** An output that inserts into `table`, or hands each batch to `write(db, rows)`, inside one transaction. */
+/**
+ * An output that inserts into `table`, or hands each batch to `write(db, rows)`, inside one transaction
+ * (or, with `transaction: false`, statement by statement).
+ */
 export function dbSink(config: DbTableSinkConfig): IoRef<DbTableSinkConfig>;
 export function dbSink(config: DbWriteSinkConfig): IoRef<DbWriteSinkConfig>;
 export function dbSink(config: DbSinkConfig): IoRef<DbSinkConfig> {

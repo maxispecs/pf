@@ -51,6 +51,14 @@ pf orders export --month 2026-10 --out orders.csv             # asks, then write
 pf orders export --month 2026-10 --out orders.csv --yes       # no question (needed without a terminal)
 ```
 
+## Running pf in the package repo
+
+With the global pf, `cd` into the checkout and `pf` knows it is `@pulpfixer/pipe-orders`. The menu leads with one entry per pipe, and `pf actions --all` lists them: `orders:export` runs `pf orders export`, `orders:export:dry-run` runs it with `--dry-run`. Neither is a button until `pf actions feature orders:export`. The command works without `pf plugin install`, and this build wins over an installed copy.
+
+The first time, pf asks before it runs the checkout. `pf repo` remembers the answer (`~/.pf/own-trust.json`). Without a terminal an untrusted checkout is skipped. When `src` is newer than `dist`, pf runs the repo's build script first (shown, and not run under `--dry-run`). A required flag that was left off is asked for when there is a terminal: a pick when the flag has `choices`, a line otherwise. A boolean flag is not asked. Without a terminal the command exits 2 with the usage line, as before.
+
+This needs a `@pulpfixer/plugin-io` that provides the per-pipe entries. Update that dependency when an older checkout shows the command but no actions.
+
 ## Pipes
 
 Each entry in `pipes` has:
@@ -58,7 +66,7 @@ Each entry in `pipes` has:
 | Field | Meaning |
 |-------|---------|
 | `summary` | one line for the list |
-| `params` | the flags it takes, by name: `{ type?: 'string' \| 'number' \| 'boolean', required?, default?, help?, choices? }`, the same as a query's. A param named `minCents` is `--min-cents` |
+| `params` | the flags it takes, by name: `{ type?: 'string' \| 'number' \| 'boolean', required?, default?, help?, choices? }`, the same as a query's. A param named `minCents` is `--min-cents`. In a terminal a missing required flag is asked for (a pick when it has `choices`) |
 | `inputs` | where rows come from: an object of named references (`{ orders: dbSource({ ... }) }`), or a function of the params that returns one |
 | `outputs` | where rows go, the same shape |
 | `transform(row, params)` | optional: change each row on its way. Return a row, an array of rows, or `null` to drop it. It may be async |
@@ -96,6 +104,14 @@ outputs: { archive: dbSink({ connection: 'reporting', write: (db, rows) => db.ex
 ```
 
 `write(db, rows)` runs once per batch on that transaction. Under `--dry-run` the statements are printed (`would run ...`) and not run.
+
+When the output cannot take one transaction for the whole pipe (DynamoDB allows 100 statements in a transaction, so a bulk load into it never fits), give the sink `transaction: false`:
+
+```ts
+outputs: { items: dbSink({ connection: 'dynamo', transaction: false, write: insertNewItems }) },   // db is not in a transaction
+```
+
+Every statement then commits on its own (open a short `db.transaction` inside `write` when a few statements must go together), and a pipe that fails **keeps what it already wrote**. Make such a pipe safe to run again: insert only what is missing, or say clearly what a second run replaces.
 
 ## Publishing with clearance
 

@@ -49,6 +49,9 @@ test('parseAction falls back for a bad icon or label, and truncates long text', 
 	assert.equal(parseAction({ id: 'a', argv: ['a'], icon: 'Rocket' })?.icon, 'terminal');
 	assert.equal(parseAction({ id: 'a', argv: ['a'], icon: 'cloud-upload' })?.icon, 'cloud-upload');
 	assert.equal(parseAction({ id: 'a', argv: ['a'] })?.label, 'a');
+	assert.equal(parseAction({ id: 'a', argv: ['a'], group: 'Develop' })?.group, 'Develop');
+	assert.equal(parseAction({ id: 'a', argv: ['a'], group: 'bad\ngroup' })?.group, undefined);
+	assert.equal(parseAction({ id: 'a', argv: ['a'] })?.group, undefined);
 	assert.equal(parseAction({ id: 'a', argv: ['a'], label: 'x'.repeat(500) })?.label.length, 120);
 	assert.equal(parseAction({ id: 'a', argv: ['a'], featured: 'yes' })?.featured, false);
 });

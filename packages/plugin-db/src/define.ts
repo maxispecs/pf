@@ -1,11 +1,12 @@
 import type { Context } from '@pulpfixer/kit/context';
 import type { Plugin } from '@pulpfixer/kit/plugin';
-import type { Command, Group } from '@pulpfixer/kit/types';
+import type { Command, Entry, Group } from '@pulpfixer/kit/types';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { confirm } from '@pulpfixer/kit/ui/prompt';
 import { badge, termLine, usageTable } from '@pulpfixer/kit/ui/text';
 import { takeFlag, takeOption } from '@pulpfixer/kit/util';
-import { flagName, parseParams, type ParamDef, type Params } from '@pulpfixer/kit/params';
+import { flagName, type ParamDef, type Params } from '@pulpfixer/kit/params';
+import { parseParamsInteractive } from '@pulpfixer/kit/params-prompt';
 import { withDb, type Db } from './client.js';
 import { DbError } from './errors.js';
 import { render, type Format } from './output.js';
@@ -117,7 +118,7 @@ export function defineQueries(pkg: QueryPackage): Plugin {
       if (format !== 'table' && format !== 'json' && format !== 'csv') return (process.stderr.write(`${badge.error(format, err())}\n`), 2);
       const yes = takeFlag(rest, '--yes', '-y');
       const dryRun = takeFlag(rest, '--dry-run', '-n');
-      const parsed = parseParams(def.params, rest);
+      const parsed = await parseParamsInteractive(def.params, rest);
       if ('error' in parsed) return (process.stderr.write(`${badge.error(parsed.error, err())}\n  ${err().dim('usage')} ${termLine(queryUsage(pkg.name, name, def), err())}\n`), 2);
       if (rest.length) return (process.stderr.write(`${badge.error(`unexpected ${rest.join(' ')}`, err())}\n  ${err().dim('usage')} ${termLine(queryUsage(pkg.name, name, def), err())}\n`), 2);
 
@@ -147,10 +148,42 @@ export function defineQueries(pkg: QueryPackage): Plugin {
       }
     },
   };
+  const own = (ctx: Context): Entry[] => {
+    const entries: Entry[] = [];
+    for (const [name, def] of Object.entries(pkg.queries)) {
+      const usage = queryUsage(pkg.name, name, def);
+      entries.push({
+        name: `${pkg.name} ${name}`,
+        summary: def.summary,
+        group: 'queries',
+        cli: usage,
+        id: `${pkg.name}:${name}`,
+        argv: [pkg.name, name],
+        icon: 'play',
+        featured: false,
+        run: () => command.run(ctx, [name]),
+      });
+      if (def.writes) {
+        entries.push({
+          name: `${pkg.name} ${name} (dry run)`,
+          summary: def.summary,
+          group: 'queries',
+          cli: `${usage} --dry-run`,
+          id: `${pkg.name}:${name}:dry-run`,
+          argv: [pkg.name, name, '--dry-run'],
+          icon: 'beaker',
+          featured: false,
+          run: () => command.run(ctx, [name, '--dry-run']),
+        });
+      }
+    }
+    return entries;
+  };
   return {
     name: pkg.name,
     summary: pkg.summary,
     commands: [command],
     entries: (ctx) => [{ name: pkg.name, summary: pkg.summary, group: command.group, run: () => command.run(ctx, []) }],
+    own,
   };
 }

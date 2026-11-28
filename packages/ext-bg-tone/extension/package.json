@@ -75,6 +75,24 @@
           "scope": "window",
           "markdownDescription": "Path to an image inside this repo, relative to the repo root (e.g. `assets/logo.svg`). Supported: png, svg, jpg, jpeg, webp, gif, ico. Empty disables the logo. Legacy: read only when pulpfixer.json has no `bgTone` section; new values are written to pulpfixer.json."
         },
+        "bgTone.logoFit": {
+          "type": "string",
+          "enum": ["contain", "height"],
+          "enumDescriptions": [
+            "Fit the whole image inside the square logo box.",
+            "Make the image as tall as the logo box. A wide logo widens the box (up to half the card) and is cropped past that."
+          ],
+          "default": "contain",
+          "scope": "window",
+          "markdownDescription": "How the repo logo is sized in the Repo Identity card. Legacy: read only when pulpfixer.json has no `bgTone` section; new values are written to pulpfixer.json."
+        },
+        "bgTone.logoAlign": {
+          "type": "string",
+          "enum": ["left", "center", "right"],
+          "default": "center",
+          "scope": "window",
+          "markdownDescription": "Where the logo sits inside its box in the Repo Identity card (and which side is cropped when it is wider than the box). Legacy: read only when pulpfixer.json has no `bgTone` section; new values are written to pulpfixer.json."
+        },
         "bgTone.logoLocations": {
           "type": "array",
           "items": {

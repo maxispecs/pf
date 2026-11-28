@@ -41,6 +41,20 @@ test('sanitizeSetting validates logo path and title text', () => {
 	assert.equal(sanitizeSetting('titleEmoji', 5).ok, false);
 });
 
+test('sanitizeSetting accepts the logo sizing choices and stores the default as no key', () => {
+	assert.equal(isWritableKey('logoFit'), true);
+	assert.equal(isWritableKey('logoAlign'), true);
+	assert.deepEqual(sanitizeSetting('logoFit', 'height'), { ok: true, value: 'height' });
+	assert.deepEqual(sanitizeSetting('logoFit', 'contain'), { ok: true, value: undefined });
+	assert.deepEqual(sanitizeSetting('logoFit', ''), { ok: true, value: undefined });
+	assert.equal(sanitizeSetting('logoFit', 'cover').ok, false);
+	assert.deepEqual(sanitizeSetting('logoAlign', 'right'), { ok: true, value: 'right' });
+	assert.deepEqual(sanitizeSetting('logoAlign', 'left'), { ok: true, value: 'left' });
+	assert.deepEqual(sanitizeSetting('logoAlign', 'center'), { ok: true, value: undefined });
+	assert.equal(sanitizeSetting('logoAlign', 'top').ok, false);
+	assert.equal(sanitizeSetting('logoAlign', 3).ok, false);
+});
+
 test('computePreview shows tinted and untouched surfaces', () => {
 	const input = {
 		enabled: true,

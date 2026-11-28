@@ -8,7 +8,15 @@ import {
 	SURFACE_KEYS,
 } from './color.ts';
 import type { Surface, ThemeKindName, ToneSettings } from './color.ts';
-import { normalizeLogoLocations, normalizeTitlePrefix, validateLogoPath } from './logo.ts';
+import {
+	ALL_LOGO_ALIGNS,
+	ALL_LOGO_FITS,
+	DEFAULT_LOGO_ALIGN,
+	DEFAULT_LOGO_FIT,
+	normalizeLogoLocations,
+	normalizeTitlePrefix,
+	validateLogoPath,
+} from './logo.ts';
 import { normalizeHex } from './presets.ts';
 
 /** Settings keys the settings page is allowed to write. Anything else is rejected. */
@@ -20,6 +28,8 @@ export const WRITABLE_KEYS = [
 	'baseColors',
 	'accentBorder',
 	'logo',
+	'logoFit',
+	'logoAlign',
 	'logoLocations',
 	'titleEmoji',
 ] as const;
@@ -87,6 +97,19 @@ export function sanitizeSetting(key: WritableKey, value: unknown): Sanitized {
 			}
 			const result = validateLogoPath(value);
 			return result.ok ? { ok: true, value: result.path } : { ok: false, reason: result.reason };
+		}
+		case 'logoFit':
+		case 'logoAlign': {
+			// The default is stored as no key, so pulpfixer.json stays small.
+			const choices: readonly string[] = key === 'logoFit' ? ALL_LOGO_FITS : ALL_LOGO_ALIGNS;
+			const fallback = key === 'logoFit' ? DEFAULT_LOGO_FIT : DEFAULT_LOGO_ALIGN;
+			if (value === null || value === undefined || value === '') {
+				return { ok: true, value: undefined };
+			}
+			if (typeof value !== 'string' || !choices.includes(value)) {
+				return { ok: false, reason: `${key} must be one of: ${choices.join(', ')}.` };
+			}
+			return { ok: true, value: value === fallback ? undefined : value };
 		}
 		case 'logoLocations':
 			if (!Array.isArray(value)) {

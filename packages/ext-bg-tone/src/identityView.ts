@@ -326,7 +326,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 				version: stackVersion(),
 				changes,
 				color: config.enabled && /^#[0-9a-f]{6}$/i.test(config.color) ? config.color : '',
-				logo: this.logos.loaded ? (logo ? { uri: logo.uri.toString(), mtime: logo.mtime } : null) : undefined,
+				logo: this.logos.loaded ? (logo ? { uri: logo.uri.toString(), mtime: logo.mtime, fit: config.logoFit, align: config.logoAlign } : null) : undefined,
 				// Only this card's own list is loaded; the other one stays as cached (and is never drawn here).
 				agents: this.list === 'chats' && !config.showLastAgent ? [] : agents,
 				commits: this.list === 'commits' && !config.showLastCommits ? [] : commits,
@@ -436,7 +436,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 function webviewState(webview: vscode.Webview, snapshot: CardSnapshot) {
 	const { logo, ...rest } = snapshot;
 	const logoSrc = logo ? webview.asWebviewUri(vscode.Uri.parse(logo.uri)).with({ query: `v=${logo.mtime}` }).toString() : '';
-	return { ...rest, logoSrc, at: Date.now() };
+	return { ...rest, logoSrc, logoFit: logo?.fit ?? 'contain', logoAlign: logo?.align ?? 'center', at: Date.now() };
 }
 
 /** The page of a webview: the stylesheets and scripts come from `media/`, the first state is in a data attribute. */

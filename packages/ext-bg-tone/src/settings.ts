@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { ALL_SURFACES, Surface, normalizeStrength, normalizeSurfaces, parseHex } from './color.ts';
-import { LogoLocation, normalizeLogoLocations, normalizeTitlePrefix } from './logo.ts';
+import { LogoAlign, LogoFit, LogoLocation, normalizeLogoAlign, normalizeLogoFit, normalizeLogoLocations, normalizeTitlePrefix } from './logo.ts';
 import { normalizeHex } from './presets.ts';
 import { applyTone } from './apply.ts';
 import { VersionsPlacement, normalizePlacement } from './versions.ts';
@@ -17,6 +17,8 @@ export interface BgToneConfig {
 	baseColors: Partial<Record<Surface, string>>;
 	accentBorder: boolean;
 	logo: string;
+	logoFit: LogoFit;
+	logoAlign: LogoAlign;
 	logoLocations: LogoLocation[];
 	titleEmoji: string;
 	showLastAgent: boolean;
@@ -47,6 +49,8 @@ export function readConfig(): BgToneConfig {
 		baseColors,
 		accentBorder: getValue<unknown>('accentBorder', false) === true,
 		logo: String(getValue<unknown>('logo', '') ?? '').trim(),
+		logoFit: normalizeLogoFit(getValue<unknown>('logoFit', undefined)),
+		logoAlign: normalizeLogoAlign(getValue<unknown>('logoAlign', undefined)),
 		logoLocations: normalizeLogoLocations(getValue<unknown>('logoLocations', undefined)),
 		titleEmoji: normalizeTitlePrefix(getValue<unknown>('titleEmoji', '')),
 		// Personal, not repo data: a VS Code setting.

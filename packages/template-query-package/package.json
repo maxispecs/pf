@@ -1,6 +1,6 @@
 {
   "name": "@pulpfixer/template-query-package",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "pf template: a new query package (@pulpfixer/query-<name>), created by pf template apply query-package <name>",
   "license": "MIT",
   "type": "module",

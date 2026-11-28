@@ -52,6 +52,20 @@ header.page .titles h1 { overflow: hidden; text-overflow: ellipsis; white-space:
 }
 .logo-box img { width: 100%; height: 100%; object-fit: contain; }
 .logo-box.big { width: 96px; height: 96px; }
+/* The same sizing the Repo Identity card uses (media/identity.css), shown on the preview box. */
+.logo-box.align-left { justify-content: flex-start; }
+.logo-box.align-right { justify-content: flex-end; }
+.logo-box.align-left img { object-position: left center; }
+.logo-box.align-right img { object-position: right center; }
+.logo-box.fit-height { width: auto; max-width: 192px; }
+.logo-box.fit-height img { width: auto; max-width: none; height: 100%; flex: none; object-fit: fill; }
+
+.seg-label { min-width: 48px; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 4px 4px 0; }
+.seg button.selected { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 
 section.card {
 	border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
@@ -221,6 +235,9 @@ label.check .text { display: flex; flex-direction: column; }
 .actions-list { display: flex; flex-direction: column; }
 .action-row { align-items: center; padding: 6px 0; border-top: 1px solid var(--vscode-widget-border, transparent); }
 .action-row:first-child { border-top: none; }
+.action-group { margin: 14px 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.75; }
+.action-group:first-child { margin-top: 0; }
+.action-group + .action-row { border-top: none; }
 .action-row .codicon { font-size: 16px; flex: none; }
 .action-row .text { flex: 1; min-width: 0; }
 

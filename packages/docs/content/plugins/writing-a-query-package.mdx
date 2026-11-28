@@ -51,6 +51,14 @@ pf revrec monthly --month 2026-10 --csv    # or --json
 pf revrec monthly --month 2026-10 --db billing-replica
 ```
 
+## Running pf in the package repo
+
+With the global pf, `cd` into the checkout and `pf` knows it is `@pulpfixer/query-revrec`. The menu leads with one entry per query, and `pf actions --all` lists them: `revrec:monthly` runs `pf revrec monthly`. A query with `writes: true` also gets `revrec:monthly:dry-run`. None is a button until `pf actions feature revrec:monthly`. The command works without `pf plugin install`, and this build wins over an installed copy.
+
+The first time, pf asks before it runs the checkout. `pf repo` remembers the answer (`~/.pf/own-trust.json`). Without a terminal an untrusted checkout is skipped. When `src` is newer than `dist`, pf runs the repo's build script first (shown, and not run under `--dry-run`). A required flag that was left off is asked for when there is a terminal: a pick when the flag has `choices`, a line otherwise. Without a terminal the command exits 2 with the usage line.
+
+This needs a `@pulpfixer/plugin-db` that provides the per-query entries. Update that dependency when an older checkout shows the command but no actions.
+
 ## Queries
 
 Each entry in `queries` has:
@@ -62,7 +70,7 @@ Each entry in `queries` has:
 | `writes` | `true` when it changes data (see below) |
 | `run(db, params, { ctx, dryRun })` | the query: return the rows (an array of objects, or what `db.query` gives); post-process them in plain TypeScript before returning |
 
-A param is `{ type?: 'string' | 'number' | 'boolean', required?, default?, help?, choices? }`. A param named `productId` is the flag `--product-id`; numbers are checked, a boolean is a bare flag (`--all`, `--no-all`), and `choices` limits the values. A missing required flag stops with the usage line.
+A param is `{ type?: 'string' | 'number' | 'boolean', required?, default?, help?, choices? }`. A param named `productId` is the flag `--product-id`; numbers are checked, a boolean is a bare flag (`--all`, `--no-all`), and `choices` limits the values. In a terminal a missing required flag is asked for (a pick when it has `choices`). Without a terminal it stops with the usage line.
 
 Rows print as a table, or as `--json` / `--csv` for a pipe. Money columns arrive as strings from MySQL (DECIMAL stays exact): convert them deliberately, not through floating point.
 

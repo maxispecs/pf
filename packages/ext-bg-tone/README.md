@@ -61,6 +61,8 @@ customization keys are left alone.
 | `bgTone.accentBorder` | `false` | Paint the raw color on the title bar bottom border and the active tab border. |
 | `bgTone.palette` | `[]` | Extra picker colors, e.g. `[{ "label": "Brand", "color": "#ff6600" }]`. |
 | `bgTone.logo` | `""` | Image inside the repo, relative to the repo root (png, svg, jpg, jpeg, webp, gif, ico). |
+| `bgTone.logoFit` | `"contain"` | How the logo is sized in the Repo Identity card: `contain` fits the whole image in the square box, `height` makes it as tall as the box (a wide logo widens the box up to half the card, then is cropped). |
+| `bgTone.logoAlign` | `"center"` | Where the logo sits in its box: `left`, `center` or `right` (with `height`, also the side that is kept when the logo is cropped). |
 | `bgTone.logoLocations` | `["identityCard", "explorerItem", "scmCard"]` | Where to show the identity: `identityCard`, `explorerItem`, `scmCard` (the Repo Identity card in Source Control), `windowTitle`. |
 | `bgTone.titleEmoji` | `""` | Emoji or short text (max 8 characters) used as the window title prefix. |
 | `bgTone.showLastAgent` | `true` | Show the last 3 Cursor agent chats (title, status, time since) on the Repo Identity card. |
@@ -96,8 +98,11 @@ files, `unpushed`: commits no remote has, `pfBehind`: the installed pf was built
 answer, the button stays visible.
 
 The pencil at the end of the row opens the **Actions** tab of Repo Settings: every action pf offers in the repo (what
-its menu runs), each with a checkbox; ticked ones become buttons (it runs `pf actions feature` / `unfeature`). The
-command *Choose Featured Repo Actions...* does the same from a picker. Run `pf actions --all` to see the ids.
+its menu runs) and pf's own commands, grouped under a heading each, with a checkbox per action; ticked ones become
+buttons (it runs `pf actions feature` / `unfeature`). Besides what the repo defines, the tab always offers `git:push`
+(`pf gp`, even before the repo has a remote), `git:status`, `agent`, `troubleshoot`, `repo` (`pf rp`), `ver`,
+`versions`, `doctor` and `update`; none is featured until you tick it. The command *Choose Featured Repo Actions...*
+does the same from a picker. Run `pf actions --all` to see the ids.
 
 In the pulpfixer checkout itself, `cycle` (`pf c`, the dev cycle) is an action too, featured in its `pulpfixer.json`
 along with `doc`.
@@ -107,7 +112,9 @@ along with `doc`.
 Choose an image that lives inside the repo (the picker refuses files outside it, and `..` or absolute paths in
 `bgTone.logo` are ignored), so the reference stays valid for everyone who clones the repo. You can also drag an
 image from the Explorer onto the Repo Identity card: hold **Shift** while you drop it (the editor only lets a drag
-into a webview through with Shift), and it becomes the logo. The same rule applies: an image inside the repo. The logo shows in:
+into a webview through with Shift), and it becomes the logo. The same rule applies: an image inside the repo.
+
+A wide logo gets small in the square box. On the **Logo** tab of the Repo Settings page, **Size** *Fit height* makes the image as tall as the box and widens the box to fit it (up to half the card, cropped past that), and **Align** *Left / Center / Right* places it inside its box (with *Fit height*, it also decides which side is cropped). Both are saved as `logoFit` and `logoAlign` in `pulpfixer.json`, and apply to the Repo Identity card. The logo shows in:
 
 - the **Repo Identity** card at the top of the Explorer (it also shows, without a logo or color, in a repo that has a `pulpfixer.json`, which `pf rp` creates; the logo is then a letter) (logo, a large repo name, and a list with the
   last 3 Cursor agent chats for this repo: each one's agent tab title and how long ago it was active ("running" while it works). Chats are found in

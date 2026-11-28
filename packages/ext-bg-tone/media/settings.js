@@ -135,6 +135,7 @@
 		// Logo
 		ui.logoPreview = h('div', { class: 'logo-box big' });
 		ui.logoPath = h('code');
+		ui.logoSizing = h('div');
 		ui.logoMessage = h('p', { class: 'error-text hidden' });
 		ui.clearLogo = h('button', { class: 'danger', text: 'Clear', onclick: () => post({ type: 'clearLogo' }) });
 		ui.locations = h('div');
@@ -208,7 +209,8 @@
 						h('div', { class: 'row tight' },
 							h('button', { class: 'primary', text: 'Choose image from repo...', onclick: () => post({ type: 'pickLogo' }) }),
 							ui.clearLogo),
-						ui.logoMessage))),
+						ui.logoMessage)),
+				ui.logoSizing),
 
 			h('section', { class: 'card' },
 				h('h2', { text: 'Show the logo in' }),
@@ -220,7 +222,7 @@
 				h('section', { class: 'card' },
 					h('h2', { text: 'Repo actions' }),
 					h('p', { class: 'hint muted small' },
-						'The actions pf offers in this repo (its menu). Tick the ones to show as buttons on the Repo Identity card. ',
+						'The actions pf offers in this repo (its menu), and pf\u2019s own commands (push, agent, update, ...). Tick the ones to show as buttons on the Repo Identity card. ',
 						'The choice is saved in the ', h('code', { text: 'actions' }), ' section of ', h('code', { text: 'pulpfixer.json' }), ', so it is committed.'),
 					ui.actionsNotice,
 					ui.actionsList,
@@ -302,7 +304,16 @@
 		ui.actionsNotice.textContent = a.notice;
 		ui.actionsNotice.classList.toggle('hidden', !a.notice);
 
-		const rows = a.items.map(item => {
+		const rows = [];
+		let lastGroup = null;
+		const grouped = new Set(a.items.map(item => item.group || '')).size > 1;
+		for (const item of a.items) {
+			// Sections follow pf's order: the repo's own actions first, then pf's commands (Develop, Agent, Tools).
+			const group = item.group || '';
+			if (grouped && group !== lastGroup) {
+				rows.push(h('h3', { class: 'action-group', text: group || 'Other' }));
+			}
+			lastGroup = group;
 			const box = h('input', {
 				type: 'checkbox',
 				'data-action-id': item.id,
@@ -312,11 +323,11 @@
 				},
 			});
 			box.checked = item.featured;
-			return h('label', { class: 'check action-row' }, box,
+			rows.push(h('label', { class: 'check action-row' }, box,
 				h('span', { class: 'codicon codicon-' + (ICON_NAME.test(item.icon) ? item.icon : 'terminal'), 'aria-hidden': 'true' }),
 				h('span', { class: 'text' }, item.label, h('span', { class: 'muted small' }, h('code', { text: item.command }), '  ' + item.id),
-					item.when && item.when.length ? h('span', { class: 'muted small', text: 'Shown only when ' + item.when.map(whenText).join(' and ') }) : null));
-		});
+					item.when && item.when.length ? h('span', { class: 'muted small', text: 'Shown only when ' + item.when.map(whenText).join(' and ') }) : null)));
+		}
 		if (!rows.length) {
 			rows.push(h('p', {
 				class: 'muted',
@@ -480,10 +491,51 @@
 			: h('span', { class: 'muted', text: fallbackText });
 	}
 
+	const FIT_CHOICES = [
+		['contain', 'Fit inside', 'The whole image fits the square box. A wide logo gets small.'],
+		['height', 'Fit height', 'As tall as the box. A wide logo widens the box (up to half the card) and is cropped past that.'],
+	];
+	const ALIGN_CHOICES = [
+		['left', 'Left'],
+		['center', 'Center'],
+		['right', 'Right'],
+	];
+
+	/** A row of buttons where exactly one is selected; `onPick` gets the chosen id. */
+	function segmented(label, choices, current, onPick) {
+		return h('div', { class: 'row tight' },
+			h('span', { class: 'seg-label', text: label }),
+			h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label },
+				choices.map(([id, text, hint]) => h('button', {
+					type: 'button',
+					class: id === current ? 'selected' : '',
+					role: 'radio',
+					'aria-checked': id === current ? 'true' : 'false',
+					title: hint || text,
+					text,
+					onclick: () => onPick(id),
+				}))));
+	}
+
+	/** Sizing and alignment of the logo in the card; the choices are shown on the preview box at once. */
+	function renderLogoSizing() {
+		const c = state.config;
+		const hasLogo = state.logo.status === 'ok';
+		const fit = c.logoFit === 'height' ? 'height' : 'contain';
+		const align = c.logoAlign === 'left' || c.logoAlign === 'right' ? c.logoAlign : 'center';
+		const classes = hasLogo ? ' fit-' + fit + ' align-' + align : '';
+		ui.logoPreview.className = 'logo-box big' + classes;
+		ui.logoSizing.replaceChildren(
+			segmented('Size', FIT_CHOICES, fit, id => setSetting('logoFit', id)),
+			segmented('Align', ALIGN_CHOICES, align, id => setSetting('logoAlign', id)),
+			h('p', { class: 'muted small', text: 'These apply to the Repo Identity card. In "Fit height" the alignment decides which side is cropped when the logo is wider than its box.' }));
+	}
+
 	function renderLogo() {
 		const letter = (state.repoName || '?').trim().charAt(0).toUpperCase();
 		ui.logoBox.replaceChildren(logoNode(state.logo, letter));
 		ui.logoPreview.replaceChildren(logoNode(state.logo, 'No logo'));
+		renderLogoSizing();
 		ui.logoPath.textContent = state.logo.relPath || 'No logo selected';
 		ui.clearLogo.disabled = !state.logo.relPath;
 		if (state.logo.status === 'error') {

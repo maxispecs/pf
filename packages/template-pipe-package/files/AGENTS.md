@@ -48,9 +48,13 @@ Rules:
 4. **SQL only through the `sql` tagged template.** Every `${value}` is a bound parameter. `sql.id(name)` for a table or column chosen at run time, only from a fixed list (a param with `choices`). `sql.raw` is only for fixed text written here. A db source may only read.
 5. **No connection details or secrets in the code**: no hosts, users, passwords or DSNs. The connection name (`{{connection}}`) is the only link to the database.
 6. **The schema and the files come from the user.** You have no database tools and must not try to connect: ask for the table definitions and for a sample of each CSV, and for what each pipe should do. Do not guess column names.
-7. **Params**: a camelCase name is a kebab flag (`minCents` is `--min-cents`); `type` is `string` (default), `number` or `boolean`; `required`, `default`, `help` and `choices` as needed. Params reach `inputs`, `outputs`, `transform` and `run`.
+7. **Params**: a camelCase name is a kebab flag (`minCents` is `--min-cents`); `type` is `string` (default), `number` or `boolean`; `required`, `default`, `help` and `choices` as needed. Params reach `inputs`, `outputs`, `transform` and `run`. In a terminal, pf asks for a required flag that was left off (a pick when it has `choices`).
 8. **CSV values are text.** A CSV source gives every cell as a string (empty cell: empty string); convert in `transform` (`Number`, dates) on purpose. Money and big numbers stay strings or are converted deliberately, never through floating point.
 9. **No third-party runtime dependencies.** The `@pulpfixer/*` packages are the only ones.
+
+## Running pf in this repo
+
+The global pf, run here, treats this checkout as `@pulpfixer/pipe-{{name}}`. The menu and `pf actions --all` list one action per pipe (`{{name}}:<pipe>`, icon `play`) and a dry-run twin (`{{name}}:<pipe>:dry-run`, icon `beaker`). None is a button until `pf actions feature {{name}}:<pipe>`. The first run asks before loading this build; `pf repo` remembers the yes. Update `@pulpfixer/plugin-io` when the command works but the actions do not appear.
 
 ## Testing
 

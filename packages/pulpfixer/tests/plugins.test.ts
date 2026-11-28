@@ -207,6 +207,7 @@ test('validatePlugin accepts a plugin and explains what is wrong otherwise', () 
   assert.match(validatePlugin({ default: { name: 'x' } }) as string, /no commands/);
   assert.match(validatePlugin({ default: { name: 'x', commands: [{ name: 'y' }] } }) as string, /run\(\)/);
   assert.match(validatePlugin({ default: { name: 'x', api: 99, commands: [] } }) as string, /plugin API 99/);
+  assert.match(validatePlugin({ default: { name: 'x', commands: [], own: 'nope' } }) as string, /own must be a function/);
 });
 
 test('installed plugins load from ~/.pf/plugins and add commands; failures are reported, not thrown', async () => {

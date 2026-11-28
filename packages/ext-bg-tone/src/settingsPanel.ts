@@ -167,6 +167,8 @@ export class SettingsPanel implements vscode.Disposable {
 				surfaces: config.surfaces,
 				baseColors: config.baseColors,
 				accentBorder: config.accentBorder,
+				logoFit: config.logoFit,
+				logoAlign: config.logoAlign,
 				logoLocations: config.logoLocations,
 				titleEmoji: config.titleEmoji,
 			},
@@ -177,8 +179,9 @@ export class SettingsPanel implements vscode.Disposable {
 			actions: {
 				status: this.actions.status.type,
 				notice: statusNotice(this.actions.status),
-				items: this.actions.actions.map(({ id, label, icon, featured, when, argv }) => ({
+				items: this.actions.actions.map(({ id, label, icon, featured, when, argv, group }) => ({
 					id,
+					group: group ?? '',
 					label,
 					icon,
 					featured,

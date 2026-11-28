@@ -70,11 +70,14 @@
 	/** The logo box, reused while its image is unchanged so a refresh never reloads the picture. */
 	function logoBox(state) {
 		const letter = (state.name || '?').trim().charAt(0).toUpperCase();
-		const key = state.logoSrc ? 'img:' + state.logoSrc : 'letter:' + letter;
+		// Sizing is a whitelist of class names: only these values ever reach the class attribute.
+		const fit = state.logoFit === 'height' ? 'height' : 'contain';
+		const align = state.logoAlign === 'left' || state.logoAlign === 'right' ? state.logoAlign : 'center';
+		const key = state.logoSrc ? ['img', state.logoSrc, fit, align].join(':') : 'letter:' + letter;
 		if (key === logoKey && logoEl) {
 			return logoEl;
 		}
-		const logo = h('div', 'logo');
+		const logo = h('div', state.logoSrc ? 'logo fit-' + fit + ' align-' + align : 'logo');
 		logo.title = 'Repo logo. To change it, drag an image from the Explorer here and hold Shift while you drop it.';
 		if (state.logoSrc) {
 			const img = document.createElement('img');

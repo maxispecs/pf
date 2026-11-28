@@ -42,10 +42,21 @@ pf actions feature build --dry-run
 | `build`, `test`, `lint` | `pf build`, ... | `package`, `beaker`, `checklist` | no |
 | `install`, `install:<to>` | `pf install [<to>]` | `desktop-download` | no |
 | `tools` | `pf tools` | `tools` | no |
-| `git:push` | `pf git push` (`pf gp`) | `repo-push` | yes (the repo needs a git remote; shown while there are unpushed commits) |
+| `git:push` | `pf git push` (`pf gp`) | `repo-push` | yes with a git remote (shown while there are unpushed commits); listed but not featured in a git repo with no remote yet |
 | `repo:commit` | `pf repo commit` (`pf g`) | `git-commit` | no (any git repo; `pf actions feature repo:commit` makes it a Repo Identity button, shown while there are uncommitted files) |
 | `cycle` | `pf c` (the pulpfixer checkout only) | `sync` | no (shown while the installed pf is older than the repo's stack) |
+| `git:status` | `pf git status` | `source-control` | no (any git repo) |
+| `agent`, `troubleshoot` | `pf agent`, `pf troubleshoot` (`pf a`, `pf t`) | `sparkle`, `bug` | no |
+| `repo`, `ver`, `versions`, `doctor`, `update` | `pf repo`, `pf ver`, `pf versions`, `pf doctor`, `pf update` | `repo`, `tag`, `versions`, `pulse`, `cloud-download` | no |
 | a custom command | `pf <name>` | `terminal` | only with `"featured": true` |
+| `<name>:<pipe>` | `pf <name> <pipe>`, in a pipe package checkout | `play` | no |
+| `<name>:<pipe>:dry-run` | `pf <name> <pipe> --dry-run` | `beaker` | no |
+| `<name>:<query>` | `pf <name> <query>`, in a query package checkout | `play` | no |
+| `<name>:<query>:dry-run` | `pf <name> <query> --dry-run`, for a query that writes | `beaker` | no |
+
+The last few rows (`git:status`, `agent`, `troubleshoot`, `repo`, `ver`, `versions`, `doctor`, `update`, and `git:push` before a remote exists) are pf's own commands. They are listed in any repo, after what the repo defines, so the Background Tone Actions tab can offer them as buttons; none is featured until you ask. A repo action or custom command with the same id replaces them.
+
+A pipe package checkout (`@pulpfixer/pipe-<name>`) and a query package checkout (`@pulpfixer/query-<name>`) add one action per pipe or query, from the package itself, plus a dry-run action for every pipe and for every query that writes. They are listed, not featured; `pf actions feature <name>:<pipe>` makes one a button. pf loads that checkout's build (asking the first time, or after `pf repo`) and uses it instead of an installed copy. See [Writing a pipe package](/plugins/writing-a-pipe-package#running-pf-in-the-package-repo).
 
 Only what the repo really has is listed, so a repo without a staging target has no deploy button. Production deploy and publish still ask before they run, because the button just runs `pf` in a terminal. Set `featured` and `icon` in [pulpfixer.json](/concepts/pulpfixer-json#actions); `pf actions feature` and `unfeature` write the `actions` section there, keeping the rest of the file. An older pf has no `actions` command, so the card shows a hint to update it.
 

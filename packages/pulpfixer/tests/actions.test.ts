@@ -86,6 +86,34 @@ test('the actions section beats the defaults and a custom command', () => {
   assert.equal(byId.seed?.icon, 'flame');
 });
 
+test("pf's own commands are listed in any repo, never featured, and can be featured", () => {
+  const byId = (dir: string) => Object.fromEntries(listActions(buildContext(dir)).map((a) => [a.id, a]));
+  const list = byId(repo());
+  assert.deepEqual(list.agent?.argv, ['agent']);
+  assert.deepEqual(list.update?.argv, ['update']);
+  assert.deepEqual(list['git:status']?.argv, ['git', 'status']);
+  for (const id of ['agent', 'troubleshoot', 'repo', 'ver', 'versions', 'doctor', 'update', 'git:status']) {
+    assert.equal(list[id]?.featured, false, id);
+  }
+  // git push is offered before a remote exists (the menu entry needs one), not featured, and keeps its condition
+  assert.deepEqual(list['git:push']?.argv, ['git', 'push']);
+  assert.equal(list['git:push']?.featured, false);
+  assert.deepEqual(list['git:push']?.when, ['unpushed']);
+  assert.equal(byId(repo({ actions: { 'git:push': { featured: true }, agent: { featured: true } } }))['git:push']?.featured, true);
+  assert.equal(byId(repo({ actions: { agent: { featured: true } } })).agent?.featured, true);
+});
+
+test("a git-only action needs the repo's own .git, and a custom command with the same id wins", () => {
+  const noGit = mkRepo({ 'package.json': json({ name: 'demo', scripts: SCRIPTS }), 'pnpm-lock.yaml': '' });
+  const ids2 = listActions(buildContext(noGit)).map((a) => a.id);
+  assert.ok(ids2.includes('agent') && !ids2.includes('git:push') && !ids2.includes('git:status'));
+  const dir = repo({ commands: { update: { run: './my-update.sh', description: 'My update' } } });
+  const updates = listActions(buildContext(dir)).filter((a) => a.id === 'update');
+  assert.equal(updates.length, 1);
+  assert.deepEqual(updates[0]?.argv, ['update']);
+  assert.equal(updates[0]?.label, 'My update');
+});
+
 test('outside a repo there are no actions', () => {
   assert.deepEqual(listActions(buildContext(mkRepo({}))), []);
 });

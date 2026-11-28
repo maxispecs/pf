@@ -10,8 +10,10 @@ import { printLost } from '@pulpfixer/kit/ui/lost';
 import { printActionArt } from './art/index.js';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badge, h2, promptLine, termLine } from '@pulpfixer/kit/ui/text';
+import { detectPackageRepo } from '@pulpfixer/kit/detect/index';
 import { BUILTIN_PLUGINS } from './plugins/index.js';
 import { loadInstalledPlugins, registerPluginContributions } from './plugins/loader.js';
+import { loadOwnPackage, shouldLoadOwn } from './plugins/own.js';
 import { installDbDriver } from './plugins/manage.js';
 import { setDbDriverInstaller } from '@pulpfixer/kit/db';
 import { cachedLatest, refreshInBackground } from './update/check.js';
@@ -95,6 +97,12 @@ export async function main(argv: string[]): Promise<number> {
     },
     { logo: wantsLogo(first) },
   );
+  // A pipe or query checkout contributes its own commands. Only the menu, the list, actions and that
+  // command import it; everything else never runs the repo's code.
+  const ownRepo = ctx.repo ? detectPackageRepo(ctx.repo.root) : null;
+  if (shouldLoadOwn(first, ownRepo)) {
+    await loadOwnPackage(ownRepo!, { dryRun: argv.includes('--dry-run') || argv.includes('-n') });
+  }
   if (!first || !NO_UPDATE_CHECK.has(first)) refreshInBackground();
 
   if (!first) return local ? runLocalMenu(local) : runMenu(ctx);

@@ -5,7 +5,7 @@ import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag, takeOption } from '@pulpfixer/kit/util';
 import { buildStack, version } from '@pulpfixer/kit/version';
-import { defaultMeta } from '../actionmeta.js';
+import { defaultMeta, EXTRA_ACTIONS } from '../actionmeta.js';
 import { entriesFor } from '../menu.js';
 
 /** One thing the repo can do, as `pf actions --json` lists it (editors draw the featured ones as buttons). */
@@ -58,6 +58,24 @@ export function listActions(ctx: Context): ActionInfo[] {
       // `e.when` already holds a custom command's own `when`, else the default.
       when: over?.when ?? e.when ?? d.when ?? [],
       argv: e.argv,
+    });
+  }
+  // pf's own commands that fit any repo (`git:push` with no remote yet, `agent`, `update`, ...): offered on
+  // the settings page, never featured unless the repo says so. A repo action or custom command with the same id wins.
+  const taken = new Set(list.map((a) => a.id));
+  for (const x of EXTRA_ACTIONS) {
+    if (taken.has(x.id) || (x.needsGit && !ctx.repo.hasGit)) continue;
+    const over = ctx.config.actions?.[x.id];
+    const d = defaultMeta(x.id);
+    list.push({
+      id: x.id,
+      label: x.summary,
+      summary: x.summary,
+      group: x.group,
+      icon: over?.icon ?? d.icon,
+      featured: over?.featured ?? false,
+      when: over?.when ?? d.when ?? [],
+      argv: x.argv,
     });
   }
   return list;

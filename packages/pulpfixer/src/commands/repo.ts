@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { LEGACY_REPO_CONFIG, migrateRepoConfig, REPO_CONFIG, repoConfigName } from '@pulpfixer/kit/config';
 import { buildContext, type Context } from '@pulpfixer/kit/context';
+import { detectPackageRepo } from '@pulpfixer/kit/detect/index';
 import { findDeployHelpers, type DeployHelper } from '@pulpfixer/kit/detect/helpers';
 import { capture, formatCmd, runCmd } from '@pulpfixer/kit/exec';
 import { ensureLocalIgnored } from '@pulpfixer/kit/local-state';
@@ -14,6 +15,7 @@ import { badgeLabel, h2, termLine, ul } from '@pulpfixer/kit/ui/text';
 import { exists, interactive, readText, takeFlag } from '@pulpfixer/kit/util';
 import type { Command } from '@pulpfixer/kit/types';
 import { startAgent } from '../agent/launch.js';
+import { trustCheckout } from '../plugins/own.js';
 import { packagedSkillFile } from '../skills/packages.js';
 import { pickDeploy, runDeployAuto } from './deploy.js';
 import { REPO_COMMIT_USAGE, runRepoCommit } from './repocommit.js';
@@ -393,6 +395,12 @@ export const repoCommand: Command = {
     if (!noDeploy) {
       process.stderr.write(`\n${h2('Deploy', c)}\n`);
       deploy = await planDeploy(ctx, { force: forceDeploy, dryRun }, done);
+    }
+
+    const ownPkg = detectPackageRepo(root);
+    if (ownPkg) {
+      if (!dryRun) trustCheckout(root);
+      done.push(`own package: ${dryRun ? 'would trust' : 'trusted'} ${ownPkg.packageName}`);
     }
 
     process.stderr.write(`\n${h2(dryRun ? 'Would do (dry run, nothing written)' : 'Done', c)}\n${ul(done, c)}\n`);

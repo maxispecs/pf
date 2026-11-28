@@ -41,10 +41,14 @@ Rules:
 2. **Read-only unless it says otherwise.** A query that changes data needs `writes: true`: pf then asks for confirmation and honors `--dry-run`. Without it, `db.exec`, `db.insert`, `db.update` and `db.deleteFrom` throw. `update` and `deleteFrom` need a where.
 3. **No connection details or secrets in the code**: no hosts, users, passwords or DSNs. The connection name (`{{connection}}`) is the only link to the database; `--db` picks another.
 4. **The schema comes from the user.** You have no database tools and must not try to connect: ask for the table definitions (DDL, a migration folder, or a description) and for what each query should answer. Do not guess column names.
-5. **Params**: a camelCase name is a kebab flag (`productId` is `--product-id`); `type` is `string` (default), `number` or `boolean`; `required`, `default`, `help` and `choices` as needed.
+5. **Params**: a camelCase name is a kebab flag (`productId` is `--product-id`); `type` is `string` (default), `number` or `boolean`; `required`, `default`, `help` and `choices` as needed. In a terminal, pf asks for a required flag that was left off (a pick when it has `choices`).
 6. **Money and big numbers**: DECIMAL and BIGINT values may arrive as strings (MySQL, PostgreSQL `numeric` / `int8`). Keep them strings or convert them deliberately, never through floating point.
 7. **Post-processing** is plain TypeScript in `run`: return an array of row objects (or what `db.query` gives).
 8. **No third-party runtime dependencies.** `@pulpfixer/plugin-db` and `@pulpfixer/kit` are the only ones.
+
+## Running pf in this repo
+
+The global pf, run here, treats this checkout as `@pulpfixer/query-{{name}}`. The menu and `pf actions --all` list one action per query (`{{name}}:<query>`, icon `play`). A query with `writes: true` also gets `{{name}}:<query>:dry-run` (icon `beaker`). None is a button until `pf actions feature {{name}}:<query>`. The first run asks before loading this build; `pf repo` remembers the yes. Update `@pulpfixer/plugin-db` when the command works but the actions do not appear.
 
 ## Testing
 

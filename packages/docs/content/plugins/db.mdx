@@ -147,6 +147,7 @@ dbSink({ connection: 'reporting', write: (db, rows) => db.exec(sql`...`) })     
 
 - A **source** is opened read-only (`writes: 'deny'`) and streams the result in batches through `db.stream(query, batchSize)`. A driver that can fetch in pieces never holds the whole table: PostgreSQL does (a portal fetched `batchSize` rows at a time, the connection held until the stream ends), and so does SQLite. A driver without `stream` falls back to reading the whole result and slicing it, so every driver works, only the big-table case differs.
 - A **sink** runs in one transaction held open for the whole pipe: committed when the pipe worked, rolled back when it failed. Under `--dry-run` it opens no transaction and reports what it would insert (`would insert 42 rows into invoices_copy`; a `write` sink prints each statement).
+- `transaction: false` on a sink (`dbSink({ connection, transaction: false, write })`) holds no transaction: every statement commits by itself, a `write` can open short transactions of its own with `db.transaction`, and a pipe that fails keeps what it already wrote. Use it when the output cannot take one big transaction (DynamoDB allows 100 statements in one) and the write is safe to run again (skip what exists).
 - A `table` sink inserts the row keys as columns; consecutive rows with the same keys share one `INSERT`, and no statement binds more than 30000 values. Table and column names go through `sql.id`.
 
 `db.stream(q, batchSize = 500)` is also in the `Db` helpers for your own scripts: an async iterable of row arrays.

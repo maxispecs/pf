@@ -41,6 +41,7 @@ import { err, out } from '@pulpfixer/kit/ui/palette';
 import { pick } from '@pulpfixer/kit/ui/picker';
 import { h2, termLine } from '@pulpfixer/kit/ui/text';
 import { pluginEntries } from './plugins/index.js';
+import { ownFor } from './plugins/own.js';
 import { interactive } from '@pulpfixer/kit/util';
 import { resolveProfile } from '@pulpfixer/kit/profiles';
 
@@ -316,6 +317,7 @@ export function entriesFor(ctx: Context): Entry[] {
     entries.push(tool(aboutCommand, 'Help'));
   }
   entries.push(...pluginEntries(ctx));
+  const ownList = ownMenuEntries(ctx, action);
   const byGroup = (list: Entry[]) =>
     list
       .map((e, i) => ({ e, i }))
@@ -323,7 +325,28 @@ export function entriesFor(ctx: Context): Entry[] {
       .map(({ e }) => e);
   // One group for the repo's own entries keeps them together above the rest, whatever groups they had.
   const repoGroup = ctx.repo?.name ?? '';
-  return [...byGroup(fromRepo).map((e) => ({ ...e, group: repoGroup })), ...byGroup(entries)];
+  // The checkout's pipes or queries lead the repo block. Their group stays `pipes` or `queries`.
+  return [...ownList, ...byGroup(fromRepo).map((e) => ({ ...e, group: repoGroup })), ...byGroup(entries)];
+}
+
+/** The own package's entries, with the action defaults filled in (`featured` stays off until the repo says so). */
+function ownMenuEntries(
+  ctx: Context,
+  action: (id: string, argv: string[], own?: { icon?: string; featured?: boolean; when?: string[] }) => Pick<Entry, 'id' | 'argv' | 'icon' | 'featured' | 'when'>,
+): Entry[] {
+  const plugin = ownFor(ctx.repo?.root)?.plugin;
+  if (!plugin?.own) return [];
+  let list: Entry[];
+  try {
+    list = plugin.own(ctx);
+  } catch {
+    return [];
+  }
+  return list.map((e) => {
+    if (!e.id || !e.argv) return e;
+    const meta = action(e.id, e.argv, { icon: e.icon, featured: e.featured ?? false, ...(e.when ? { when: e.when } : {}) });
+    return { ...e, ...meta };
+  });
 }
 
 /** Static grouped list: `pf list`, and the fallback when there is no terminal. */

@@ -42,7 +42,7 @@ Built-in names (`dev`, `build`, `test`, `lint`, `install`) override detection. `
 }
 ```
 
-Overrides for the repo's buttons by action id (`dev`, `deploy:staging`, `publish:staging`, `doc`, `build`, `install:local`, a custom command's name, ...). `featured` shows or hides the button, `icon` is a codicon name, `when` limits when it shows (`changes`: uncommitted files, `unpushed`: commits no remote has, `pfBehind`: the installed pf is older than the repo's stack; a string or a list, all must hold, `[]` for always). Defaults: `git:push` needs `unpushed`, `repo:commit` needs `changes`, `cycle` needs `pfBehind`. They beat a custom command's own `icon` / `featured` / `when`, which beat the defaults. An unknown condition name is ignored. `pf actions --all` lists the ids; `pf actions feature <id>` and `unfeature <id>` write this section. A bad icon name is ignored.
+Overrides for the repo's buttons by action id (`dev`, `deploy:staging`, `publish:staging`, `doc`, `build`, `install:local`, a custom command's name, and in a pipe or query package checkout `<name>:<pipe>` and `<name>:<pipe>:dry-run`, ...). `featured` shows or hides the button, `icon` is a codicon name, `when` limits when it shows (`changes`: uncommitted files, `unpushed`: commits no remote has, `pfBehind`: the installed pf is older than the repo's stack; a string or a list, all must hold, `[]` for always). Defaults: `git:push` needs `unpushed`, `repo:commit` needs `changes`, `cycle` needs `pfBehind`. They beat a custom command's own `icon` / `featured` / `when`, which beat the defaults. An unknown condition name is ignored. `pf actions --all` lists the ids; `pf actions feature <id>` and `unfeature <id>` write this section. A bad icon name is ignored.
 
 ## id
 

@@ -24,6 +24,12 @@ export interface Plugin {
   commands: Command[];
   /** Entries this plugin adds to the `pf` menu and `pf list`. */
   entries?(ctx: Context): Entry[];
+  /**
+   * Entries shown only when pf is running inside this package's own repo (a pipe or query package
+   * checkout). One per pipe or query, plus a dry-run twin where the command writes. The ordinary
+   * `entries` list is not shown there.
+   */
+  own?(ctx: Context): Entry[];
   /** Tools this plugin serves to agent CLIs through `pf mcp`. A built-in tool of the same name wins. */
   tools?(ctx: Context): Tool[];
   /** Database drivers this plugin adds for `pf db` (needs `api: 2`). See `@pulpfixer/kit/db`. */

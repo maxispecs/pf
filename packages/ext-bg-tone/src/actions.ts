@@ -20,6 +20,8 @@ export interface RepoAction {
 	when: string[];
 	/** The pf arguments that run it. */
 	argv: string[];
+	/** Heading the settings page lists it under (the repo's name for its own actions, `Develop` / `Agent` / `Tools` for pf's). */
+	group?: string;
 }
 
 /** The pf that printed the list: its version and the stack version it was built from (null: no stamp, an older pf). */
@@ -126,8 +128,10 @@ export function parseAction(raw: unknown): RepoAction | undefined {
 		return undefined;
 	}
 	const icon = typeof raw.icon === 'string' && ICON_NAME.test(raw.icon) ? raw.icon : FALLBACK_ICON;
+	const group = cleanText(raw.group);
 	return {
 		id,
+		...(group ? { group } : {}),
 		label: cleanText(raw.label) ?? id,
 		icon,
 		featured: raw.featured === true,

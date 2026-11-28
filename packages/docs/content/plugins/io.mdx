@@ -54,7 +54,7 @@ pf shows where the pipe reads and writes, and **asks before it writes** to anyth
 
 The outputs are closed after the body ran, and each is told whether the pipe worked:
 
-- a **database** output is one transaction: committed when the pipe worked, rolled back when it did not;
+- a **database** output is one transaction: committed when the pipe worked, rolled back when it did not (a sink given `transaction: false` has no such transaction: each statement commits on its own, for writes too big for one);
 - a **CSV** output writes a temporary file next to the target and moves it into place at the end, so a failed pipe leaves the old file (or none) untouched;
 - an **EventBridge** output holds its events until the pipe has worked and sends them then, so a failed pipe sends nothing (EventBridge cannot take an event back, so a call that fails part-way leaves the earlier events sent, and the error says how many);
 - if one output fails to commit, the outputs after it are told to discard.

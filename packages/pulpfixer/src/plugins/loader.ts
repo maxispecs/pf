@@ -36,6 +36,7 @@ export function validatePlugin(value: unknown): Plugin | string {
     if (!c || typeof c.name !== 'string' || typeof c.run !== 'function') return 'a command is missing its name or run()';
   }
   if (p.tools !== undefined && typeof p.tools !== 'function') return 'tools must be a function returning the tool list';
+  if (p.own !== undefined && typeof p.own !== 'function') return 'own must be a function returning menu entries';
   if (p.api !== undefined && (typeof p.api !== 'number' || p.api > PLUGIN_API)) return `it needs plugin API ${String(p.api)}, this pf has ${PLUGIN_API}: run pf update`;
   if (p.dbDrivers !== undefined) {
     if (!Array.isArray(p.dbDrivers)) return 'dbDrivers must be an array of database drivers';
