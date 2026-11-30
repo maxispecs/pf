@@ -10,7 +10,8 @@ import { cachedExtension } from './extensions.js';
 import { applyObsidian } from './obsidian/apply.js';
 import { detectObsidian, listVaults, obsidianConfigDir, resolveVault } from './obsidian/vaults.js';
 import { cachedPreset, fetchPreset } from './presets.js';
-import { SUITE_PACKAGE, fetchSuite, featureOf, type FetchedSuite, type Suite, type SuiteFeature } from './suitefile.js';
+import { SUITE_PACKAGE, fetchSuite, featureOf, withBuiltins, type FetchedSuite, type Suite, type SuiteFeature } from './suitefile.js';
+import { installSwitcher, switcherStatus } from './switcher/install.js';
 import { readSuiteState, recordEnabled } from './suitestate.js';
 
 /**
@@ -56,7 +57,7 @@ export function loadSuite(offline: boolean, quiet = false): FetchedSuite | null 
     process.stdout.write(`${c.bold(`${SUITE_PACKAGE} v${short(got.version)}`)} ${c.dim(`(${where})`)}\n`);
   }
   if (got.note) process.stderr.write(`${badgeLabel('warning', err())} ${got.note}: using the cached copy\n`);
-  return got;
+  return { ...got, suite: withBuiltins(got.suite) };
 }
 
 export type FeatureState = 'on' | 'partial' | 'off' | 'unavailable';
@@ -73,10 +74,20 @@ function appOf(feature: SuiteFeature): string {
   return cachedPreset(feature.preset)?.preset?.app ?? feature.preset;
 }
 
+function switcherFeatureStatus(feature: SuiteFeature): FeatureStatus {
+  const s = switcherStatus();
+  if (!s.supported) return { feature, state: 'unavailable', detail: 'macOS only' };
+  if (!s.installed) return { feature, state: 'off', detail: `not installed (hotkey ${s.hotkey})` };
+  return s.running
+    ? { feature, state: 'on', detail: `running on ${s.hotkey}` }
+    : { feature, state: 'partial', detail: `installed but not running (hotkey ${s.hotkey}): pf switcher install` };
+}
+
 /** Where each feature stands on this machine. Reads files and Cursor's extension list; no network. */
 export function featureStatuses(suite: Suite): FeatureStatus[] {
   const saved = readSuiteState();
   return suite.features.map((feature): FeatureStatus => {
+    if (feature.builtin === 'switcher') return switcherFeatureStatus(feature);
     const appId = appOf(feature);
     if (appId === 'obsidian') {
       if (!detectObsidian()) return { feature, state: 'unavailable', detail: `Obsidian not found here (${obsidianConfigDir()})` };
@@ -145,6 +156,7 @@ export interface EnableOptions {
 /** Turn one suite feature on: its preset (and extension packages) applied to the app it configures. Returns the exit code. */
 export async function enableFeature(feature: SuiteFeature, opts: EnableOptions = {}): Promise<number> {
   const offline = opts.offline ?? false;
+  if (feature.builtin === 'switcher') return installSwitcher({ yes: opts.yes ?? false, dryRun: opts.dryRun ?? false });
   const first = fetchPreset(feature.preset, { offline });
   if ('error' in first) return fail(first.error);
 

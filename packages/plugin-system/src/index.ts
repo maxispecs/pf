@@ -1,6 +1,7 @@
 import type { Entry } from '@pulpfixer/kit/types';
 import type { Plugin } from '@pulpfixer/kit/plugin';
 import { suiteCommand } from './commands/suite.js';
+import { switcherCommand } from './commands/switcher.js';
 import { sysCommand } from './commands/sys.js';
 
 export { BG_TONE_EXTENSION, CURSOR_FEATURE, bgToneStatus, enableFeatures, featureStatuses, installSuite, updateSuiteExtensions, type BgToneStatus } from './suite.js';
@@ -16,7 +17,7 @@ export { systemVersions, type SystemVersions } from './versions.js';
 export const systemPlugin: Plugin = {
   name: 'system',
   summary: 'Apply standard app configuration presets (pf sys)',
-  commands: [sysCommand, suiteCommand],
+  commands: [sysCommand, suiteCommand, switcherCommand],
   entries(ctx): Entry[] {
     return [
       {
@@ -32,6 +33,13 @@ export const systemPlugin: Plugin = {
         group: 'Tools',
         detail: 'pf suite list and enable',
         run: () => suiteCommand.run(ctx, []),
+      },
+      {
+        name: 'switcher',
+        summary: 'Hotkey window switcher for Cursor (macOS)',
+        group: 'Tools',
+        detail: 'pf switcher status, list, install and config',
+        run: () => switcherCommand.run(ctx, []),
       },
     ];
   },

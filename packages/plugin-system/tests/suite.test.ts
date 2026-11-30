@@ -361,7 +361,10 @@ test('pf suite config: show, set, get, unset round-trip', async () => {
       const shown = await runSuite(['config', '--json']);
       assert.equal(shown.code, 0);
       const json = JSON.parse(shown.stdout) as { file: string; settings: { key: string; value: string; source: string }[] };
-      assert.deepEqual(json.settings.map((s) => [s.key, s.value, s.source]), [['reposDir', '~/dev', 'default']]);
+      assert.deepEqual(json.settings.map((s) => [s.key, s.value, s.source]), [
+        ['reposDir', '~/dev', 'default'],
+        ['switcherHotkey', 'option+space', 'default'],
+      ]);
       assert.equal(json.file, path.join(home, 'config.json'));
 
       assert.equal((await runSuite(['config'])).code, 0);

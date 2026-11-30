@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_HOTKEY, parseHotkey } from './hotkey.js';
 import { pluginSettings, savePluginSettings } from './plugin-settings.js';
 
 /**
@@ -65,6 +66,15 @@ export const SUITE_SETTINGS: Record<string, SettingDef> = {
     env: 'PF_REPOS_DIR',
     normalize: normalizeDir,
     resolve: (v) => expandHome(v),
+  },
+  switcherHotkey: {
+    key: 'switcherHotkey',
+    description: 'Global hotkey of the Cursor window switcher (pf switcher), like option+space or ctrl+option+k',
+    default: DEFAULT_HOTKEY,
+    normalize(raw) {
+      const got = parseHotkey(raw);
+      return 'error' in got ? { error: got.error } : { value: got.hotkey.text };
+    },
   },
 };
 

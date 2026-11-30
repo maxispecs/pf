@@ -19,6 +19,8 @@ export interface SuiteFeature {
   packages: string[];
   /** Left out of a bare `pf suite enable`: it has to be named (or picked). */
   optional: boolean;
+  /** A feature pf itself carries (no preset): `switcher`. Only `BUILTIN_FEATURES` sets it; a `suite.json` never does. */
+  builtin?: string;
 }
 
 export interface Suite {
@@ -108,6 +110,27 @@ export function fetchSuite(opts: { offline?: boolean } = {}): FetchedSuite | { e
   if (!now) return { error: `${SUITE_PACKAGE} installed but holds no package.json` };
   if (!now.suite) return { error: `${SUITE_PACKAGE} v${now.version} is unusable: ${now.problem}` };
   return { suite: now.suite, version: now.version, source: 'registry', ...(before && before.version !== now.version ? { previous: before.version } : {}) };
+}
+
+/**
+ * Features that ship inside pf rather than in `suite.json`: the file is fetched at its latest version by every
+ * pf, and an older pf refuses a feature it does not know, so a new kind of feature cannot be added there.
+ * They are added to the fetched suite (`withBuiltins`) unless `suite.json` already lists the id.
+ */
+export const BUILTIN_FEATURES: SuiteFeature[] = [
+  {
+    id: 'switcher',
+    summary: 'Cursor window switcher: a global hotkey opens a panel of open windows with each project\'s logo and tone color (macOS)',
+    preset: '',
+    packages: [],
+    optional: true,
+    builtin: 'switcher',
+  },
+];
+
+export function withBuiltins(suite: Suite): Suite {
+  const extra = BUILTIN_FEATURES.filter((b) => !suite.features.some((f) => f.id === b.id));
+  return extra.length ? { ...suite, features: [...suite.features, ...extra] } : suite;
 }
 
 export const featureOf = (suite: Suite, id: string): SuiteFeature | undefined => suite.features.find((f) => f.id === id);

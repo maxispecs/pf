@@ -130,7 +130,7 @@ test('newRepoPath joins one plain folder name under reposDir', () => {
   sandbox(() => {
     assert.deepEqual(newRepoPath('query-foo'), { path: path.join(base, 'query-foo') });
     for (const bad of ['../x', 'a/b', 'a\\b', '..', '.', '', 'x\0y']) assert.ok('error' in newRepoPath(bad), JSON.stringify(bad));
-    assert.deepEqual(suiteSettings().map((s) => s.key), ['reposDir']);
+    assert.deepEqual(suiteSettings().map((s) => s.key), ['reposDir', 'switcherHotkey']);
   }, base);
   fs.rmSync(base, { recursive: true, force: true });
 });
