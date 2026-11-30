@@ -1,0 +1,108 @@
+---
+title: Scratch actions
+---
+
+# Scratch actions
+
+A **scratch action** is something of your own that pf runs by name: a script, or a small set of pipes and queries. It is not part of a repo's committed files and not a package: you make it in a minute with `pf action new`, and `pf <name>` runs it from anywhere.
+
+Where it lives decides where it works:
+
+| Scope | Folder | Seen in |
+|-------|--------|---------|
+| global | `~/.pf/actions/<name>/` | every repo on this machine (`PF_HOME` moves `~/.pf`) |
+| repo | `<repo>/.pf/actions/<name>/` | that repo only. The folder is [machine-local](/concepts/local-settings) and never committed |
+
+A repo action wins over a global one with the same name. An action never takes the name of a built-in command or shortcut (`pf action new dev` is refused).
+
+Scratch actions are not the repo's actions. [`pf actions`](/commands/tools-and-repo#pf-actions) lists what the *repo* offers (run, deploy, ...), and also lists your scratch actions with an `origin` field: `repo` (the repo's helpers, commands and its own pipes or queries), `scratch` (yours) or `pf` (pf's own commands). In the `pf` menu they come after the repo's block and before pf's own tools, marked `[scratch]`, with `scratch · global · script` or `scratch · repo · pipes+queries` under the list while one is highlighted.
+
+## Making one
+
+```bash
+pf action new backup                       # a script (asks where it lives in a repo, and a summary)
+pf action new backup --global --summary "Back up my notes"
+pf action new orders --pipes               # pipes
+pf action new revenue --queries --repo     # queries, for this repo only
+pf action new etl --bundle                 # pipes and queries in one
+pf action new backup --dry-run             # show what would be written
+```
+
+A folder with an `action.json` and a starter file is written. Nothing is overwritten, and a repo action also puts `.pf/` in the repo's `.gitignore`.
+
+### A script
+
+```json
+{ "schema": 1, "summary": "Back up my notes", "run": "./run.sh", "shortcuts": ["bk"] }
+```
+
+`run` is a command line that runs **in the action's folder**. Arguments after the name come through (`pf backup now` runs `./run.sh now`). `--dry-run` / `-n` are pf's: the command is printed and not run. The script's environment has `PF_ACTION`, `PF_ACTION_DIR`, `PF_CWD` (where you ran pf) and `PF_REPO_ROOT` (when in a repo).
+
+### A bundle of pipes and queries
+
+```json
+{ "schema": 1, "summary": "Orders to CSV", "package": { "entry": "index.mjs" }, "contains": ["pipes"] }
+```
+
+`package.entry` is a `.mjs` / `.js` file inside the folder (never a path that leaves it, never a link out). It default-exports a plugin, or a **function that returns one**. pf calls the function with its own APIs, because a folder under `~/.pf` has no `node_modules`:
+
+```js
+export default ({ io, db, csv, pdf }) =>
+  io.definePipes({
+    name: 'orders',
+    summary: 'Orders to CSV',
+    pipes: {
+      export: {
+        summary: 'Open orders to a CSV file',
+        params: { out: { default: 'orders.csv' } },
+        inputs: () => ({ orders: db.dbSource({ connection: 'shop', query: db.sql`SELECT * FROM orders WHERE open` }) }),
+        outputs: ({ out }) => ({ file: csv.csvSink({ path: out, mode: 'overwrite' }) }),
+      },
+    },
+  });
+```
+
+`io`, `db`, `csv` and `pdf` are the `/api` of [plugin-io](/plugins/io), [plugin-db](/plugins/db), [plugin-csv](/plugins/csv) and [plugin-pdf](/plugins/pdf): the same `definePipes`, `defineQueries`, `sql` and adapters a [pipe package](/plugins/writing-a-pipe-package) or [query package](/plugins/writing-a-query-package) imports. An action that has both returns one plugin with the commands of each (`pf etl pipes sample`, `pf etl queries ping`). `contains` (`pipes`, `queries`, or both, the default) is only the label: it lets the menu say what a bundle holds without running it.
+
+`pf orders export --dry-run` is the pipe's own dry run. In the menu, a bundle opens a submenu of its pipes and queries.
+
+**Trust.** Nothing is imported to list or show an action. A bundle's code runs only after you confirm its folder (the same question and `~/.pf/own-trust.json` as a [pipe or query checkout](/plugins/writing-a-pipe-package#running-pf-in-the-package-repo)); without a terminal an untrusted bundle is not loaded. A script is yours: it runs when you run it, and `--dry-run` shows the line first.
+
+## `pf action`
+
+```bash
+pf action                          # list: this repo's, then the global ones (--json for tools)
+pf action new <name> [--script|--pipes|--queries|--bundle] [--repo|--global] [--summary <text>] [--dry-run]
+pf action run <name> [args]        # the same as pf <name> [args]
+pf action shortcut <name> bk b     # short names that run it (--remove takes them off)
+pf action rm <name> [--yes] [--dry-run]
+```
+
+A folder pf cannot read (bad JSON, an unknown key, a bad name) is reported by `pf action` and skipped; the others still work. The manifest is strict: unknown keys are errors. Fields: `summary` (required), exactly one of `run` or `package`, and optionally `shortcuts`, `icon` (a codicon), `featured`, `when` (`changes`, `unpushed`, `pfBehind`), `group`, `contains`.
+
+## Your own shortcuts
+
+Shortcuts are configurable now. `pf shortcut` makes your own:
+
+```bash
+pf shortcut add vv versions                      # pf vv = pf versions   (saved in ~/.pf/config.json)
+pf shortcut add rel "deploy staging" --repo     # this repo only         (saved in pulpfixer.json)
+pf shortcut add bk backup --summary "Back up"   # a shortcut may stand for a scratch action
+pf shortcut                                      # yours and the repo's
+pf shortcut remove vv
+```
+
+```json
+{ "shortcuts": { "vv": { "target": ["versions"], "summary": "What is installed" } } }
+```
+
+`pf <name> [args]` runs `pf <target...> [args]`. The target must be a pf command, a command of the repo's `pulpfixer.json` or a scratch action. The rules:
+
+- A name that a built-in command or a built-in shortcut has is refused. Order of the rest: the repo's, then yours, then the names an action lists in its `shortcuts`; an earlier one keeps a name.
+- A shortcut never stands for another configured shortcut (no loops). Point it at the command itself.
+- Resolution order for `pf <word>`: built-in command, the repo's `pulpfixer.json` command, your shortcuts, then scratch actions.
+- `pf s` and `pf help` list them with where each comes from: `(yours)`, `(repo)`, `(action)`; one that cannot be used is listed with the reason.
+
+## An unknown command
+
+`pf dve` (a typo, or something you wish existed) prints the usual error, and Travolta first. Then, in a terminal, pf asks whether to make `pf dve` something: a **shortcut** for a command you name, a **scratch action**, or no (the default). Say no and the exit code stays 2; make one and it is 0. Without a terminal pf prints the two commands instead (`pf shortcut add dve <command>`, `pf action new dve`) and creates nothing.

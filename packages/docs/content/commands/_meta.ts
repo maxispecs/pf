@@ -7,6 +7,7 @@ const meta: MetaRecord = {
   deploy: 'Deploy and publish',
   'tools-and-repo': 'Tools and repo setup',
   shortcuts: 'Shortcuts',
+  'scratch-actions': 'Scratch actions',
 }
 
 export default meta

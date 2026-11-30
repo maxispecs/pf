@@ -29,7 +29,11 @@ A shortcut is a short name for a full command. Extra arguments pass through to t
 | `pf t` | `pf troubleshoot` | Troubleshoot with the agent and AWS |
 | `pf up` | `pf s3` | Upload to the exchange bucket |
 
-## Adding one
+## Your own
+
+`pf shortcut add <name> <command...>` makes one of your own (saved in `~/.pf/config.json`, or the repo's `pulpfixer.json` with `--repo`), and a scratch action can list short names too. They show in `pf s` with their origin. See [Scratch actions](/commands/scratch-actions#your-own-shortcuts). An unknown command offers to create one.
+
+## Adding a built-in one
 
 A shortcut is one entry in `SHORTCUTS` in `packages/pulpfixer/src/commands/shortcuts.ts`:
 
@@ -37,6 +41,6 @@ A shortcut is one entry in `SHORTCUTS` in `packages/pulpfixer/src/commands/short
 { names: ['docs'], target: ['doc'], summary: 'Run the docs site locally (pf doc)', group: 'Docs & deploy' },
 ```
 
-`group` is one of the command groups; `pf s` shows the shortcut under it.
+`group` is one of the command groups; `pf s` shows the shortcut under it (shortcuts you configure bring their own groups, `Yours` and `Scratch actions`).
 
 `names` can hold several short names for the same target, and `target` can have fixed arguments, such as `['deploy', 'staging']`. Add a test in `packages/pulpfixer/tests/shortcuts.test.ts`.

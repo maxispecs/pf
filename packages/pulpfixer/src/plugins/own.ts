@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pfHome } from '@pulpfixer/kit/constants';
+import type { ScratchAction } from '@pulpfixer/kit/scratch-actions';
 import type { PackageRepo } from '@pulpfixer/kit/detect/index';
 import { runCmd, shellCmd } from '@pulpfixer/kit/exec';
 import type { Plugin } from '@pulpfixer/kit/plugin';
@@ -203,4 +204,93 @@ export async function loadOwnPackage(repo: PackageRepo, opts: { dryRun?: boolean
     warn(`${repo.packageName} did not load: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
     return null;
   }
+}
+
+const actionPlugins = new Map<string, Plugin>();
+
+/** What pf hands a bundle that exports a function: the APIs pipe and query packages import. */
+export interface ActionApi {
+  /** `@pulpfixer/plugin-io/api`: `definePipes`, `from`, `memorySource`, ... */
+  io: typeof import('@pulpfixer/plugin-io/api');
+  /** `@pulpfixer/plugin-db/api`: `defineQueries`, `sql`, `dbSource`, `dbSink`, ... */
+  db: typeof import('@pulpfixer/plugin-db/api');
+  /** `@pulpfixer/plugin-csv/api`: `csvSource`, `csvSink`. */
+  csv: typeof import('@pulpfixer/plugin-csv/api');
+  /** `@pulpfixer/plugin-pdf/api`: `pdfSource`, `pdfSink`, `PdfDoc`. */
+  pdf: typeof import('@pulpfixer/plugin-pdf/api');
+}
+
+async function actionApi(): Promise<ActionApi> {
+  const [io, db, csv, pdf] = await Promise.all([
+    import('@pulpfixer/plugin-io/api'),
+    import('@pulpfixer/plugin-db/api'),
+    import('@pulpfixer/plugin-csv/api'),
+    import('@pulpfixer/plugin-pdf/api'),
+  ]);
+  return { io, db, csv, pdf };
+}
+
+/**
+ * Import a scratch action's bundle (a module that default-exports a Plugin of pipes and/or queries), after the
+ * user has trusted its folder: the same confirmation as a pipe or query checkout, kept in `own-trust.json`
+ * by the folder's real path. Without a terminal an untrusted folder is refused. A failure is a warning
+ * and null, never an exception. The plugin's database drivers and IO adapters are registered.
+ */
+export async function loadActionPackage(action: ScratchAction): Promise<Plugin | null> {
+  const cached = actionPlugins.get(action.dir);
+  if (cached) return cached;
+  const label = `scratch action ${action.name}`;
+  const entryRel = action.manifest.package?.entry;
+  if (!entryRel) {
+    warn(`${label} is a script, not a bundle`);
+    return null;
+  }
+  let dir: string;
+  let entry: string;
+  try {
+    dir = fs.realpathSync(action.dir);
+    entry = fs.realpathSync(path.join(dir, entryRel));
+  } catch {
+    warn(`${label}: ${entryRel} does not exist`);
+    return null;
+  }
+  // A link inside the folder must not lead the import somewhere else.
+  if (entry !== dir && !entry.startsWith(dir + path.sep)) {
+    warn(`${label}: ${entryRel} leads outside the action folder`);
+    return null;
+  }
+  if (!isTrusted(dir)) {
+    const tty = Boolean(process.stdin.isTTY && process.stderr.isTTY);
+    if (!tty) {
+      note(`${label}: not loaded (no terminal to confirm). Run it once in a terminal to trust ${dir}.`);
+      return null;
+    }
+    if (!(await confirm(`Run the code in ${dir}?`))) {
+      note(`${label}: not loaded`);
+      return null;
+    }
+    trustCheckout(dir);
+  }
+  try {
+    const mod = (await import(pathToFileURL(entry).href)) as { default?: unknown };
+    // The module exports a Plugin, or a function that gets pf's own APIs and returns one: a folder under
+    // ~/.pf has no node_modules to import `definePipes` from.
+    const made = typeof mod.default === 'function' ? await (mod.default as (api: ActionApi) => unknown)(await actionApi()) : mod.default;
+    const checked = validatePlugin({ default: made });
+    if (typeof checked === 'string') {
+      warn(`${label} did not load: ${checked}`);
+      return null;
+    }
+    registerPluginContributions([checked]);
+    actionPlugins.set(action.dir, checked);
+    return checked;
+  } catch (e) {
+    warn(`${label} did not load: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
+    return null;
+  }
+}
+
+/** Forget imported action bundles (tests start clean). */
+export function resetActionPlugins(): void {
+  actionPlugins.clear();
 }

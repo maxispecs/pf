@@ -1,5 +1,8 @@
 import type { Command, Group } from '@pulpfixer/kit/types';
 
+/** Where a shortcut comes from: pf itself, the repo's pulpfixer.json, the user's config or a scratch action's manifest. */
+export type ShortcutOrigin = 'builtin' | 'repo' | 'user' | 'action';
+
 /** Short names for a full pf command line. Add new ones to SHORTCUTS. */
 export interface Shortcut {
   /** Every short name for the target; each one runs it. */
@@ -7,7 +10,10 @@ export interface Shortcut {
   /** The full command it stands for, e.g. ['deploy', 'staging']. */
   target: string[];
   summary: string;
-  group: Group;
+  /** One of `GROUPS`, or a name of its own for configured shortcuts (`Yours`, `Scratch actions`). */
+  group: string;
+  /** Missing means built in. */
+  origin?: ShortcutOrigin;
 }
 
 export const SHORTCUTS: Shortcut[] = [
@@ -42,7 +48,7 @@ export function shortcutCommand(s: Shortcut, name: string, resolve: (name: strin
   return {
     name,
     summary: s.summary,
-    group: s.group,
+    group: s.group as Group,
     usage: `pf ${name} [args]  (same as ${full} [args])`,
     async run(ctx, args) {
       const [name, ...fixed] = s.target;

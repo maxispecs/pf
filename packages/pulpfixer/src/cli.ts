@@ -2,6 +2,9 @@ import { allCommands, findCommand } from './commands/index.js';
 import { GROUPS } from '@pulpfixer/kit/types';
 import { buildContext, type Context } from '@pulpfixer/kit/context';
 import { SHORTCUTS } from './commands/shortcuts.js';
+import { reservedWith, shortcutSet } from './shortcutconfig.js';
+import { runConfigured } from './userrun.js';
+import { suggestCreate } from './unknown.js';
 import { runDevCycle } from './devcycle.js';
 import { localRoot, runLocalMenu } from './local.js';
 import { printList, runCustom, runMenu } from './menu.js';
@@ -21,7 +24,7 @@ import { buildStack, version } from '@pulpfixer/kit/version';
 
 const NO_UPDATE_CHECK = new Set(['update', 'setup', 'uninstall', 'doctor', 'mcp']);
 
-export function helpText(): string {
+export function helpText(ctx?: Context): string {
   const c = out();
   const lines: string[] = [];
   lines.push(`${h2('Usage', c)}  ${termLine('pf [command] [args]', c)}`);
@@ -29,6 +32,9 @@ export function helpText(): string {
   // Commands stay grouped by category, separated by a blank line, without the category names.
   // Shortcuts get their own section below, not a line each among the commands.
   const shortNames = new Set(SHORTCUTS.flatMap((s) => s.names));
+  // With a context the shortcuts you and this repo defined are listed too, marked by where they come from.
+  const shortcuts = ctx ? shortcutSet(ctx, reservedWith(allCommands().map((x) => x.name))).list : SHORTCUTS;
+  const mark = (o: string | undefined) => (o === 'repo' ? '  (repo)' : o === 'user' ? '  (yours)' : o === 'action' ? '  (action)' : '');
   const cmds = allCommands().filter((cmd) => !cmd.hidden && !shortNames.has(cmd.name));
   for (const g of GROUPS) {
     const inGroup = cmds.filter((cmd) => cmd.group === g);
@@ -37,15 +43,15 @@ export function helpText(): string {
     const width = Math.max(...inGroup.map((x) => x.usage.length));
     for (const cmd of inGroup) lines.push(`  ${termLine(cmd.usage, c)}${' '.repeat(width - cmd.usage.length)}  ${cmd.summary}`);
   }
-  const shorts = SHORTCUTS.flatMap((s) => s.names.map((name) => ({ name, full: `pf ${s.target.join(' ')}` })));
+  const shorts = shortcuts.flatMap((s) => s.names.map((name) => ({ name, full: `pf ${s.target.join(' ')}`, origin: s.origin })));
   if (shorts.length) {
     lines.push('', h2('Shortcuts', c));
     const width = Math.max(...shorts.map((s) => `pf ${s.name}`.length));
     for (const s of shorts) {
       const short = `pf ${s.name}`;
-      lines.push(`  ${termLine(short, c)}${' '.repeat(width - short.length)}  ${c.dim('=')} ${termLine(s.full, c)}`);
+      lines.push(`  ${termLine(short, c)}${' '.repeat(width - short.length)}  ${c.dim('=')} ${termLine(s.full, c)}${c.dim(mark(s.origin))}`);
     }
-    lines.push(c.dim('  Extra args pass through: pf ds --dry-run'));
+    lines.push(c.dim('  Extra args pass through: pf ds --dry-run. Make your own: pf shortcut add <name> <command>'));
   }
   lines.push(
     '',
@@ -112,7 +118,7 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (first === '-h' || first === '--help' || first === 'help') {
-    process.stdout.write(helpText() + '\n');
+    process.stdout.write(helpText(ctx) + '\n');
     return 0;
   }
   if (first === 'list' || first === 'ask') {
@@ -137,6 +143,9 @@ export async function main(argv: string[]): Promise<number> {
     return cmd.run(ctx, rest);
   }
   if (ctx.config.commands[first]) return runCustom(ctx, first, rest);
+  // Your shortcuts, the repo's shortcuts and scratch actions come after everything pf itself has.
+  const configured = await runConfigured(ctx, first, rest);
+  if (configured !== null) return configured;
 
   const c = err();
   const near = suggest(first, ctx);
@@ -145,5 +154,7 @@ export async function main(argv: string[]): Promise<number> {
     `${badge.error(`unknown command "${first}".${near.length ? ` Did you mean: ${near.map((n) => c.bold(c.green(n))).join(', ')}?` : ''}`, c)}\n` +
       `Run ${termLine('pf list', c)} for what is available here, or ${termLine('pf help', c)}.\n`,
   );
-  return 2;
+  // Travolta has had his say; now offer to make the name real (a shortcut or a scratch action).
+  const made = await suggestCreate(ctx, first);
+  return made ?? 2;
 }

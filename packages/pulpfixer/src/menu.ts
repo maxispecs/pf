@@ -42,6 +42,7 @@ import { pick } from '@pulpfixer/kit/ui/picker';
 import { h2, termLine } from '@pulpfixer/kit/ui/text';
 import { pluginEntries } from './plugins/index.js';
 import { ownFor } from './plugins/own.js';
+import { scratchEntries } from './scratch.js';
 import { interactive } from '@pulpfixer/kit/util';
 import { resolveProfile } from '@pulpfixer/kit/profiles';
 
@@ -326,7 +327,13 @@ export function entriesFor(ctx: Context): Entry[] {
   // One group for the repo's own entries keeps them together above the rest, whatever groups they had.
   const repoGroup = ctx.repo?.name ?? '';
   // The checkout's pipes or queries lead the repo block. Their group stays `pipes` or `queries`.
-  return [...ownList, ...byGroup(fromRepo).map((e) => ({ ...e, group: repoGroup })), ...byGroup(entries)];
+  // Then the scratch actions (yours, kept apart from the repo's helpers and from pf's own tools), then pf's own.
+  return [
+    ...ownList.map((e) => ({ ...e, origin: 'repo' as const })),
+    ...byGroup(fromRepo).map((e) => ({ ...e, group: repoGroup, origin: 'repo' as const })),
+    ...scratchEntries(ctx),
+    ...byGroup(entries),
+  ];
 }
 
 /** The own package's entries, with the action defaults filled in (`featured` stays off until the repo says so). */
@@ -387,7 +394,7 @@ export async function runMenu(
     entries.map((e) => ({
       value: e,
       label: e.name,
-      hint: e.summary,
+      hint: e.origin === 'scratch' ? `${e.summary}  [scratch]` : e.summary,
       group: e.group,
       ...(e.detail ? { detail: e.detail } : {}),
     })),

@@ -8,6 +8,8 @@ A query package is a plugin that holds the SQL for one job (say, revenue recogni
 
 ## Start from the template
 
+For a handful of queries you only need on your machine, a [scratch action](/commands/scratch-actions) (`pf action new <name> --queries`) is quicker than a repo.
+
 A query package lives in its own repo, created in the suite's repos folder (`~/dev` by default, change it with `pf suite config set reposDir <folder>`; `--dir` picks another place). `pf template apply query-package` creates one that builds, tests and publishes as it is (see [Templates](/templates)):
 
 ```bash

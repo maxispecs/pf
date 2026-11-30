@@ -32,11 +32,11 @@ test('banner always carries the version', () => {
 });
 
 test('banner shows the stack version when the build has one', () => {
-  assert.equal(renderBanner({ version: '7.23.0', stack: '12.4.0' }, off), 'pf v7.23 (stack v12.4)');
+  assert.equal(renderBanner({ version: '7.23.0', stack: '12.4.0' }, off), 'pf v7.23 (v12.4)');
   assert.equal(renderBanner({ version: '7.23.0', stack: null }, off), 'pf v7.23');
   assert.equal(
     renderBanner({ version: '7.23.0', stack: '12.4.0', repo: 'web' }, off),
-    'pf v7.23 (stack v12.4)  ·  web',
+    'pf v7.23 (v12.4)  ·  web',
   );
 });
 

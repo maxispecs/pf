@@ -69,6 +69,17 @@ export interface ProfileConfig {
   agent?: { aws?: AgentAwsScope };
 }
 
+/** A configurable shortcut: `pf <name>` runs `pf <target...>`. Lives in `shortcuts` of `pulpfixer.json` or `~/.pf/config.json`. */
+export interface ShortcutDef {
+  /** The pf argv it stands for, e.g. `['deploy', 'staging']`. */
+  target: string[];
+  summary?: string;
+  group?: string;
+}
+
+/** A shortcut or action name: lowercase letters, digits and dashes, starting with a letter. */
+export const SHORT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+
 /** The repo config file at the repo root. */
 export const REPO_CONFIG = 'pulpfixer.json';
 /** The name older pf versions wrote. Still read while no pulpfixer.json exists; `pf rp` converts it. */
@@ -126,6 +137,8 @@ export interface RepoConfig {
   commands: Record<string, CustomCommand>;
   /** Overrides for the buttons `pf actions` lists (`featured`, `icon`), by action id. */
   actions?: Record<string, ActionOverride>;
+  /** Shortcuts this repo adds (`pf shortcut add --repo`): `pf <name>` runs `pf <target...>`. */
+  shortcuts?: Record<string, ShortcutDef>;
   /** Name of the user's profile this repo uses. */
   profile?: string;
   /** What the repo asks for. It can only narrow the profile's limits, never widen them. */
@@ -146,6 +159,8 @@ export interface UserConfig {
   profiles?: Record<string, ProfileConfig>;
   /** Profile used when neither a flag, PF_PROFILE nor pulpfixer.json names one. */
   defaultProfile?: string;
+  /** The user's own shortcuts (`pf shortcut add`): `pf <name>` runs `pf <target...>`. */
+  shortcuts?: Record<string, ShortcutDef>;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -191,8 +206,28 @@ export function parseActionOverrides(v: unknown): Record<string, ActionOverride>
   return Object.keys(out).length ? out : undefined;
 }
 
+/**
+ * Keep only well-formed entries of a `shortcuts` section: a valid name, a non-empty list of non-empty
+ * strings as the target. A bad entry is dropped, the rest is kept. `group` and `summary` are plain text.
+ */
+export function parseShortcuts(v: unknown): Record<string, ShortcutDef> | undefined {
+  if (!isObj(v)) return undefined;
+  const out: Record<string, ShortcutDef> = {};
+  for (const [name, o] of Object.entries(v)) {
+    if (!SHORT_NAME.test(name) || !isObj(o)) continue;
+    const target = Array.isArray(o.target) ? o.target : typeof o.target === 'string' ? o.target.trim().split(/\s+/) : [];
+    if (!target.length || target.some((t) => typeof t !== 'string' || !t.trim())) continue;
+    out[name] = {
+      target: (target as string[]).map((t) => t.trim()),
+      ...(typeof o.summary === 'string' && o.summary.trim() ? { summary: o.summary.trim() } : {}),
+      ...(typeof o.group === 'string' && o.group.trim() ? { group: o.group.trim() } : {}),
+    };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function loadRepoConfig(root: string): RepoConfig {
-  const raw = readJson<{ id?: unknown; name?: unknown; commands?: unknown; actions?: unknown; profile?: unknown; agent?: unknown; bgTone?: unknown }>(repoConfigPath(root));
+  const raw = readJson<{ id?: unknown; name?: unknown; commands?: unknown; actions?: unknown; shortcuts?: unknown; profile?: unknown; agent?: unknown; bgTone?: unknown }>(repoConfigPath(root));
   const commands: Record<string, CustomCommand> = {};
   if (raw && raw.commands && typeof raw.commands === 'object') {
     for (const [name, v] of Object.entries(raw.commands as Record<string, unknown>)) {
@@ -215,12 +250,14 @@ export function loadRepoConfig(root: string): RepoConfig {
     }
   }
   const actions = parseActionOverrides(raw?.actions);
+  const shortcuts = parseShortcuts(raw?.shortcuts);
   const scope = isObj(raw?.agent) ? parseAgentAwsScope(raw.agent.aws) : undefined;
   return {
     ...(typeof raw?.id === 'string' && raw.id.trim() ? { id: raw.id.trim() } : {}),
     ...(typeof raw?.name === 'string' ? { name: raw.name } : {}),
     commands,
     ...(actions ? { actions } : {}),
+    ...(shortcuts ? { shortcuts } : {}),
     ...(typeof raw?.profile === 'string' && raw.profile.trim() ? { profile: raw.profile.trim() } : {}),
     ...(scope ? { agent: { aws: scope } } : {}),
     ...(isObj(raw?.bgTone) ? { bgTone: raw.bgTone } : {}),
@@ -254,7 +291,9 @@ export function setRepoConfigSection(root: string, section: string, values: Reco
   let changed = false;
   for (const [k, v] of Object.entries(values)) {
     if (k === '__proto__' || JSON.stringify(next[k]) === JSON.stringify(v)) continue;
-    next[k] = v;
+    // A value of undefined removes the key.
+    if (v === undefined) delete next[k];
+    else next[k] = v;
     changed = true;
   }
   if (!changed) return { ok: true, changed: false };
@@ -275,9 +314,11 @@ export function userConfigPath(): string {
 
 export function loadUserConfig(): UserConfig {
   const raw = readJson<UserConfig & Record<string, unknown>>(userConfigPath()) ?? {};
-  const { profiles, defaultProfile, ...rest } = raw;
+  const { profiles, defaultProfile, shortcuts: rawShortcuts, ...rest } = raw;
+  const shortcuts = parseShortcuts(rawShortcuts);
   return {
     ...rest,
+    ...(shortcuts ? { shortcuts } : {}),
     ...(isObj(profiles) ? { profiles: Object.fromEntries(Object.entries(profiles).map(([k, v]) => [k, parseProfile(v)])) } : {}),
     ...(typeof defaultProfile === 'string' && defaultProfile.trim() ? { defaultProfile: defaultProfile.trim() } : {}),
   };
@@ -312,5 +353,48 @@ export function writeHomeFile(rel: string, content: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Merge `values` into an object section of `~/.pf/config.json` (a value of `undefined` removes the key),
+ * keeping every other key. A file that is not a JSON object, or a section that is not an object, is never
+ * overwritten. With `dryRun` nothing is written, `changed` says whether it would be.
+ */
+export function setUserConfigSection(section: string, values: Record<string, unknown>, opts: { dryRun?: boolean } = {}): SectionWrite {
+  const file = userConfigPath();
+  const text = readText(file);
+  let doc: Record<string, unknown> = {};
+  if (text !== null && text.trim() !== '') {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (!isObj(parsed)) return { ok: false, error: `${file} is not a JSON object` };
+      doc = parsed;
+    } catch {
+      return { ok: false, error: `${file} is not valid JSON` };
+    }
+  }
+  const current = doc[section];
+  if (current !== undefined && !isObj(current)) return { ok: false, error: `"${section}" in ${file} is not an object` };
+  const next = { ...(current ?? {}) } as Record<string, unknown>;
+  let changed = false;
+  for (const [k, v] of Object.entries(values)) {
+    if (k === '__proto__' || JSON.stringify(next[k]) === JSON.stringify(v)) continue;
+    if (v === undefined) delete next[k];
+    else next[k] = v;
+    changed = true;
+  }
+  if (!changed) return { ok: true, changed: false };
+  if (opts.dryRun) return { ok: true, changed: true };
+  if (Object.keys(next).length) doc[section] = next;
+  else delete doc[section];
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n');
+    fs.renameSync(tmp, file);
+    return { ok: true, changed: true };
+  } catch (e) {
+    return { ok: false, error: `could not write ${file}: ${(e as Error).message}` };
   }
 }

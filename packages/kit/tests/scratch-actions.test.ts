@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { loadRepoConfig, loadUserConfig, parseShortcuts, setRepoConfigSection, setUserConfigSection, userConfigPath } from '../src/config.js';
+import { actionsDir, findScratchAction, kindOf, listScratchActions, parseActionManifest, scanScratchActions, writeActionManifest } from '../src/scratch-actions.js';
+import { json, mkRepo } from './helpers.js';
+
+function withHome<T>(home: string, fn: () => T): T {
+  const prev = process.env.PF_HOME;
+  process.env.PF_HOME = home;
+  try {
+    return fn();
+  } finally {
+    if (prev === undefined) delete process.env.PF_HOME;
+    else process.env.PF_HOME = prev;
+  }
+}
+
+const script = { summary: 'Say hi', run: './run.sh' };
+
+test('a script manifest parses with its defaults', () => {
+  const r = parseActionManifest(script);
+  assert.ok(r.ok);
+  assert.equal(r.manifest.run, './run.sh');
+  assert.deepEqual(r.manifest.shortcuts, []);
+  assert.deepEqual(r.manifest.contains, []);
+  assert.equal(kindOf(r.manifest), 'script');
+});
+
+test('a bundle holds pipes and queries unless it says less', () => {
+  const both = parseActionManifest({ summary: 's', package: { entry: 'index.mjs' } });
+  assert.ok(both.ok);
+  assert.equal(kindOf(both.manifest), 'pipes+queries');
+  const q = parseActionManifest({ summary: 's', package: { entry: 'index.mjs' }, contains: ['queries'] });
+  assert.ok(q.ok);
+  assert.equal(kindOf(q.manifest), 'queries');
+  const p = parseActionManifest({ summary: 's', package: { entry: 'index.mjs' }, contains: ['pipes', 'pipes'] });
+  assert.ok(p.ok);
+  assert.equal(kindOf(p.manifest), 'pipes');
+});
+
+test('a manifest is strict: unknown keys, both or neither of run / package, bad values', () => {
+  const bad = (raw: unknown, re: RegExp) => {
+    const r = parseActionManifest(raw);
+    assert.ok(!r.ok);
+    assert.match(r.error, re);
+  };
+  bad(null, /not a JSON object/);
+  bad({ ...script, extra: 1 }, /unknown key "extra"/);
+  bad({ run: 'x' }, /summary/);
+  bad({ summary: 's' }, /exactly one/);
+  bad({ summary: 's', run: 'x', package: { entry: 'a.mjs' } }, /exactly one/);
+  bad({ ...script, schema: 2 }, /schema 2/);
+  bad({ ...script, icon: 'Not An Icon' }, /icon/);
+  bad({ ...script, shortcuts: ['ok', 'Bad Name'] }, /shortcuts/);
+  bad({ ...script, contains: ['pipes'] }, /only goes with "package"/);
+  bad({ summary: 's', package: { entry: 'a.mjs' }, contains: ['nope'] }, /contains/);
+  bad({ summary: 's', package: { entry: '../a.mjs' } }, /inside the action folder/);
+  bad({ summary: 's', package: { entry: '/etc/a.mjs' } }, /relative/);
+  bad({ summary: 's', package: { entry: 'a.ts' } }, /\.js or \.mjs/);
+  bad({ ...script, when: 'never' }, /when/);
+});
+
+test('optional fields are kept', () => {
+  const r = parseActionManifest({ ...script, icon: 'rocket', featured: true, when: ['changes', 'changes'], group: 'Mine', shortcuts: ['hi', 'hi'] });
+  assert.ok(r.ok);
+  assert.deepEqual(
+    { icon: r.manifest.icon, featured: r.manifest.featured, when: r.manifest.when, group: r.manifest.group, shortcuts: r.manifest.shortcuts },
+    { icon: 'rocket', featured: true, when: ['changes'], group: 'Mine', shortcuts: ['hi'] },
+  );
+});
+
+test('actions are read from the repo and the global folder; the repo wins a name clash', () => {
+  const home = mkRepo({
+    'actions/shared/action.json': json({ summary: 'global shared', run: 'echo g' }),
+    'actions/only-global/action.json': json({ summary: 'global only', package: { entry: 'index.mjs' }, contains: ['pipes'], shortcuts: ['og'] }),
+  });
+  const repo = mkRepo({ '.pf/actions/shared/action.json': json({ summary: 'repo shared', run: 'echo r' }) });
+  withHome(home, () => {
+    const list = listScratchActions(repo);
+    assert.deepEqual(
+      list.map((a) => [a.name, a.scope, a.kind]),
+      [
+        ['shared', 'repo', 'script'],
+        ['only-global', 'global', 'pipes'],
+      ],
+    );
+    assert.equal(findScratchAction('shared', repo)!.manifest.summary, 'repo shared');
+    assert.equal(findScratchAction('og', repo)!.name, 'only-global');
+    assert.equal(findScratchAction('nope', repo), undefined);
+    // Without a repo only the global folder is read.
+    assert.deepEqual(
+      listScratchActions().map((a) => a.name),
+      ['only-global', 'shared'],
+    );
+    assert.equal(actionsDir('repo'), null);
+    assert.equal(actionsDir('repo', repo), path.join(repo, '.pf', 'actions'));
+  });
+});
+
+test('a broken folder is reported, not loaded, and does not hide the others', () => {
+  const home = mkRepo({
+    'actions/good/action.json': json({ summary: 'ok', run: 'echo' }),
+    'actions/bad-json/action.json': '{nope',
+    'actions/bad-key/action.json': json({ summary: 'x', run: 'y', surprise: true }),
+    'actions/Bad_Name/action.json': json({ summary: 'x', run: 'y' }),
+    'actions/no-manifest/readme.txt': 'just a folder',
+  });
+  withHome(home, () => {
+    const { actions, problems } = scanScratchActions();
+    assert.deepEqual(
+      actions.map((a) => a.name),
+      ['good'],
+    );
+    assert.equal(problems.length, 3);
+    assert.ok(problems.some((p) => /not valid JSON/.test(p.error)));
+    assert.ok(problems.some((p) => /unknown key "surprise"/.test(p.error)));
+    assert.ok(problems.some((p) => /not a usable action name/.test(p.error)));
+  });
+});
+
+test('a symlinked folder is never followed', () => {
+  const outside = mkRepo({ 'action.json': json({ summary: 'elsewhere', run: 'echo' }) });
+  const home = mkRepo({});
+  fs.mkdirSync(path.join(home, 'actions'), { recursive: true });
+  fs.symlinkSync(outside, path.join(home, 'actions', 'linked'));
+  withHome(home, () => assert.deepEqual(listScratchActions(), []));
+});
+
+test('writeActionManifest round-trips and writes atomically', () => {
+  const dir = path.join(mkRepo({}), 'a');
+  const first = parseActionManifest({ summary: 'bundle', package: { entry: 'index.mjs' }, contains: ['queries'], shortcuts: ['b'] });
+  assert.ok(first.ok);
+  writeActionManifest(dir, first.manifest);
+  assert.deepEqual(fs.readdirSync(dir), ['action.json']);
+  const again = parseActionManifest(JSON.parse(fs.readFileSync(path.join(dir, 'action.json'), 'utf8')));
+  assert.ok(again.ok);
+  assert.deepEqual(again.manifest, first.manifest);
+});
+
+test('shortcuts sections keep only well-formed entries', () => {
+  assert.deepEqual(
+    parseShortcuts({
+      ds: { target: ['deploy', 'staging'], summary: ' Ship ' },
+      str: { target: 'repo commit' },
+      'Bad Name': { target: ['x'] },
+      empty: { target: [] },
+      junk: { target: [1] },
+      nothing: 'x',
+    }),
+    { ds: { target: ['deploy', 'staging'], summary: 'Ship' }, str: { target: ['repo', 'commit'] } },
+  );
+  assert.equal(parseShortcuts('x'), undefined);
+  assert.equal(parseShortcuts({ a: {} }), undefined);
+});
+
+test('repo and user shortcuts load from their files and are written and removed in place', () => {
+  const repo = mkRepo({ 'pulpfixer.json': json({ commands: {}, shortcuts: { go: { target: ['dev'] } } }) });
+  assert.deepEqual(loadRepoConfig(repo).shortcuts, { go: { target: ['dev'] } });
+  assert.equal(setRepoConfigSection(repo, 'shortcuts', { run2: { target: ['dev', '--x'] } }).ok, true);
+  assert.deepEqual(Object.keys(loadRepoConfig(repo).shortcuts!), ['go', 'run2']);
+  assert.equal(setRepoConfigSection(repo, 'shortcuts', { go: undefined }).ok, true);
+  assert.deepEqual(Object.keys(loadRepoConfig(repo).shortcuts!), ['run2']);
+
+  const home = mkRepo({ 'config.json': json({ agent: 'claude', shortcuts: { ds: { target: ['deploy', 'staging'] } } }) });
+  withHome(home, () => {
+    assert.deepEqual(loadUserConfig().shortcuts, { ds: { target: ['deploy', 'staging'] } });
+    assert.deepEqual(setUserConfigSection('shortcuts', { b: { target: ['build'] } }), { ok: true, changed: true });
+    assert.deepEqual(setUserConfigSection('shortcuts', { b: { target: ['build'] } }), { ok: true, changed: false });
+    assert.deepEqual(setUserConfigSection('shortcuts', { ds: undefined, b: undefined }), { ok: true, changed: true });
+    const written = JSON.parse(fs.readFileSync(userConfigPath(), 'utf8')) as Record<string, unknown>;
+    assert.deepEqual(written, { agent: 'claude' });
+  });
+});
+
+test('a config file that is not an object is never overwritten', () => {
+  const home = mkRepo({ 'config.json': '[1]' });
+  withHome(home, () => {
+    const r = setUserConfigSection('shortcuts', { a: { target: ['x'] } });
+    assert.equal(r.ok, false);
+    assert.equal(fs.readFileSync(userConfigPath(), 'utf8'), '[1]');
+    assert.equal(setUserConfigSection('shortcuts', { a: { target: ['x'] } }, { dryRun: true }).ok, false);
+  });
+});

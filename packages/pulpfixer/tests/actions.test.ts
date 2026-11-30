@@ -221,12 +221,12 @@ test('the actions document names the pf that printed it, with its build stack', 
 });
 
 test('pf actions ends the table with the pf version and its build stack', () => {
-  assert.equal(pfLine({ version: '7.17.0', stack: '3.48' }), 'pf 7.17.0, stack 3.48');
-  assert.match(pfLine({ version: '7.17.0', stack: null }), /^pf 7\.17\.0, stack unknown/);
+  assert.equal(pfLine({ version: '7.17.0', stack: '3.48' }), 'pf 7.17 (3.48)');
+  assert.match(pfLine({ version: '7.17.0', stack: null }), /^pf 7\.17 \(unknown/);
   const r = pf(repo(), 'actions');
   assert.equal(r.code, 0);
-  assert.match(r.out.trimEnd().split('\n').at(-1) ?? '', /^pf \S+, stack \S+/);
+  assert.match(r.out.trimEnd().split('\n').at(-1) ?? '', /^pf \S+ \(\S+/);
   const none = pf(repo(undefined, { dev: 'node app.js' }), 'actions');
   assert.match(none.out, /No featured actions/);
-  assert.match(none.out.trimEnd().split('\n').at(-1) ?? '', /^pf \S+, stack \S+/);
+  assert.match(none.out.trimEnd().split('\n').at(-1) ?? '', /^pf \S+ \(\S+/);
 });

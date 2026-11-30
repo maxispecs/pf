@@ -8,6 +8,8 @@ A pipe package is a plugin that holds scripted IO for one job (say, the monthly 
 
 ## Start from the template
 
+For a quick pipe that needs no repo and no publishing, start with a [scratch action](/commands/scratch-actions) (`pf action new <name> --pipes`) and move it into a package when it deserves one.
+
 A pipe package lives in its own repo, like a [query package](/plugins/writing-a-query-package). `pf template apply pipe-package` creates one that builds, tests and publishes as it is (see [Templates](/templates)). The repo is made in the suite's repos folder (`~/dev` by default, `pf suite config`; `--dir` picks another place) and apply prints the path to `cd` into.
 
 ```bash

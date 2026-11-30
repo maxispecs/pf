@@ -18,6 +18,10 @@ export interface Entry {
   name: string;
   summary: string;
   group: string;
+  /** Where the entry comes from: pf itself, the repo (its helpers and commands) or a scratch action. Unset: pf. */
+  origin?: 'pf' | 'repo' | 'scratch';
+  /** For a scratch action: `script`, `pipes`, `queries` or `pipes+queries`. */
+  kind?: string;
   /** What running it does, e.g. the resolved command. */
   detail?: string;
   /** The command line that does the same thing, when it is not `pf <name>`. */
