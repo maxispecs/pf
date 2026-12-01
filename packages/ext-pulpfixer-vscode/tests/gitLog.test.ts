@@ -40,3 +40,19 @@ test('parseRecentCommits leaves pushed out when the local-only set is unknown, a
 	assert.equal('pushed' in parseRecentCommits(line('aaaa111', 1, 'x'))[0], false);
 	assert.equal(parseRecentCommits(line('AAAA111', 1, 'x'), 1, new Set(['aaaa111']))[0].pushed, false);
 });
+
+test('parseRecentCommits sums each commit\'s numstat lines and leaves lines out when it has none (a merge)', () => {
+	const out = [
+		line('aaaa111', 3, 'one'), '', '3\t1\ta.ts', '10\t0\tb.ts', '-\t-\timg.png',
+		line('bbbb222', 2, 'merge'),
+		line('cccc333', 1, 'old'), '', '0\t7\tgone.ts', '',
+	].join('\n');
+	const commits = parseRecentCommits(out, 3);
+	assert.deepEqual(commits.map(c => c.lines), [{ added: 13, removed: 1 }, undefined, { added: 0, removed: 7 }]);
+	assert.equal('lines' in commits[1], false);
+});
+
+test('parseRecentCommits stops at the limit without adding later numstat lines to the last commit', () => {
+	const out = [line('aaaa111', 2, 'one'), '1\t1\ta.ts', line('bbbb222', 1, 'two'), '5\t5\tb.ts'].join('\n');
+	assert.deepEqual(parseRecentCommits(out, 1).map(c => c.lines), [{ added: 1, removed: 1 }]);
+});

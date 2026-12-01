@@ -92,6 +92,28 @@
 		return logo;
 	}
 
+	/** `12345` -> `12.3k`, so a big diff still fits the narrow card. */
+	function compactCount(n) {
+		return n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
+	}
+
+	/** The `+added -removed` pair for a diff size; null when it is missing, malformed or empty. Cached data is not trusted. */
+	function linesEl(lines) {
+		const ok = n => typeof n === 'number' && Number.isInteger(n) && n >= 0;
+		if (!lines || !ok(lines.added) || !ok(lines.removed) || (lines.added === 0 && lines.removed === 0)) {
+			return null;
+		}
+		const el = h('span', 'lines');
+		el.title = lines.added + (lines.added === 1 ? ' line added, ' : ' lines added, ') + lines.removed + (lines.removed === 1 ? ' line removed' : ' lines removed');
+		el.append(h('span', 'lines-added', '+' + compactCount(lines.added)), h('span', 'lines-removed', '\u2212' + compactCount(lines.removed)));
+		return el;
+	}
+
+	function linesText(lines) {
+		const el = linesEl(lines);
+		return el ? ' (' + el.title + ')' : '';
+	}
+
 	let stateKey = '';
 
 	function render(state) {
@@ -125,13 +147,17 @@
 				}
 			}
 			if (hasChanges) {
-				const label = state.changes + (state.changes === 1 ? ' uncommitted file' : ' uncommitted files') + ' - click to commit them';
+				const label = state.changes + (state.changes === 1 ? ' uncommitted file' : ' uncommitted files') + linesText(state.changeLines) + ' - click to commit them';
 				const changes = h('button', 'changes');
 				changes.type = 'button';
 				changes.title = label;
 				changes.addEventListener('click', () => vscode.postMessage({ type: 'commit' }));
 				changes.setAttribute('aria-label', label);
 				changes.append(h('span', 'codicon codicon-git-commit'), h('span', 'changes-count', String(state.changes)));
+				const changeLines = linesEl(state.changeLines);
+				if (changeLines) {
+					changes.append(changeLines);
+				}
 				meta.append(changes);
 			}
 			info.append(meta);
@@ -171,10 +197,15 @@
 			for (const commit of commits) {
 				const row = h('div', 'agent');
 				const state = commit.pushed === true ? 'Pushed' : commit.pushed === false ? 'Not pushed' : '';
-				row.title = String(commit.hash).slice(0, 7) + ' ' + commit.title + (state ? ' (' + state.toLowerCase() + ')' : '');
+				row.title = String(commit.hash).slice(0, 7) + ' ' + commit.title + (state ? ' (' + state.toLowerCase() + ')' : '') + linesText(commit.lines);
 				const time = h('span', 'agent-time');
 				const icon = h('span', 'codicon codicon-git-commit commit-icon' + (commit.pushed === true ? ' commit-pushed' : commit.pushed === false ? ' commit-local' : ''));
-				row.append(icon, h('span', 'agent-title', commit.title), time);
+				row.append(icon, h('span', 'agent-title', commit.title));
+				const commitLines = linesEl(commit.lines);
+				if (commitLines) {
+					row.append(commitLines);
+				}
+				row.append(time);
 				agentTimes.push({ el: time, run: { status: 'success', updatedAt: commit.updatedAt }, commit: true });
 				list.append(row);
 			}

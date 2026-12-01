@@ -28,6 +28,14 @@ export function pfCommand(): string {
 	return typeof value === 'string' && value.trim() !== '' ? value.trim() : 'pf';
 }
 
+/** Pause before a finished button terminal closes, so a last line of output is not lost to a flash. */
+const CLOSE_DELAY_MS = 400;
+
+/** `bgTone.closeActionTerminal`: close a button's terminal when its action exits 0 (needs shell integration). */
+function closeOnSuccess(): boolean {
+	return vscode.workspace.getConfiguration('bgTone').get<boolean>('closeActionTerminal', true) !== false;
+}
+
 /** The login shell's PATH, once known (a GUI-launched editor may not have node on its own). */
 let shellPath: string | undefined;
 
@@ -118,6 +126,8 @@ export class ActionsService implements vscode.Disposable {
 	private writes: Promise<void> = Promise.resolve();
 	private watcher: vscode.FileSystemWatcher | undefined;
 	private readonly busy = new Set<vscode.Terminal>();
+	/** The command line a button sent to each terminal, to tell its run from anything typed there later. */
+	private readonly sent = new Map<vscode.Terminal, string>();
 	private readonly emitter = new vscode.EventEmitter<void>();
 	readonly onDidChange = this.emitter.event;
 	private readonly disposables: vscode.Disposable[] = [];
@@ -136,7 +146,10 @@ export class ActionsService implements vscode.Disposable {
 					this.refreshSoon();
 				}
 			}),
-			vscode.window.onDidCloseTerminal(t => this.busy.delete(t)),
+			vscode.window.onDidCloseTerminal(t => {
+				this.busy.delete(t);
+				this.sent.delete(t);
+			}),
 		);
 		// Shell integration (VS Code 1.93+) tells us whether a terminal is still running an action.
 		if (typeof vscode.window.onDidStartTerminalShellExecution === 'function') {
@@ -144,6 +157,15 @@ export class ActionsService implements vscode.Disposable {
 				vscode.window.onDidStartTerminalShellExecution(e => this.busy.add(e.terminal)),
 				vscode.window.onDidEndTerminalShellExecution(e => {
 					this.busy.delete(e.terminal);
+					// A button's run that exited 0 closes its terminal; a failure (or a command the user typed
+					// there afterwards) leaves it open so the output can be read.
+					const sent = this.sent.get(e.terminal);
+					if (sent !== undefined && e.execution.commandLine.value.trim() === sent) {
+						this.sent.delete(e.terminal);
+						if (e.exitCode === 0 && closeOnSuccess()) {
+							setTimeout(() => e.terminal.dispose(), CLOSE_DELAY_MS);
+						}
+					}
 					// A finished action can change what the buttons depend on (a push, a commit, `pf u` after the dev
 					// cycle: the pf's stack), so re-read the pf and redraw instead of waiting for the next poll.
 					if (e.terminal.name.startsWith('pf: ')) {
@@ -321,7 +343,9 @@ export class ActionsService implements vscode.Disposable {
 		const reusable = existing?.shellIntegration !== undefined ? existing : undefined;
 		const terminal = reusable ?? vscode.window.createTerminal({ name, cwd: folder.uri });
 		terminal.show();
-		terminal.sendText(commandLine(pfCommand(), buttonArgv(action)));
+		const line = commandLine(pfCommand(), buttonArgv(action));
+		this.sent.set(terminal, line.trim());
+		terminal.sendText(line);
 		return true;
 	}
 

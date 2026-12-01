@@ -13,8 +13,9 @@ import { pickFeatureLevel } from './featuredUi.ts';
 import { MainPackage, NO_VERSIONS, VersionsState, mainPackage, parseVersionsFile } from './versions.ts';
 import { VersionsService, hasVersionsFile } from './versionsService.ts';
 import * as fs from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import { runGit } from './git.ts';
-import { countChangedFiles } from './gitChanges.ts';
+import { type LineStats, NO_LINES, addStats, countChangedFiles, countLines, parseNumstat, untrackedPaths } from './gitChanges.ts';
 import { parseAheadCount } from './gitAhead.ts';
 import { ActionFacts, evaluateWhen } from './actions.ts';
 import { LOG_ARGS_FORMAT, parseHashSet, parseRecentCommits } from './gitLog.ts';
@@ -104,6 +105,60 @@ async function uncommittedFiles(): Promise<number | null> {
 	return result.ok ? countChangedFiles(result.stdout) : null;
 }
 
+/** git's empty tree: what a repo with no commit yet is compared against. */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+/** A new file is read to count its lines only below this size, and only this many of them (the card must stay cheap). */
+const MAX_UNTRACKED_BYTES = 1024 * 1024;
+const MAX_UNTRACKED_FILES = 200;
+
+/**
+ * Lines added and removed by the uncommitted changes: tracked files against HEAD (staged and unstaged together, the
+ * way `git add -A` would commit them) plus the lines of new untracked files, which `git diff` does not list. Binary,
+ * oversized and non-regular files (symlinks are never followed) count as no lines. Null when git cannot say.
+ */
+async function uncommittedLines(cwd: string, statusZ: string): Promise<LineStats | null> {
+	let diff = await runGit(cwd, ['diff', 'HEAD', '--numstat', '--no-color'], 10_000);
+	if (!diff.ok) {
+		// No commit yet: everything in the index is new.
+		diff = await runGit(cwd, ['diff', EMPTY_TREE, '--numstat', '--no-color'], 10_000);
+	}
+	if (!diff.ok) {
+		return null;
+	}
+	let total = parseNumstat(diff.stdout);
+	for (const rel of untrackedPaths(statusZ).slice(0, MAX_UNTRACKED_FILES)) {
+		try {
+			const file = path.join(cwd, rel);
+			const info = await fsp.lstat(file);
+			if (!info.isFile() || info.size > MAX_UNTRACKED_BYTES) {
+				continue;
+			}
+			const lines = countLines(await fsp.readFile(file));
+			if (lines) {
+				total = addStats(total, { added: lines, removed: 0 });
+			}
+		} catch {
+			// vanished since `git status`: nothing to count
+		}
+	}
+	return total;
+}
+
+/** The uncommitted files and their line counts in one `git status`; null without a local git repo or git. */
+async function readUncommitted(): Promise<{ files: number; lines: LineStats | null } | null> {
+	const folder = primaryFolder();
+	if (folder?.uri.scheme !== 'file') {
+		return null;
+	}
+	const cwd = folder.uri.fsPath;
+	const result = await runGit(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], 5000);
+	if (!result.ok) {
+		return null;
+	}
+	const files = countChangedFiles(result.stdout);
+	return { files, lines: files > 0 ? await uncommittedLines(cwd, result.stdout) : NO_LINES };
+}
+
 /** Local commits no remote has (the upstream's `..HEAD`, else those no remote branch has); null when git cannot say. */
 async function unpushedCommits(): Promise<number | null> {
 	const folder = primaryFolder();
@@ -124,7 +179,7 @@ async function recentCommits(): Promise<CardCommit[]> {
 	}
 	const cwd = folder.uri.fsPath;
 	const [log, upstream] = await Promise.all([
-		runGit(cwd, ['log', '-n', '3', LOG_ARGS_FORMAT], 5000),
+		runGit(cwd, ['log', '-n', '3', LOG_ARGS_FORMAT, '--numstat'], 10_000),
 		runGit(cwd, ['rev-list', '@{upstream}..HEAD'], 5000),
 	]);
 	if (!log.ok) {
@@ -306,10 +361,10 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 		view.title = repoName();
 		view.description = undefined;
 		const config = readConfig();
-		const [runs, commits, changes, versions, unpushed] = await Promise.all([
+		const [runs, commits, uncommitted, versions, unpushed] = await Promise.all([
 			this.list === 'chats' && config.showLastAgent ? this.recentAgents() : Promise.resolve(undefined),
 			this.list === 'commits' && config.showLastCommits ? recentCommits() : Promise.resolve(undefined),
-			uncommittedFiles(),
+			readUncommitted(),
 			this.showsVersions() ? this.versions.state() : Promise.resolve(undefined),
 			// Only a featured button with a `when` of `unpushed` needs it: skip the two git calls otherwise.
 			this.needs('unpushed') ? unpushedCommits() : Promise.resolve(null),
@@ -317,7 +372,8 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 		if (generation !== this.generation || this.view !== view) {
 			return; // a newer refresh superseded this one, or the view went away
 		}
-		const snapshot = this.snapshot(runs?.map(({ title, status, updatedAt }) => ({ title, status, updatedAt })), commits, changes, versions, { changes: changes ?? null, unpushed });
+		const changes = uncommitted ? uncommitted.files : null;
+		const snapshot = this.snapshot(runs?.map(({ title, status, updatedAt }) => ({ title, status, updatedAt })), commits, changes, uncommitted?.lines ?? null, versions, { changes, unpushed });
 		if (this.logos.loaded && this.actions.status.type !== 'loading') {
 			this.cache.set(snapshot);
 		}
@@ -329,6 +385,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 		agents: CardAgent[] | undefined,
 		commits?: CardCommit[],
 		changes?: number | null,
+		changeLines?: LineStats | null,
 		versions?: VersionsState,
 		counts?: { changes: number | null; unpushed: number | null },
 	): CardSnapshot {
@@ -340,6 +397,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 				version: stackVersion(),
 				main: mainVersion(),
 				changes,
+				changeLines,
 				color: config.enabled && /^#[0-9a-f]{6}$/i.test(config.color) ? config.color : '',
 				logo: this.logos.loaded ? (logo ? { uri: logo.uri.toString(), mtime: logo.mtime, fit: config.logoFit, align: config.logoAlign } : null) : undefined,
 				// Only this card's own list is loaded; the other one stays as cached (and is never drawn here).

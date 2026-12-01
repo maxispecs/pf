@@ -1,7 +1,10 @@
 /**
  * Parses the recent-commits listing for the Source Control card (pure: the git call lives in `identityView.ts`).
- * The format is `git log --format=%H%x1f%ct%x1f%s -n <n>`: one commit per line, fields split by the unit separator.
+ * The format is `git log --format=%H%x1f%ct%x1f%s --numstat -n <n>`: one commit per line, fields split by the unit
+ * separator, each followed by its `--numstat` lines (`added<TAB>removed<TAB>path`).
  */
+
+import { type LineStats, parseNumstatLine } from './gitChanges.ts';
 
 export interface RecentCommit {
 	/** Full hash (the card shows the first 7 characters). */
@@ -12,6 +15,8 @@ export interface RecentCommit {
 	updatedAt: number;
 	/** True when a remote has the commit, false when it is only local; absent when that is unknown (no git answer). */
 	pushed?: boolean;
+	/** Lines added and removed; absent when the log had no numstat for it (a merge commit, or git was not asked). */
+	lines?: LineStats;
 }
 
 export const LOG_ARGS_FORMAT = '--format=%H%x1f%ct%x1f%s';
@@ -36,11 +41,22 @@ export function parseHashSet(output: string): Set<string> {
  */
 export function parseRecentCommits(output: string, limit = 3, unpushed?: Set<string>): RecentCommit[] {
 	const commits: RecentCommit[] = [];
+	let current: RecentCommit | undefined;
 	for (const line of output.split('\n')) {
+		const stats = parseNumstatLine(line);
+		if (stats) {
+			if (current) {
+				current.lines = { added: (current.lines?.added ?? 0) + stats.added, removed: (current.lines?.removed ?? 0) + stats.removed };
+			}
+			continue;
+		}
 		const [hash, seconds, ...rest] = line.split('\x1f');
 		const time = Number(seconds);
 		if (!hash || !/^[0-9a-f]{4,64}$/i.test(hash) || !Number.isFinite(time)) {
 			continue;
+		}
+		if (commits.length >= limit) {
+			break;
 		}
 		let title = rest.join('\x1f').replace(/\s+/g, ' ').trim();
 		if (title.length > MAX_TITLE) {
@@ -51,9 +67,7 @@ export function parseRecentCommits(output: string, limit = 3, unpushed?: Set<str
 			commit.pushed = !unpushed.has(hash.toLowerCase());
 		}
 		commits.push(commit);
-		if (commits.length >= limit) {
-			break;
-		}
+		current = commit;
 	}
 	return commits;
 }

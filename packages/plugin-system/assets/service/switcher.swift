@@ -2,15 +2,17 @@
 // Cursor windows (what `pf switcher list --json` prints), each with its project logo and tone color, plus the
 // folders from Cursor's history, which it opens in a new window.
 //
-// Two categories, shown as small pills under the search field: Active (the open windows, the default each time the
-// panel opens) and Recent (folders from Cursor's history with no window, last used first). Left and right arrows switch
-// between them while the search field is empty.
+// Three categories, shown as small pills under the search field: Active (the open windows, the default each time the
+// panel opens), Recent (folders from Cursor's history with no window, last used first) and Notes (notes of the
+// Obsidian vaults the suite set up: pinned in pf, in Obsidian's Bookmarks, or last open; absent without a vault).
+// Left and right arrows switch between them while the search field is empty.
 //
-// Type to filter (the search covers both categories), up/down arrows and Enter to switch, Esc or a click elsewhere to
-// close, Cmd+1...9 to jump.
-// No logic about repos lives here: pf gathers the data and keeps the order of last use. The only commands this
-// module runs are `pf switcher list --json`, `cursor <folder>` (or `open -a Cursor <folder>`) and
-// `pf switcher record <folder>`, all without a shell, and the folder must be an absolute path that pf itself printed.
+// Type to filter (the search covers all categories), up/down arrows and Enter to switch, Esc or a click elsewhere to
+// close, Cmd+1...9 to jump, Cmd+P on a note to pin or unpin it.
+// No logic about repos or vaults lives here: pf gathers the data and keeps the order. The only commands this
+// module runs are `pf switcher list --json`, `pf switcher notes --json`, `cursor <folder>` (or `open -a Cursor <folder>`),
+// `pf switcher record <folder>`, `pf switcher notes pin|unpin <absolute note path>` and `open <obsidian://open link>`, all
+// without a shell. A folder or note path must be an absolute path that pf itself printed, and a link must be one pf built.
 
 import AppKit
 import Carbon
@@ -47,6 +49,63 @@ struct WindowList: Decodable {
 }
 
 let supportedListSchema = 1
+
+/// One note of `pf switcher notes --json`: pf built `url` (an `obsidian://open` link), the panel opens nothing else.
+struct NoteItem: Decodable {
+    let vault: String
+    let vaultId: String
+    let path: String
+    let title: String
+    let folder: String
+    /// "pin" (pinned in pf), "bookmark" (in Obsidian's Bookmarks) or "recent" (last open)
+    let source: String
+    let pinned: Bool
+    let bookmarked: Bool
+    let group: String?
+    let url: String
+}
+
+struct NoteVault: Decodable {
+    let id: String
+    let name: String
+    let path: String
+}
+
+struct NoteList: Decodable {
+    let schema: Int
+    let vaults: [NoteVault]
+    let notes: [NoteItem]
+}
+
+let supportedNotesSchema = 1
+
+/// What a row of the panel stands for.
+enum Row {
+    case window(WindowItem)
+    case note(NoteItem)
+
+    /// Stable across refreshes, to keep the selection.
+    var id: String {
+        switch self {
+        case .window(let w): return "w:" + w.path
+        case .note(let n): return "n:" + n.url
+        }
+    }
+
+    var tint: NSColor {
+        switch self {
+        case .window(let w): return color(hex: w.color)
+        case .note(let n): return vaultColor(n.vault)
+        }
+    }
+}
+
+/// A color per vault that stays the same between runs (Swift's own hashing is randomized).
+func vaultColor(_ name: String) -> NSColor {
+    var h: UInt32 = 5381
+    for u in name.unicodeScalars { h = (h &* 33) &+ u.value }
+    return NSColor(hue: CGFloat(h % 360) / 360, saturation: 0.45, brightness: 0.78, alpha: 1)
+}
 
 // MARK: - Row
 
@@ -172,12 +231,102 @@ final class RowCell: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 }
 
+/// A note: a tinted note icon (the vault's color), the title with its vault and folder, and how it got here.
+final class NoteCell: NSView {
+    init(item: NoteItem, index: Int) {
+        super.init(frame: .zero)
+        let tint = vaultColor(item.vault)
+
+        let badge = NSView()
+        badge.wantsLayer = true
+        badge.layer?.cornerRadius = 8
+        badge.layer?.backgroundColor = tint.cgColor
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        let glyph = NSImageView()
+        glyph.translatesAutoresizingMaskIntoConstraints = false
+        var symbol: NSImage?
+        if #available(macOS 11.0, *) { symbol = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil) }
+        if let symbol = symbol {
+            glyph.image = symbol
+            glyph.contentTintColor = .white
+            glyph.imageScaling = .scaleProportionallyUpOrDown
+        }
+        badge.addSubview(glyph)
+
+        let place = item.folder.isEmpty ? item.vault : item.vault + " \u{00B7} " + item.folder
+        let title = NSMutableAttributedString(
+            string: item.title,
+            attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        title.append(NSAttributedString(
+            string: "   " + place,
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor]))
+        let name = NSTextField(labelWithAttributedString: title)
+        name.lineBreakMode = .byTruncatingTail
+        name.translatesAutoresizingMaskIntoConstraints = false
+
+        // line 2: pinned in pf, in Obsidian's Bookmarks (and the group), or just opened last
+        let small = NSFont.systemFont(ofSize: 11.5)
+        let how = NSMutableAttributedString()
+        if item.pinned {
+            how.append(NSAttributedString(string: "\u{2605} pinned", attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.systemOrange]))
+        } else if item.bookmarked {
+            how.append(NSAttributedString(string: "\u{25C6} bookmark", attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
+        } else {
+            how.append(NSAttributedString(string: "\u{25CB} recently opened", attributes: [.font: small, .foregroundColor: NSColor.tertiaryLabelColor]))
+        }
+        if let group = item.group {
+            how.append(NSAttributedString(string: "  \u{00B7}  " + group, attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
+        }
+        how.append(NSAttributedString(
+            string: item.pinned ? "  \u{00B7}  \u{2318}P unpins" : "  \u{00B7}  \u{2318}P pins",
+            attributes: [.font: small, .foregroundColor: NSColor.tertiaryLabelColor]))
+        let sub = NSTextField(labelWithAttributedString: how)
+        sub.lineBreakMode = .byTruncatingTail
+        sub.translatesAutoresizingMaskIntoConstraints = false
+
+        let key = NSTextField(labelWithString: index < 9 ? "\u{2318}\(index + 1)" : "")
+        key.font = NSFont.systemFont(ofSize: 11)
+        key.textColor = .tertiaryLabelColor
+        key.alignment = .right
+        key.translatesAutoresizingMaskIntoConstraints = false
+
+        for v in [badge, name, sub, key] { addSubview(v) }
+        NSLayoutConstraint.activate([
+            badge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
+            badge.centerYAnchor.constraint(equalTo: centerYAnchor),
+            badge.widthAnchor.constraint(equalToConstant: 32),
+            badge.heightAnchor.constraint(equalToConstant: 32),
+            glyph.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
+            glyph.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
+            glyph.widthAnchor.constraint(equalToConstant: 18),
+            glyph.heightAnchor.constraint(equalToConstant: 18),
+            key.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
+            key.centerYAnchor.constraint(equalTo: centerYAnchor),
+            key.widthAnchor.constraint(equalToConstant: 72),
+            name.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 12),
+            name.trailingAnchor.constraint(equalTo: key.leadingAnchor, constant: -8),
+            name.bottomAnchor.constraint(equalTo: centerYAnchor, constant: 1),
+            sub.leadingAnchor.constraint(equalTo: name.leadingAnchor),
+            sub.trailingAnchor.constraint(equalTo: name.trailingAnchor),
+            sub.topAnchor.constraint(equalTo: centerYAnchor, constant: 2),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+}
+
 // MARK: - Categories
 
 enum Category {
-    case active, recent
+    case active, recent, notes
 
-    var title: String { self == .active ? "Active" : "Recent" }
+    var title: String {
+        switch self {
+        case .active: return "Active"
+        case .recent: return "Recent"
+        case .notes: return "Notes"
+        }
+    }
 }
 
 /// A small pill: the category name and its count, highlighted while it is the selected one.
@@ -212,6 +361,7 @@ final class PillView: NSView {
 
 final class SwitcherPanel: NSPanel {
     var onCommandDigit: ((Int) -> Bool)?
+    var onCommandPin: (() -> Bool)?
     var onResignKey: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
@@ -221,6 +371,11 @@ final class SwitcherPanel: NSPanel {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            let ch = event.charactersIgnoringModifiers, let n = Int(ch), n >= 1, n <= 9,
            onCommandDigit?(n - 1) == true {
+            return true
+        }
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "p",
+           onCommandPin?() == true {
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -235,17 +390,22 @@ final class SwitcherPanel: NSPanel {
 final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     let config: ServiceConfig
     var all: [WindowItem] = []
-    var shown: [WindowItem] = []
+    /// the notes of the vaults the suite set up (empty without any: the Notes category is then hidden)
+    var notes: [NoteItem] = []
+    var noteVaults: [NoteVault] = []
+    var shown: [Row] = []
     var message = "Loading Cursor windows..."
     var query = ""
     var category: Category = .active
     var loading = false
+    var loadingNotes = false
     var openedFromCursor = false
 
     let panel: SwitcherPanel
     let field = NSTextField()
     let activePill = PillView()
     let recentPill = PillView()
+    let notesPill = PillView()
     let status = NSTextField(labelWithString: "")
     let table = NSTableView()
     let scroll = NSScrollView()
@@ -271,6 +431,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.onCommandDigit = { [weak self] i in self?.choose(i) ?? false }
+        panel.onCommandPin = { [weak self] in self?.togglePin() ?? false }
         panel.onResignKey = { [weak self] in self?.hide(restoreFocus: false) }
 
         let blur = NSVisualEffectView()
@@ -286,7 +447,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = NSFont.systemFont(ofSize: 21, weight: .light)
-        field.placeholderString = "Switch Cursor window or open a recent folder..."
+        field.placeholderString = "Switch Cursor window, open a folder or a note..."
         field.delegate = self
         field.translatesAutoresizingMaskIntoConstraints = false
 
@@ -320,12 +481,14 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
 
         activePill.translatesAutoresizingMaskIntoConstraints = false
         recentPill.translatesAutoresizingMaskIntoConstraints = false
+        notesPill.translatesAutoresizingMaskIntoConstraints = false
+        notesPill.isHidden = true
         let hint = NSTextField(labelWithString: "\u{2190} \u{2192}")
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.textColor = .tertiaryLabelColor
         hint.translatesAutoresizingMaskIntoConstraints = false
 
-        for v in [field, activePill, recentPill, hint, rule, scroll, status] { blur.addSubview(v) }
+        for v in [field, activePill, recentPill, notesPill, hint, rule, scroll, status] { blur.addSubview(v) }
         NSLayoutConstraint.activate([
             field.topAnchor.constraint(equalTo: blur.topAnchor, constant: 16),
             field.leadingAnchor.constraint(equalTo: blur.leadingAnchor, constant: 24),
@@ -335,6 +498,8 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
             activePill.leadingAnchor.constraint(equalTo: blur.leadingAnchor, constant: 18),
             recentPill.leadingAnchor.constraint(equalTo: activePill.trailingAnchor, constant: 4),
             recentPill.centerYAnchor.constraint(equalTo: activePill.centerYAnchor),
+            notesPill.leadingAnchor.constraint(equalTo: recentPill.trailingAnchor, constant: 4),
+            notesPill.centerYAnchor.constraint(equalTo: activePill.centerYAnchor),
             hint.trailingAnchor.constraint(equalTo: blur.trailingAnchor, constant: -24),
             hint.centerYAnchor.constraint(equalTo: activePill.centerYAnchor),
             rule.topAnchor.constraint(equalTo: activePill.bottomAnchor, constant: 8),
@@ -413,6 +578,41 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
                 self.applyFilter()
             }
         }
+        refreshNotes()
+    }
+
+    /// The notes come from their own command: an older pf does not have it, and the Notes category is then simply absent.
+    func refreshNotes() {
+        guard !loadingNotes else { return }
+        loadingNotes = true
+        let argv = config.pf + ["switcher", "notes", "--json"]
+        let path = config.path
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = run(argv, path: path)
+            let list = data.flatMap { try? JSONDecoder().decode(NoteList.self, from: $0) }
+            DispatchQueue.main.async {
+                self.loadingNotes = false
+                if let list = list, list.schema == supportedNotesSchema {
+                    self.notes = list.notes
+                    self.noteVaults = list.vaults
+                } else {
+                    self.notes = []
+                    self.noteVaults = []
+                }
+                // the rows may have moved while this ran: keep the selected one
+                let keep = self.table.selectedRow >= 0 && self.table.selectedRow < self.shown.count ? self.shown[self.table.selectedRow].id : nil
+                self.applyFilter()
+                if let keep = keep, let at = self.shown.firstIndex(where: { $0.id == keep }) {
+                    self.table.selectRowIndexes(IndexSet(integer: at), byExtendingSelection: false)
+                    self.table.scrollRowToVisible(at)
+                }
+            }
+        }
+    }
+
+    func matches(_ item: NoteItem, _ query: String) -> Bool {
+        let q = query.lowercased()
+        return item.title.lowercased().contains(q) || item.folder.lowercased().contains(q) || item.vault.lowercased().contains(q)
     }
 
     func matches(_ item: WindowItem, _ query: String) -> Bool {
@@ -432,17 +632,33 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
 
     func applyFilter() {
         query = field.stringValue.trimmingCharacters(in: .whitespaces)
-        // with nothing typed: the selected category, Active (open windows) or Recent (history folders with no window),
-        // both already in pf's order of last use. Typing searches both, open windows first, so a folder that is not
-        // open yet can be opened in a new window
-        shown = query.isEmpty ? all.filter { $0.isOpen == (category == .active) } : all.filter { matches($0, query) }
+        // Notes only exist when the suite set up a vault
+        if category == .notes && noteVaults.isEmpty { category = .active }
+        // with nothing typed: the selected category, Active (open windows), Recent (history folders with no window) or
+        // Notes (pinned first), all already in pf's order. Typing searches all of them, open windows first, so a folder
+        // that is not open yet can be opened in a new window
+        if query.isEmpty {
+            switch category {
+            case .active: shown = all.filter { $0.isOpen }.map { Row.window($0) }
+            case .recent: shown = all.filter { !$0.isOpen }.map { Row.window($0) }
+            case .notes: shown = notes.map { Row.note($0) }
+            }
+        } else {
+            shown = all.filter { matches($0, query) }.map { Row.window($0) } + notes.filter { matches($0, query) }.map { Row.note($0) }
+        }
         updatePills()
         table.reloadData()
         var empty = ""
         if shown.isEmpty {
-            if all.isEmpty { empty = message }
-            else if !query.isEmpty { empty = "No window or recent folder matches" }
-            else { empty = category == .active ? "No Cursor windows are open" : "No other recent folders" }
+            if all.isEmpty && notes.isEmpty && category != .notes { empty = message }
+            else if !query.isEmpty { empty = noteVaults.isEmpty ? "No window or recent folder matches" : "No window, folder or note matches" }
+            else {
+                switch category {
+                case .active: empty = "No Cursor windows are open"
+                case .recent: empty = "No other recent folders"
+                case .notes: empty = "No notes yet: bookmark one in Obsidian or pin it with \u{2318}P"
+                }
+            }
         }
         status.stringValue = empty
         status.isHidden = !shown.isEmpty
@@ -455,19 +671,26 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         }
     }
 
-    /// Counts in the pills; while searching no category is selected, because the search covers both.
+    /// The categories this machine has: Notes only with a vault the suite set up.
+    var categories: [Category] { noteVaults.isEmpty ? [.active, .recent] : [.active, .recent, .notes] }
+
+    /// Counts in the pills; while searching no category is selected, because the search covers all of them.
     func updatePills() {
         let open = all.filter { $0.isOpen }.count
         let recent = all.count - open
         let searching = !query.isEmpty
         activePill.update("\(Category.active.title) \(open)", selected: !searching && category == .active)
         recentPill.update("\(Category.recent.title) \(recent)", selected: !searching && category == .recent)
+        notesPill.isHidden = noteVaults.isEmpty
+        notesPill.update("\(Category.notes.title) \(notes.count)", selected: !searching && category == .notes)
     }
 
-    /// Left and right arrows: Active <-> Recent, no wrap. Only with nothing typed, so the arrows still move the caret.
+    /// Left and right arrows: Active, Recent, Notes, no wrap. Only with nothing typed, so the arrows still move the caret.
     func switchCategory(_ delta: Int) -> Bool {
         guard field.stringValue.isEmpty else { return false }
-        let next: Category = delta > 0 ? .recent : .active
+        let list = categories
+        let at = list.firstIndex(of: category) ?? 0
+        let next = list[max(0, min(list.count - 1, at + delta))]
         if next != category {
             category = next
             applyFilter()
@@ -487,7 +710,33 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     @discardableResult
     func choose(_ index: Int) -> Bool {
         guard index >= 0, index < shown.count else { return false }
-        open(shown[index])
+        switch shown[index] {
+        case .window(let w): open(w)
+        case .note(let n): openNote(n)
+        }
+        return true
+    }
+
+    /// pf built the link; nothing else is ever handed to `open`.
+    func openNote(_ item: NoteItem) {
+        guard item.url.hasPrefix("obsidian://open?") else { return }
+        panel.orderOut(nil)
+        let path = config.path
+        DispatchQueue.global(qos: .userInitiated).async { _ = run(["/usr/bin/open", item.url], path: path) }
+    }
+
+    /// Command-P on a note row: pin it in pf, or take the pin away. Returns false (not handled) on any other row.
+    func togglePin() -> Bool {
+        guard panel.isVisible, table.selectedRow >= 0, table.selectedRow < shown.count,
+              case .note(let item) = shown[table.selectedRow] else { return false }
+        guard let vault = noteVaults.first(where: { $0.id == item.vaultId }), vault.path.hasPrefix("/") else { return true }
+        // an absolute path, so a note name can never be read as an option
+        let argv = config.pf + ["switcher", "notes", item.pinned ? "unpin" : "pin", vault.path + "/" + item.path]
+        let path = config.path
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = run(argv, path: path)
+            DispatchQueue.main.async { self.refreshNotes() }
+        }
         return true
     }
 
@@ -523,12 +772,15 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let v = TintRowView()
-        v.tint = color(hex: shown[row].color)
+        v.tint = shown[row].tint
         return v
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        RowCell(item: shown[row], index: row)
+        switch shown[row] {
+        case .window(let w): return RowCell(item: w, index: row)
+        case .note(let n): return NoteCell(item: n, index: row)
+        }
     }
 
     // MARK: field

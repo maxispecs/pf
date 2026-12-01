@@ -77,6 +77,11 @@ body.logo-drop .logo { outline: 2px dashed var(--vscode-focusBorder); outline-of
 .changes:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
 .changes:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .changes .codicon { font-size: 12px; }
+/* `+added -removed`: beside the uncommitted-files count and on each commit row. */
+.lines { display: inline-flex; flex: none; gap: 4px; font-size: 0.9em; font-variant-numeric: tabular-nums; text-decoration: none; }
+.lines-added { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green, #388a34)); }
+.lines-removed { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red, #f14c4c)); }
+.changes .lines { margin-left: 2px; }
 .agents {
 	margin-top: 6px;
 	padding-top: 4px;

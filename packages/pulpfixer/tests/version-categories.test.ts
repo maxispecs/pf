@@ -144,7 +144,7 @@ test('a bump keeps categories and the package category', () => {
   assert.equal(ver(root, 'feature', 'aws').code, 0);
   assert.deepEqual(Object.keys(read(root)), ['stack', 'categories', 'packages']);
   assert.equal(read(root).packages['packages/aws'].featured, 'regular');
-  assert.equal(ver(root, '--cli-version').out.trim(), '10');
+  assert.equal(ver(root, '--cli-version').out.trim(), '11');
 });
 
 test('the colors in list follow the terminal: 24-bit when it says so, plain without color', () => {
@@ -155,4 +155,44 @@ test('the colors in list follow the terminal: 24-bit when it says so, plain with
   assert.match(run({ FORCE_COLOR: '1', COLORTERM: 'truecolor' }), /\x1b\[38;2;74;163;255mpackages\/kit/);
   assert.match(run({ FORCE_COLOR: '1', COLORTERM: '' }), /\x1b\[38;5;\d+mpackages\/kit/);
   assert.doesNotMatch(run({ NO_COLOR: '1' }), /\x1b\[/);
+});
+
+test('sync hints a package\'s category to cellars as a keyword, and drops it with the category', () => {
+  const root = repo({ categories: { sdk: {}, db: {} } });
+  const pkgPath = (name: string) => path.join(root, 'packages', name, 'package.json');
+  const keywords = (name: string) => JSON.parse(fs.readFileSync(pkgPath(name), 'utf8')).keywords;
+  fs.writeFileSync(pkgPath('kit'), '{\n  "name": "@x/kit",\n  "version": "1.0.0",\n  "keywords": ["cli", "cellars:category=old"]\n}\n');
+
+  // categorize alone writes no manifest; sync does.
+  assert.equal(ver(root, 'categorize', 'sdk', 'kit', 'aws').code, 0);
+  assert.deepEqual(keywords('kit'), ['cli', 'cellars:category=old']);
+  assert.equal(ver(root, 'sync').code, 0);
+  assert.deepEqual(keywords('kit'), ['cellars:category=sdk', 'cli']);
+  assert.deepEqual(keywords('aws'), ['cellars:category=sdk']);
+  assert.equal(keywords('web'), undefined);
+  assert.equal(fs.readFileSync(pkgPath('aws'), 'utf8').endsWith('\n'), true);
+
+  // A second sync changes nothing; a dry run writes nothing.
+  assert.match(ver(root, 'sync').out, /already match/);
+  assert.equal(ver(root, 'categorize', 'db', 'kit').code, 0);
+  assert.equal(ver(root, 'sync', '--dry-run').code, 0);
+  assert.deepEqual(keywords('kit'), ['cellars:category=sdk', 'cli']);
+
+  assert.equal(ver(root, 'sync').code, 0);
+  assert.deepEqual(keywords('kit'), ['cellars:category=db', 'cli']);
+
+  // No category (or one the file does not define) removes the hint and an empty keywords list.
+  assert.equal(ver(root, 'categorize', '--none', 'kit', 'aws').code, 0);
+  assert.equal(ver(root, 'sync').code, 0);
+  assert.deepEqual(keywords('kit'), ['cli']);
+  assert.equal(keywords('aws'), undefined);
+});
+
+test('a bump writes the category keyword with the new version', () => {
+  const root = repo({ categories: { sdk: {} } });
+  assert.equal(ver(root, 'categorize', 'sdk', 'kit').code, 0);
+  assert.equal(ver(root, 'bump', 'kit', 'minor').code, 0);
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'packages', 'kit', 'package.json'), 'utf8'));
+  assert.equal(pkg.version, '1.1.0');
+  assert.deepEqual(pkg.keywords, ['cellars:category=sdk']);
 });

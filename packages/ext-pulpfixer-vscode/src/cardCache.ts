@@ -1,4 +1,5 @@
 import { LogoAlign, LogoFit, normalizeLogoAlign, normalizeLogoFit } from './logo.ts';
+import { type LineStats, parseLineStats } from './gitChanges.ts';
 import { MainPackage, NO_VERSIONS, VersionsState, parseVersionsState } from './versions.ts';
 
 /** workspaceState key of the last Repo Identity card the extension drew in this workspace. */
@@ -25,6 +26,8 @@ export interface CardCommit {
 	updatedAt: number;
 	/** True when a remote has it (purple, like the graph's remote lane), false when local only (blue); absent when unknown. */
 	pushed?: boolean;
+	/** Lines added and removed by the commit (`git log --numstat`); absent when unknown or for a merge commit. */
+	lines?: LineStats;
 }
 
 export interface CardActions {
@@ -45,6 +48,8 @@ export interface CardSnapshot {
 	main: MainPackage | null;
 	/** Files with uncommitted changes (`git status`), shown beside the version; null when unknown (no git, no repo). */
 	changes: number | null;
+	/** Lines added and removed across those files (tracked changes against HEAD, plus the lines of new files); null when unknown. */
+	changeLines: LineStats | null;
 	color: string;
 	logo: CardLogo | null;
 	agents: CardAgent[];
@@ -61,6 +66,8 @@ export interface FreshCard {
 	version: string;
 	main: MainPackage | null;
 	changes: number | null | undefined;
+	/** Loaded together with `changes`; left out where the count is. */
+	changeLines?: LineStats | null;
 	color: string;
 	logo: CardLogo | null | undefined;
 	agents: CardAgent[] | undefined;
@@ -77,6 +84,7 @@ export function composeSnapshot(fresh: FreshCard, cached: CardSnapshot | undefin
 		version: fresh.version,
 		main: fresh.main,
 		changes: fresh.changes !== undefined ? fresh.changes : cached?.changes ?? null,
+		changeLines: fresh.changes !== undefined ? fresh.changeLines ?? null : cached?.changeLines ?? null,
 		color: fresh.color,
 		logo: fresh.logo !== undefined ? fresh.logo : cached?.logo ?? null,
 		agents: fresh.agents ?? cached?.agents ?? [],
@@ -105,7 +113,8 @@ export function parseSnapshot(raw: unknown): CardSnapshot | undefined {
 	const commits = Array.isArray(s.commits) ? s.commits : [];
 	// A snapshot from before the main package existed has none.
 	const main = s.main && typeof s.main.label === 'string' && s.main.label && typeof s.main.version === 'string' && s.main.version ? { label: s.main.label, version: s.main.version } : null;
-	return { name: s.name, version, main, changes, color: s.color, logo, agents: s.agents, commits, actions: s.actions, versions: parseVersionsState(s.versions) };
+	const changeLines = parseLineStats(s.changeLines);
+	return { name: s.name, version, main, changes, changeLines, color: s.color, logo, agents: s.agents, commits, actions: s.actions, versions: parseVersionsState(s.versions) };
 }
 
 /** Escapes a value for a double-quoted HTML attribute. */

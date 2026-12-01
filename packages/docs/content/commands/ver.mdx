@@ -45,6 +45,8 @@ A repo with many packages can group them. A **category** is a name with an optio
 
 Categories change no version. `pf ver` lists the main package, the stack, the promoted packages (whatever their category), then one group per category in the `categories` order (its regular featured packages first), then the packages with none. The list gets a CATEGORY column and a package's name takes its category color; the interactive list has a header per group, and the [pulpfixer extension](/plugins/pulpfixer-vscode#versions)'s Versions view tints each group with its color. `list --json` has `category` on each package and a `categories` array. Needs CLI revision 9 or newer.
 
+**Cellars project tabs.** A node package's category also travels with its publish: `pf ver sync` (and every bump) writes the keyword `cellars:category=<name>` first in the package's `keywords` and removes it when the package has no category (or one `versions.json` does not define). Other keywords stay as they are, and `categorize` alone writes no manifest, so run `pf ver sync` before publishing. The [cellars](https://cellars.staging.pangenea.com/) registry turns each category found among a project's packages into a tab on the project page, after its own sections. Only the name travels, not the order or the color. Needs CLI revision 11 or newer.
+
 ## Featured packages
 
 A big repo gets a long list, so `pf ver feature` marks the packages that matter, at one of three levels (`--level`, default `regular`). The level is the `featured` key of the package in `versions.json`, and it changes no version.

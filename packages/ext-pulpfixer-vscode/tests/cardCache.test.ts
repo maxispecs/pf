@@ -8,6 +8,7 @@ const cached: CardSnapshot = {
 	version: '3.5',
 	main: null,
 	changes: 4,
+	changeLines: { added: 10, removed: 2 },
 	color: '#111111',
 	logo: { uri: 'file:///repo/logo.svg', mtime: 1, fit: 'height', align: 'left' },
 	agents: [{ title: 'Fix login', status: 'success', updatedAt: 5 }],
@@ -39,6 +40,7 @@ test('composeSnapshot keeps the cached parts that have not loaded yet', () => {
 	assert.equal(s.name, 'new');
 	assert.equal(s.version, '3.6');
 	assert.equal(s.changes, 4);
+	assert.deepEqual(s.changeLines, { added: 10, removed: 2 });
 	assert.equal(s.color, '#222222');
 	assert.deepEqual(s.logo, cached.logo);
 	assert.deepEqual(s.agents, cached.agents);
@@ -58,7 +60,7 @@ test('composeSnapshot: a loaded "nothing" replaces the cache', () => {
 
 test('composeSnapshot without a cache falls back to empty parts', () => {
 	const s = composeSnapshot({ name: 'n', version: '', main: null, changes: null, color: '', logo: undefined, agents: undefined, commits: undefined, actions: undefined, versions: undefined }, undefined);
-	assert.deepEqual(s, { name: 'n', version: '', main: null, changes: null, color: '', logo: null, agents: [], commits: [], actions: NO_ACTIONS, versions: NO_VERSIONS });
+	assert.deepEqual(s, { name: 'n', version: '', main: null, changes: null, changeLines: null, color: '', logo: null, agents: [], commits: [], actions: NO_ACTIONS, versions: NO_VERSIONS });
 });
 
 test('the main package is taken from the fresh state (never the cache) and survives a round trip', () => {
@@ -82,6 +84,10 @@ test('parseSnapshot accepts a stored snapshot and rejects anything else', () => 
 	assert.equal(parseSnapshot(old)?.version, '');
 	assert.equal(parseSnapshot(old)?.changes, null);
 	assert.equal(parseSnapshot({ ...cached, changes: -1 })?.changes, null);
+	// ...nor line counts.
+	const { changeLines: _changeLines, ...noLines } = cached;
+	assert.equal(parseSnapshot(noLines)?.changeLines, null);
+	assert.equal(parseSnapshot({ ...cached, changeLines: { added: -1, removed: 0 } })?.changeLines, null);
 	assert.equal(parseSnapshot({ ...cached, logo: { uri: 1 } })?.logo, null);
 	// A logo stored before sizing existed, or with a value that is not a choice, gets the defaults.
 	assert.deepEqual(parseSnapshot({ ...cached, logo: { uri: 'file:///repo/a.png', mtime: 2 } })?.logo, { uri: 'file:///repo/a.png', mtime: 2, fit: 'contain', align: 'center' });

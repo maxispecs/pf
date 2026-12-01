@@ -8,5 +8,8 @@
     "@pulpfixer/db-dynamodb": "workspace:*",
     "@pulpfixer/kit": "workspace:*",
     "@pulpfixer/plugin-db": "workspace:*"
-  }
+  },
+  "keywords": [
+    "cellars:category=sdk"
+  ]
 }

@@ -1,6 +1,6 @@
 {
   "name": "@pulpfixer/template-scratch",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "pf template: a scratch repo with a small sample (a TypeScript CLI, a tested library and a pf command), created by pf new scratch <name>",
   "license": "MIT",
   "type": "module",
@@ -16,5 +16,8 @@
   },
   "publishConfig": {
     "registry": "https://cellars.staging.pangenea.com/"
-  }
+  },
+  "keywords": [
+    "cellars:category=sdk"
+  ]
 }

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 // Revision of this CLI, bumped whenever it changes. `--cli-version` prints it so the /ver skill
 // can tell whether a repo's copy is older than the skill's. Copies without it count as 0.
-const CLI_VERSION = 10;
+const CLI_VERSION = 11;
 const MANIFEST = 'versions.json';
 // Events a repo can hook into through the "hooks" key of versions.json.
 const HOOK_EVENTS = ['postSync', 'preCommit'];
@@ -236,7 +236,30 @@ function readPackageJson(dir) {
   return exists(file) ? readJson(file) : null;
 }
 
-function writeNodeVersion(dir, version, dryRun) {
+// The npm keyword that tells the cellars registry which category (project tab) a package belongs to.
+const CATEGORY_KEYWORD = 'cellars:category=';
+
+// package.json text with the category keyword set (a name) or removed (null), first in "keywords"; other
+// keywords are kept in order. The text is returned as is when nothing changes or it is not valid JSON.
+function withCategoryKeyword(text, category) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  const before = Array.isArray(data.keywords) ? data.keywords : null;
+  const kept = (before ?? []).filter((k) => !(typeof k === 'string' && k.startsWith(CATEGORY_KEYWORD)));
+  const keywords = category ? [`${CATEGORY_KEYWORD}${category}`, ...kept] : kept;
+  if (JSON.stringify(keywords) === JSON.stringify(before ?? [])) return text;
+  if (keywords.length) data.keywords = keywords;
+  else delete data.keywords;
+  const indent = /^[ \t]+(?=")/m.exec(text)?.[0] ?? '  ';
+  return JSON.stringify(data, null, indent) + (text.endsWith('\n') ? '\n' : '');
+}
+
+// `category` is the package's category name to hint, null to drop a hint, undefined to leave keywords alone.
+function writeNodeVersion(dir, version, dryRun, category) {
   const file = path.join(dir, 'package.json');
   if (!exists(file)) return { file, status: 'missing' };
   const text = readText(file);
@@ -262,6 +285,7 @@ function writeNodeVersion(dir, version, dryRun) {
     next = JSON.stringify(out, null, indent);
     if (text.endsWith('\n')) next += '\n';
   }
+  if (category !== undefined) next = withCategoryKeyword(next, category);
   if (next === text) return { file, status: 'unchanged' };
   if (!dryRun) writeAtomic(file, next);
   return { file, status: 'updated', version: native };
@@ -373,6 +397,7 @@ function writePhpVersion(dir, version, dryRun) {
     next = JSON.stringify(out, null, indent);
     if (text.endsWith('\n')) next += '\n';
   }
+  if (category !== undefined) next = withCategoryKeyword(next, category);
   if (next === text) return { file, status: 'unchanged' };
   if (!dryRun) writeAtomic(file, next);
   return { file, status: 'updated', version: native };
@@ -460,11 +485,19 @@ function readNative(root, rel, type) {
   return { name: pkg?.name ?? null, version: pkg?.version ?? null };
 }
 
-function syncPackage(root, rel, type, version, dryRun) {
+// A node package also gets its category as a keyword (`categoryHint(manifest, rel)`), which cellars turns
+// into a project tab when the package is published. Other package types have no such hint.
+function syncPackage(root, rel, type, version, dryRun, category) {
   const dir = path.join(root, rel);
   if (type === 'skill') return writeSkillVersion(dir, version, dryRun);
   if (type === 'php') return writePhpVersion(dir, version, dryRun);
-  return type === 'python' ? writePythonVersion(dir, version, dryRun) : writeNodeVersion(dir, version, dryRun);
+  return type === 'python' ? writePythonVersion(dir, version, dryRun) : writeNodeVersion(dir, version, dryRun, category);
+}
+
+// The category to hint for a package: its category when the manifest defines it, else null (no hint).
+function categoryHint(manifest, rel) {
+  const name = manifest.packages[rel]?.category;
+  return typeof name === 'string' && manifest.categories && Object.prototype.hasOwnProperty.call(manifest.categories, name) ? name : null;
 }
 
 // The root VERSION file is a stack manifest when it exists, or when the repo is a PHP app
@@ -1050,7 +1083,7 @@ function applyBumps(root, bumps, dryRun, { stackMinorDone = false, noHooks = fal
   saveManifest(root, manifest, dryRun);
   const results = [];
   for (const rel of packageRels) {
-    results.push(syncPackage(root, rel, manifest.packages[rel].type, manifest.packages[rel].version, dryRun));
+    results.push(syncPackage(root, rel, manifest.packages[rel].type, manifest.packages[rel].version, dryRun, categoryHint(manifest, rel)));
   }
   if (changes.some(([t]) => t === 'stack')) results.push(...syncStack(root, manifest.stack.version, dryRun));
   // A failing hook must not hide that the bump was already written, so it is returned, not thrown.
@@ -1713,7 +1746,7 @@ function cmdSync(root, flags) {
   const manifest = loadManifest(root);
   const results = [...syncStack(root, manifest.stack.version, flags.dryRun)];
   for (const [rel, pkg] of Object.entries(manifest.packages)) {
-    if (isDir(path.join(root, rel))) results.push(syncPackage(root, rel, pkg.type, pkg.version, flags.dryRun));
+    if (isDir(path.join(root, rel))) results.push(syncPackage(root, rel, pkg.type, pkg.version, flags.dryRun, categoryHint(manifest, rel)));
   }
   // postSync hooks run even when nothing changed: they may repair files the CLI does not know about.
   const hooks = runPostSync(root, manifest, results, [], { dryRun: flags.dryRun, noHooks: flags.noHooks });

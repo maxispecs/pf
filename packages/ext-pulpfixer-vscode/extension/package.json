@@ -159,6 +159,12 @@
           "scope": "machine",
           "markdownDescription": "The `pf` command the action buttons run. Leave it as `pf` when it is on your PATH; set a full path when the editor cannot find it. Machine scope: a repo's workspace settings cannot change it."
         },
+        "bgTone.closeActionTerminal": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Close the terminal an action button opened when the action finishes without errors (exit code 0). A failed action keeps its terminal open. Needs terminal shell integration; without it the terminal stays open."
+        },
         "bgTone.logWindowFocus": {
           "type": "boolean",
           "default": true,
