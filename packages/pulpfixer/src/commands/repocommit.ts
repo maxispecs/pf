@@ -141,9 +141,16 @@ async function messageFromAgent(
   process.stderr.write(`${c.dim(`asking ${choice.agent.label} to describe the changes...`)}\n`);
   const reply = await (deps.agentText ?? agentText)(choice.agent, prompt, root);
   const parsed = reply ? parseAgentMessage(reply) : null;
-  if (!parsed) process.stderr.write(`${badgeLabel('warning', c)} ${choice.agent.label} gave no usable message${chat ? ", using the chat's first request instead" : ''}\n`);
-  return parsed;
+  if (!parsed) {
+    process.stderr.write(`${badgeLabel('warning', c)} ${choice.agent.label} gave no usable message${chat ? ", using the chat's first request instead" : ''}\n`);
+    return null;
+  }
+  // One brief line of labels ("version badge, service update"): no conventional-commit prefix, no body, even if the agent added them.
+  const subject = fitSubject(parsed.subject.replace(CONVENTIONAL_PREFIX, '').replace(/[.\s]+$/, ''));
+  return subject ? { subject, body: '' } : null;
 }
+
+const CONVENTIONAL_PREFIX = /^(feat|fix|docs|chore|refactor|style|test|perf|build|ci)(\([^)]*\))?!?:\s*/i;
 
 export async function runRepoCommit(ctx: Context, args: string[], deps: CommitDeps = {}): Promise<number> {
   const c = err();
