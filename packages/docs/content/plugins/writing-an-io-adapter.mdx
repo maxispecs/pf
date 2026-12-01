@@ -4,7 +4,7 @@ title: Writing an IO adapter
 
 # Writing an IO adapter
 
-An IO adapter teaches [pipes](/plugins/io) one more kind of input and output: a web API, a queue, a bucket, a file format. pf ships `db`, `csv`, `memory` and `stdout`; the rest are add-on packages named `@pulpfixer/io-<name>`. Unlike pipe and query packages they are **open** (no clearance), so keep anything private out of them: an adapter is a way to talk to a kind of thing, and the pipe says which thing.
+An IO adapter teaches [pipes](/plugins/io) one more kind of input and output: a web API, a queue, a bucket, a file format. pf ships `db`, `csv`, `pdf`, `excel`, `memory` and `stdout`; the rest are add-on packages named `@pulpfixer/io-<name>`. Unlike pipe and query packages they are **open** (no clearance), so keep anything private out of them: an adapter is a way to talk to a kind of thing, and the pipe says which thing.
 
 ## Start from the template
 
@@ -73,7 +73,7 @@ The package default-exports a plugin that carries the adapter:
 export default { name: 'io-acme-api', api: 3, commands: [], ioAdapters: [adapter] };
 ```
 
-`api: 3` is what a plugin that brings IO adapters declares (revision 3 added `ioAdapters`; see [Writing a plugin](/plugins/writing-a-plugin)); pf refuses `ioAdapters` below it. pf registers the adapters when it loads the plugin, in a registry every plugin's copy of the kit shares (on `globalThis`, because each registry plugin installs its own kit). An adapter with the same id as an earlier one replaces it, so never reuse `db`, `csv`, `memory` or `stdout`. Export `source` and `sink` by name too: a pipe package imports them for its inputs and outputs.
+`api: 3` is what a plugin that brings IO adapters declares (revision 3 added `ioAdapters`; see [Writing a plugin](/plugins/writing-a-plugin)); pf refuses `ioAdapters` below it. pf registers the adapters when it loads the plugin, in a registry every plugin's copy of the kit shares (on `globalThis`, because each registry plugin installs its own kit). An adapter with the same id as an earlier one replaces it, so never reuse `db`, `csv`, `pdf`, `excel`, `memory` or `stdout`. Export `source` and `sink` by name too: a pipe package imports them for its inputs and outputs.
 
 ## Rules
 

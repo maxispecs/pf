@@ -11,6 +11,7 @@ const meta: MetaRecord = {
   io: 'IO plugin',
   csv: 'CSV plugin',
   pdf: 'PDF plugin',
+  excel: 'Excel plugin',
   'writing-a-query-package': 'Writing a query package',
   'writing-a-pipe-package': 'Writing a pipe package',
   'writing-an-io-adapter': 'Writing an IO adapter',

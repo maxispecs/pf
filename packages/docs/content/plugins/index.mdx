@@ -16,6 +16,7 @@ A plugin adds commands (and menu entries) to pf. Some ship inside pf; the rest c
 | `io` (built in) | `@pulpfixer/plugin-io` | `pf io`: IO adapters and **pipes**, scripted IO that reads rows from inputs and writes them to outputs. Pipe packages (`@pulpfixer/pipe-<name>`) are clearance-only plugins that hold pipes; adapter add-ons (`@pulpfixer/io-<name>`) bring new kinds of input and output. See [IO plugin](/plugins/io), [Writing a pipe package](/plugins/writing-a-pipe-package) and [Writing an IO adapter](/plugins/writing-an-io-adapter) |
 | `csv` (built in) | `@pulpfixer/plugin-csv` | `pf csv`: look at CSV files, and the `csv` IO adapter pipes read and write. See [CSV plugin](/plugins/csv) |
 | `pdf` (built in) | `@pulpfixer/plugin-pdf` | `pf pdf`: look at PDF files (info, text, extracted rows) and make a PDF from rows with a layout template, and the `pdf` IO adapter: read what a PDF holds, write rows through built-in, JSON or code templates. See [PDF plugin](/plugins/pdf) |
+| `excel` (built in) | `@pulpfixer/plugin-excel` | `pf excel`: look at Excel workbooks (sheets, columns, rows), and the `excel` IO adapter pipes read and write: typed cells in, a new `.xlsx` out. See [Excel plugin](/plugins/excel) |
 | registry plugins | `@pf-plugins/<name>` | whatever the plugin defines |
 
 ## Managing registry plugins

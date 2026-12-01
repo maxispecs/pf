@@ -218,16 +218,19 @@ export interface ActionApi {
   csv: typeof import('@pulpfixer/plugin-csv/api');
   /** `@pulpfixer/plugin-pdf/api`: `pdfSource`, `pdfSink`, `PdfDoc`. */
   pdf: typeof import('@pulpfixer/plugin-pdf/api');
+  /** `@pulpfixer/plugin-excel/api`: `excelSource`, `excelSink`. */
+  excel: typeof import('@pulpfixer/plugin-excel/api');
 }
 
 async function actionApi(): Promise<ActionApi> {
-  const [io, db, csv, pdf] = await Promise.all([
+  const [io, db, csv, pdf, excel] = await Promise.all([
     import('@pulpfixer/plugin-io/api'),
     import('@pulpfixer/plugin-db/api'),
     import('@pulpfixer/plugin-csv/api'),
     import('@pulpfixer/plugin-pdf/api'),
+    import('@pulpfixer/plugin-excel/api'),
   ]);
-  return { io, db, csv, pdf };
+  return { io, db, csv, pdf, excel };
 }
 
 /**

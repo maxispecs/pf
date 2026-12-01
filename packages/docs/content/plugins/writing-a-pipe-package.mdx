@@ -94,7 +94,7 @@ pf shows the inputs and outputs before anything runs, so declare every one of th
 - **Stream.** A chain moves one batch at a time. `collect()` keeps everything in memory: use it for small lookups only.
 - **Fail loudly.** Do not catch an error to carry on: a failed pipe discards what it wrote (rolled back transaction, no file), a half-successful one cannot be told apart from a finished one.
 - **SQL only through the `sql` tagged template.** Values are bound parameters; `sql.id` is for names from a fixed list. A db source can only read.
-- **CSV cells are text.** Convert (`Number`, dates) in `transform`, on purpose. Money and big numbers stay strings or are converted deliberately, never through floating point.
+- **CSV cells are text.** Convert (`Number`, dates) in `transform`, on purpose. Excel cells are typed (numbers, booleans, `Date`s), so only text that should be a number needs converting. Money and big numbers stay strings or are converted deliberately, never through floating point.
 - **No connection details or secrets in the code.** The connection name is the only link to the database; credentials live in `pf db`.
 
 ### Database outputs
@@ -117,7 +117,7 @@ Every statement then commits on its own (open a short `db.transaction` inside `w
 
 ## Publishing with clearance
 
-Name the package `@pulpfixer/pipe-<name>` and depend on `@pulpfixer/plugin-io`, `@pulpfixer/kit` and the adapters you use (`@pulpfixer/plugin-db`, `@pulpfixer/plugin-csv`). Cellars treats `@pulpfixer/pipe-` as a **clearance** prefix, like `@pulpfixer/query-`: a package first published under it is created restricted, so only users with the clearance role can see or install it, and everyone else gets a 404. The one-time setup by a cellars administrator is the same as for [query packages](/plugins/writing-a-query-package#publishing-with-clearance) (mark the `@pulpfixer/pipe-` prefix before the first publish).
+Name the package `@pulpfixer/pipe-<name>` and depend on `@pulpfixer/plugin-io`, `@pulpfixer/kit` and the adapters you use (`@pulpfixer/plugin-db`, `@pulpfixer/plugin-csv`, `@pulpfixer/plugin-excel`). Cellars treats `@pulpfixer/pipe-` as a **clearance** prefix, like `@pulpfixer/query-`: a package first published under it is created restricted, so only users with the clearance role can see or install it, and everyone else gets a 404. The one-time setup by a cellars administrator is the same as for [query packages](/plugins/writing-a-query-package#publishing-with-clearance) (mark the `@pulpfixer/pipe-` prefix before the first publish).
 
 For the user:
 

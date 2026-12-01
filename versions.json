@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "3.97",
+    "version": "3.98",
     "since": "2026-12-01"
   },
   "categories": {
@@ -46,7 +46,7 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.47",
+      "version": "2.48",
       "since": "2026-12-01",
       "type": "node",
       "featured": "promoted"
@@ -89,6 +89,12 @@
       "category": "db",
       "featured": "regular"
     },
+    "packages/plugin-excel": {
+      "version": "1.0",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "io"
+    },
     "packages/plugin-io": {
       "version": "1.2",
       "since": "2026-11-28",
@@ -128,7 +134,7 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "7.38",
+      "version": "7.39",
       "since": "2026-12-01",
       "type": "node",
       "featured": "main"

@@ -123,6 +123,12 @@ importers:
         specifier: workspace:*
         version: link:../kit
 
+  packages/plugin-excel:
+    dependencies:
+      '@pulpfixer/kit':
+        specifier: workspace:*
+        version: link:../kit
+
   packages/plugin-io:
     dependencies:
       '@pulpfixer/kit':
@@ -168,6 +174,9 @@ importers:
       '@pulpfixer/plugin-db':
         specifier: workspace:*
         version: link:../plugin-db
+      '@pulpfixer/plugin-excel':
+        specifier: workspace:*
+        version: link:../plugin-excel
       '@pulpfixer/plugin-io':
         specifier: workspace:*
         version: link:../plugin-io
@@ -222,6 +231,8 @@ importers:
       '@pulpfixer/plugin-db':
         specifier: workspace:*
         version: link:../plugin-db
+
+  packages/template-scratch: {}
 
   workbench:
     dependencies:

@@ -16,6 +16,7 @@ pf is a pnpm workspace. The shipped packages are versioned together by `versions
 | `packages/plugin-io` | `@pulpfixer/plugin-io` | The IO plugin: IO adapters and pipes (`definePipes`, the chain helpers, `pf io`). Depends only on kit |
 | `packages/plugin-csv` | `@pulpfixer/plugin-csv` | The CSV plugin: the `csv` adapter and `pf csv`. Depends only on kit |
 | `packages/plugin-pdf` | `@pulpfixer/plugin-pdf` | The PDF plugin: a hand-written PDF reader and writer, layout templates, the `pdf` adapter and `pf pdf`. Depends only on kit |
+| `packages/plugin-excel` | `@pulpfixer/plugin-excel` | The Excel plugin: a hand-written `.xlsx` reader and writer (zip, XML, no dependencies), the `excel` adapter and `pf excel`. Depends only on kit |
 | `packages/plugin-system` | `@pulpfixer/plugin-system` | The system plugin (`pf sys`). Depends only on kit |
 | `packages/plugin-yubikey` | `@pulpfixer/plugin-yubikey` | The YubiKey plugin. Depends only on kit |
 | `packages/preset-cursor` | `@pulpfixer/preset-cursor` | Data only: the standard Cursor extensions and settings. Published alone, not a dependency of core: `pf sys apply cursor` fetches its latest version |
@@ -36,9 +37,11 @@ flowchart LR
   core --> ioPlugin[plugin-io]
   core --> csvPlugin[plugin-csv]
   core --> pdfPlugin[plugin-pdf]
+  core --> excelPlugin[plugin-excel]
   ioPlugin --> kit
   csvPlugin --> kit
   pdfPlugin --> kit
+  excelPlugin --> kit
   dbPlugin --> kit
   core --> kit
   awsPlugin --> kit

@@ -47,7 +47,7 @@ A folder with an `action.json` and a starter file is written. Nothing is overwri
 `package.entry` is a `.mjs` / `.js` file inside the folder (never a path that leaves it, never a link out). It default-exports a plugin, or a **function that returns one**. pf calls the function with its own APIs, because a folder under `~/.pf` has no `node_modules`:
 
 ```js
-export default ({ io, db, csv, pdf }) =>
+export default ({ io, db, csv, pdf, excel }) =>
   io.definePipes({
     name: 'orders',
     summary: 'Orders to CSV',
@@ -62,7 +62,7 @@ export default ({ io, db, csv, pdf }) =>
   });
 ```
 
-`io`, `db`, `csv` and `pdf` are the `/api` of [plugin-io](/plugins/io), [plugin-db](/plugins/db), [plugin-csv](/plugins/csv) and [plugin-pdf](/plugins/pdf): the same `definePipes`, `defineQueries`, `sql` and adapters a [pipe package](/plugins/writing-a-pipe-package) or [query package](/plugins/writing-a-query-package) imports. An action that has both returns one plugin with the commands of each (`pf etl pipes sample`, `pf etl queries ping`). `contains` (`pipes`, `queries`, or both, the default) is only the label: it lets the menu say what a bundle holds without running it.
+`io`, `db`, `csv`, `pdf` and `excel` are the `/api` of [plugin-io](/plugins/io), [plugin-db](/plugins/db), [plugin-csv](/plugins/csv), [plugin-pdf](/plugins/pdf) and [plugin-excel](/plugins/excel): the same `definePipes`, `defineQueries`, `sql` and adapters a [pipe package](/plugins/writing-a-pipe-package) or [query package](/plugins/writing-a-query-package) imports. An action that has both returns one plugin with the commands of each (`pf etl pipes sample`, `pf etl queries ping`). `contains` (`pipes`, `queries`, or both, the default) is only the label: it lets the menu say what a bundle holds without running it.
 
 `pf orders export --dry-run` is the pipe's own dry run. In the menu, a bundle opens a submenu of its pipes and queries.
 
