@@ -9,7 +9,7 @@ import type { VersionsService } from './versionsService.ts';
 
 type Choice<T> = vscode.QuickPickItem & { act: T };
 
-const TITLE = 'Background Tone';
+const TITLE = 'pulpfixer';
 const lastSegment = (target: string): string => target.split('/').filter(Boolean).pop() ?? target;
 
 /** A color for a category: the palette, none, or a custom hex. `undefined` when cancelled, `null` for no color. */

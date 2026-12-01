@@ -249,7 +249,7 @@ export class SettingsPanel implements vscode.Disposable {
 				}
 				const result = sanitizeSetting(message.key, message.value);
 				if (!result.ok) {
-					void vscode.window.showWarningMessage(`Background Tone: ${result.reason}`);
+					void vscode.window.showWarningMessage(`pulpfixer: ${result.reason}`);
 					this.postState(); // snap the form back to the stored value
 					return;
 				}
@@ -270,7 +270,7 @@ export class SettingsPanel implements vscode.Disposable {
 			case 'addPalette': {
 				const color = normalizeHex(message.color);
 				if (!color) {
-					void vscode.window.showWarningMessage('Background Tone: enter a valid hex color first.');
+					void vscode.window.showWarningMessage('pulpfixer: enter a valid hex color first.');
 					return;
 				}
 				const label = typeof message.label === 'string' && message.label.trim() !== '' ? message.label.trim() : color;
@@ -297,7 +297,7 @@ export class SettingsPanel implements vscode.Disposable {
 				}
 				const failure = await this.actions.setFeatured([id], message.featured);
 				if (failure) {
-					void vscode.window.showErrorMessage(`Background Tone: could not save the featured actions. ${failure}`);
+					void vscode.window.showErrorMessage(`pulpfixer: could not save the featured actions. ${failure}`);
 					this.postState(); // snap the checkbox back
 				}
 				return;

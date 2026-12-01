@@ -4,11 +4,12 @@ import { pick } from '@pulpfixer/kit/ui/picker';
 import { reporter } from '@pulpfixer/kit/ui/prompt';
 import { badgeLabel } from '@pulpfixer/kit/ui/text';
 import { compareVersions, interactive } from '@pulpfixer/kit/util';
-import { applyPreset, fail, fetchPackages, installVsix, prepareFetched, sayFetched, short } from './apply.js';
-import { findApp } from './apps/index.js';
+import { applyPreset, fail, fetchPackages, installVsix, prepareFetched, sayFetched, short, uninstallReplaced } from './apply.js';
+import { findApp, type AppAdapter } from './apps/index.js';
 import { cachedExtension } from './extensions.js';
 import { applyObsidian } from './obsidian/apply.js';
 import { detectObsidian, listVaults, obsidianConfigDir, resolveVault } from './obsidian/vaults.js';
+import { replacedInstalled } from './plan.js';
 import { cachedPreset, fetchPreset } from './presets.js';
 import { SUITE_PACKAGE, fetchSuite, featureOf, withBuiltins, type FetchedSuite, type Suite, type SuiteFeature } from './suitefile.js';
 import { installService, serviceStatus, updateService } from './service/install.js';
@@ -20,28 +21,39 @@ import { readSuiteState, recordEnabled } from './suitestate.js';
  * the Cursor extensions that are already installed current, and `pf rp` offers them.
  */
 export const CURSOR_FEATURE = 'cursor';
-/** The Background Tone extension: its id inside Cursor. */
-export const BG_TONE_EXTENSION = 'local.bg-tone';
+/** The pulpfixer extension (Background Tone, the Repo Identity card, ...): its package and its id inside Cursor. */
+export const PF_EXTENSION_PACKAGE = '@pulpfixer/ext-pulpfixer-vscode';
+export const PF_EXTENSION = 'local.pulpfixer-vscode';
+/** What the pulpfixer extension used to be called (`@pulpfixer/ext-bg-tone`); its package says it replaces it. */
+export const LEGACY_PF_EXTENSIONS = ['local.bg-tone'];
 
-export interface BgToneStatus {
+export interface PfExtensionStatus {
   /** Cursor (its settings folder or `cursor` command) was found. */
   cursor: boolean;
   /** The `cursor` command was found, so extensions can be listed and installed. */
   cli: boolean;
-  /** Installed version of the Background Tone extension; null when it is not installed (or could not be read). */
+  /** Installed version of the pulpfixer extension; null when it is not installed (or could not be read). */
   installed: string | null;
+  /** The old extension it replaces (`local.bg-tone`) when that is installed; `pf update` switches it. */
+  legacy: string | null;
   /** The extension list could not be read. */
   unknown: boolean;
 }
 
-/** Is Background Tone in Cursor? Reads Cursor's extension list only, no network. */
-export function bgToneStatus(): BgToneStatus {
+/** Is the pulpfixer extension in Cursor? Reads Cursor's extension list only, no network. */
+export function pfExtensionStatus(): PfExtensionStatus {
   const app = findApp('cursor');
-  if (!app || !app.detect()) return { cursor: false, cli: false, installed: null, unknown: false };
+  if (!app || !app.detect()) return { cursor: false, cli: false, installed: null, legacy: null, unknown: false };
   const state = app.readState();
-  if (state.extensions === null) return { cursor: true, cli: state.cli !== null, installed: null, unknown: true };
-  const have = state.extensions.some((e) => e.toLowerCase() === BG_TONE_EXTENSION);
-  return { cursor: true, cli: state.cli !== null, installed: have ? (state.extensionVersions?.[BG_TONE_EXTENSION] ?? '') : null, unknown: false };
+  if (state.extensions === null) return { cursor: true, cli: state.cli !== null, installed: null, legacy: null, unknown: true };
+  const have = new Set(state.extensions.map((e) => e.toLowerCase()));
+  return {
+    cursor: true,
+    cli: state.cli !== null,
+    installed: have.has(PF_EXTENSION) ? (state.extensionVersions?.[PF_EXTENSION] ?? '') : null,
+    legacy: LEGACY_PF_EXTENSIONS.find((id) => have.has(id)) ?? null,
+    unknown: false,
+  };
 }
 
 /** Fetch the suite (latest, else the cached copy) and say which one it is. Prints why and returns null when it cannot. */
@@ -107,10 +119,17 @@ export function featureStatuses(suite: Suite): FeatureStatus[] {
     const state = app.readState();
     if (state.extensions === null) return { feature, state: 'unavailable', detail: state.problems[0] ?? `${app.label} extensions could not be read` };
     const have = new Set(state.extensions.map((e) => e.toLowerCase()));
-    // the extension id inside the app comes from the fetched package; Background Tone's is known without it
-    const ids = feature.packages.map((p) => cachedExtension(p)?.info?.id ?? (p === '@pulpfixer/ext-bg-tone' ? BG_TONE_EXTENSION : null));
+    // the extension id inside the app comes from the fetched package; the pulpfixer extension's is known without it
+    const infos = feature.packages.map((p) => {
+      const info = cachedExtension(p)?.info;
+      if (info) return { id: info.id, replaces: info.replaces };
+      return p === PF_EXTENSION_PACKAGE ? { id: PF_EXTENSION, replaces: LEGACY_PF_EXTENSIONS } : null;
+    });
+    const ids = infos.map((i) => i?.id ?? null);
     const names = feature.packages.map((p) => p.replace(/^@pulpfixer\/ext-/, ''));
     const present = ids.filter((id) => id !== null && have.has(id.toLowerCase())).length;
+    const replaced = infos.flatMap((i) => (i && !have.has(i.id.toLowerCase()) ? replacedInstalled(i, have) : []));
+    if (replaced.length) return { feature, state: 'partial', detail: `${replaced.join(', ')} is installed in ${app.label} under its old name: pf update switches it` };
     if (present === ids.length) return { feature, state: 'on', detail: `${names.join(', ')} installed in ${app.label}` };
     if (present > 0) return { feature, state: 'partial', detail: `${present} of ${ids.length} extensions installed in ${app.label}` };
     return { feature, state: 'off', detail: `${names.join(', ')} not installed in ${app.label}` };
@@ -215,11 +234,13 @@ export async function installSuite(opts: { yes?: boolean; dryRun?: boolean; offl
 
 /**
  * Bring the suite extensions that are already installed in Cursor up to the registry's version (the `pf update`
- * step). Never installs a missing one: that is `pf suite enable cursor`. `check` only reports. Returns the exit code.
+ * step). Never installs a missing one: that is `pf suite enable cursor`. The exception is a renamed extension: when
+ * an extension a package replaces (`pf.extension.replaces`) is installed, the package's extension is installed in
+ * its place and the old one uninstalled after it. `check` only reports. `app` replaces Cursor (tests). Returns the exit code.
  */
-export async function updateSuiteExtensions(opts: { check?: boolean; dryRun?: boolean; offline?: boolean } = {}): Promise<number> {
+export async function updateSuiteExtensions(opts: { check?: boolean; dryRun?: boolean; offline?: boolean; app?: AppAdapter } = {}): Promise<number> {
   const r = reporter(out());
-  const app = findApp('cursor');
+  const app = opts.app ?? findApp('cursor');
   if (!app || !app.detect()) {
     r.info('Cursor not found here: no suite extensions to update');
     return 0;
@@ -241,12 +262,53 @@ export async function updateSuiteExtensions(opts: { check?: boolean; dryRun?: bo
   for (const e of errors) r.fail(e);
   let fails = errors.length;
   const have = new Set(state.extensions.map((e) => e.toLowerCase()));
+  const retire = async (old: string[], by: string): Promise<void> => {
+    for (const id of old) {
+      if (opts.check) {
+        r.info(`${id} is replaced by ${by}: pf update uninstalls it`);
+        continue;
+      }
+      const argv = app.uninstallArgv(state, id);
+      if (opts.dryRun) {
+        r.info(`would uninstall ${id} (replaced by ${by})${argv ? `: ${argv.join(' ')}` : ''}`);
+        continue;
+      }
+      const problem = await uninstallReplaced(app, state, { id, by });
+      if (problem) {
+        r.fail(problem);
+        fails++;
+      } else r.ok(`uninstalled ${id} (replaced by ${by})`);
+    }
+  };
   for (const p of packages) {
     const key = p.id.toLowerCase();
+    const old = replacedInstalled(p, have);
     if (!have.has(key)) {
-      r.info(`${p.id} is not installed (v${short(p.version)} is available): pf suite enable cursor installs it`);
+      if (!old.length) {
+        r.info(`${p.id} is not installed (v${short(p.version)} is available): pf suite enable cursor installs it`);
+        continue;
+      }
+      const instead = `${p.id} v${short(p.version)} in place of ${old.join(', ')}`;
+      if (opts.check) {
+        r.info(`${old.join(', ')} was renamed: pf update installs ${instead} and uninstalls the old one`);
+        continue;
+      }
+      if (opts.dryRun) {
+        const argv = app.installVsixArgv(state, p.file);
+        r.info(`would install ${instead}${argv ? `: ${argv.join(' ')}` : ''}`);
+      } else {
+        const problem = await installVsix(app, state, { pkg: p.pkg, id: p.id, installed: null, latest: p.version, file: p.file });
+        if (problem) {
+          r.fail(`${problem} (${old.join(', ')} kept)`);
+          fails++;
+          continue;
+        }
+        r.ok(`installed ${instead} (reload the Cursor window to use it)`);
+      }
+      await retire(old, p.id);
       continue;
     }
+    await retire(old, p.id);
     const installed = state.extensionVersions?.[key];
     if (!installed || compareVersions(p.version, installed) <= 0) {
       r.ok(`${p.id} is current${installed ? ` (v${short(installed)})` : ''}`);

@@ -146,13 +146,13 @@ async function commitAll(): Promise<boolean> {
 		return false;
 	}
 	if (!vscode.workspace.isTrusted) {
-		void vscode.window.showWarningMessage('Background Tone: trust this workspace to commit from the card.');
+		void vscode.window.showWarningMessage('pulpfixer: trust this workspace to commit from the card.');
 		return false;
 	}
 	const cwd = folder.uri.fsPath;
 	const count = await uncommittedFiles();
 	if (!count) {
-		void vscode.window.showInformationMessage('Background Tone: nothing to commit.');
+		void vscode.window.showInformationMessage('pulpfixer: nothing to commit.');
 		return false;
 	}
 	const noun = count === 1 ? '1 file' : `${count} files`;
@@ -168,16 +168,16 @@ async function commitAll(): Promise<boolean> {
 	return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Committing ${noun}...` }, async () => {
 		const add = await runGit(cwd, ['add', '-A'], 30_000);
 		if (!add.ok) {
-			void vscode.window.showErrorMessage(`Background Tone: git add failed: ${add.stderr.trim().split('\n')[0]}`);
+			void vscode.window.showErrorMessage(`pulpfixer: git add failed: ${add.stderr.trim().split('\n')[0]}`);
 			return false;
 		}
 		const commit = await runGit(cwd, ['commit', '-m', message.trim()], 120_000);
 		if (!commit.ok) {
 			const detail = (commit.stdout + '\n' + commit.stderr).trim().split('\n').filter(Boolean).slice(-3).join(' ');
-			void vscode.window.showErrorMessage(`Background Tone: git commit failed: ${detail}`.slice(0, 300));
+			void vscode.window.showErrorMessage(`pulpfixer: git commit failed: ${detail}`.slice(0, 300));
 			return true; // files may be staged now: redraw
 		}
-		void vscode.window.showInformationMessage(`Background Tone: committed ${noun}.`);
+		void vscode.window.showInformationMessage(`pulpfixer: committed ${noun}.`);
 		return true;
 	});
 }

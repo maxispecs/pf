@@ -157,7 +157,7 @@ export function parseActions(stdout: string): ParsedActions {
 		return { ok: false, reason: 'pf printed an unexpected document' };
 	}
 	if (doc.schema !== SUPPORTED_SCHEMA) {
-		return { ok: false, reason: `pf actions schema ${String(doc.schema)} is not supported (update the Background Tone extension and pf)` };
+		return { ok: false, reason: `pf actions schema ${String(doc.schema)} is not supported (update the pulpfixer extension and pf)` };
 	}
 	const seen = new Set<string>();
 	const actions: RepoAction[] = [];

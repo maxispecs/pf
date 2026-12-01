@@ -65,7 +65,7 @@ function warnOnce(message: string): void {
 		return;
 	}
 	warned.add(message);
-	void vscode.window.showWarningMessage(`Background Tone: ${message}`);
+	void vscode.window.showWarningMessage(`pulpfixer: ${message}`);
 }
 
 /**

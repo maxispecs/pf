@@ -1,7 +1,7 @@
 {
   "name": "@pulpfixer/suite",
-  "version": "2.0.0",
-  "description": "pf suite: the list of system additions that go with pf (Cursor standard + Background Tone, optional Obsidian), enabled with pf suite enable",
+  "version": "2.1.0",
+  "description": "pf suite: the list of system additions that go with pf (Cursor standard + the pulpfixer extension, optional Obsidian), enabled with pf suite enable",
   "license": "MIT",
   "type": "module",
   "exports": {

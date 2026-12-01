@@ -5,7 +5,19 @@ import { suiteCommand } from './commands/suite.js';
 import { switcherCommand } from './commands/switcher.js';
 import { sysCommand } from './commands/sys.js';
 
-export { BG_TONE_EXTENSION, CURSOR_FEATURE, bgToneStatus, enableFeatures, featureStatuses, installSuite, updateSuiteExtensions, updateSuiteFeatures, type BgToneStatus } from './suite.js';
+export {
+  CURSOR_FEATURE,
+  LEGACY_PF_EXTENSIONS,
+  PF_EXTENSION,
+  PF_EXTENSION_PACKAGE,
+  enableFeatures,
+  featureStatuses,
+  installSuite,
+  pfExtensionStatus,
+  updateSuiteExtensions,
+  updateSuiteFeatures,
+  type PfExtensionStatus,
+} from './suite.js';
 
 export { systemVersions, type SystemVersions } from './versions.js';
 

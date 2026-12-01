@@ -6,7 +6,7 @@ import { pfHome } from '@pulpfixer/kit/constants';
  * The window use log: which Cursor window or folder was used last, so the switcher lists them in order of last use.
  * `~/.pf/switcher/history.jsonl`, one JSON object per line: `{ "at": ISO time, "path": absolute folder or
  * `.code-workspace` file, "via": "focus" | "switcher" }`. The Background Tone extension appends a `focus` line each
- * time its Cursor window gains focus (it writes the same format itself: `ext-bg-tone/src/windowLog.ts`), the switcher
+ * time its Cursor window gains focus (it writes the same format itself: `ext-pulpfixer-vscode/src/windowLog.ts`), the switcher
  * a `switcher` line through `pf switcher record` when a row is chosen. Only folder paths, nothing about their content.
  */
 

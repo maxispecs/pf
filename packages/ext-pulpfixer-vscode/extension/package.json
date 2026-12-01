@@ -1,7 +1,7 @@
 {
-  "name": "bg-tone",
-  "displayName": "Background Tone",
-  "description": "Tint the side bar, title bar and more per repo/window, and show a repo-local logo. Settings live in the repo's pulpfixer.json (bgTone), so they are committed.",
+  "name": "pulpfixer-vscode",
+  "displayName": "pulpfixer",
+  "description": "pulpfixer in the editor: Background Tone (tint the side bar, title bar and more per repo/window), the Repo Identity card with the repo logo and pf action buttons, and the Versions view. Settings live in the repo's pulpfixer.json (bgTone), so they are committed.",
   "version": "0.0.0",
   "publisher": "local",
   "license": "MIT",
@@ -19,7 +19,7 @@
   ],
   "contributes": {
     "configuration": {
-      "title": "Background Tone",
+      "title": "pulpfixer (Background Tone)",
       "properties": {
         "bgTone.enabled": {
           "type": "boolean",
@@ -196,39 +196,47 @@
     "commands": [
       {
         "command": "bgTone.setColor",
-        "title": "Background Tone: Set Tone Color",
+        "category": "pulpfixer",
+        "title": "Set Tone Color",
         "icon": "$(symbol-color)"
       },
       {
         "command": "bgTone.openSettings",
-        "title": "Background Tone: Open Repo Settings",
+        "category": "pulpfixer",
+        "title": "Open Repo Settings",
         "icon": "$(settings-gear)"
       },
       {
         "command": "bgTone.editActions",
-        "title": "Background Tone: Choose Featured Repo Actions...",
+        "category": "pulpfixer",
+        "title": "Choose Featured Repo Actions...",
         "icon": "$(edit)"
       },
       {
         "command": "bgTone.manageCategories",
-        "title": "Background Tone: Manage Version Categories...",
+        "category": "pulpfixer",
+        "title": "Manage Version Categories...",
         "icon": "$(tag)"
       },
       {
         "command": "bgTone.pickLogo",
-        "title": "Background Tone: Choose Repo Logo..."
+        "category": "pulpfixer",
+        "title": "Choose Repo Logo..."
       },
       {
         "command": "bgTone.clearLogo",
-        "title": "Background Tone: Clear Repo Logo"
+        "category": "pulpfixer",
+        "title": "Clear Repo Logo"
       },
       {
         "command": "bgTone.randomize",
-        "title": "Background Tone: Randomize Tone (from workspace name)"
+        "category": "pulpfixer",
+        "title": "Randomize Tone (from workspace name)"
       },
       {
         "command": "bgTone.clear",
-        "title": "Background Tone: Clear Tone"
+        "category": "pulpfixer",
+        "title": "Clear Tone"
       }
     ],
     "menus": {

@@ -1,17 +1,20 @@
 {
-  "name": "@pulpfixer/ext-bg-tone",
-  "version": "2.19.0",
-  "description": "pf suite extension: Background Tone for Cursor and VS Code (a .vsix that pf suite enable cursor installs). Settings live in the repo's pulpfixer.json.",
+  "name": "@pulpfixer/ext-pulpfixer-vscode",
+  "version": "2.20.0",
+  "description": "pf suite extension: pulpfixer for Cursor and VS Code (Background Tone, the Repo Identity card, action buttons, versions; a .vsix that pf suite enable cursor installs). Settings live in the repo's pulpfixer.json.",
   "license": "MIT",
   "type": "module",
   "pf": {
     "extension": {
-      "id": "local.bg-tone",
-      "vsix": "bg-tone.vsix"
+      "id": "local.pulpfixer-vscode",
+      "vsix": "pulpfixer-vscode.vsix",
+      "replaces": [
+        "local.bg-tone"
+      ]
     }
   },
   "files": [
-    "bg-tone.vsix"
+    "pulpfixer-vscode.vsix"
   ],
   "scripts": {
     "build": "node esbuild.cjs",

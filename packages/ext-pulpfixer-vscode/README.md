@@ -1,6 +1,8 @@
-# Background Tone
+# pulpfixer for VS Code / Cursor
 
-Tint the window chrome per repo/window and show a repo-local logo, so you can tell VS Code / Cursor windows apart.
+pulpfixer in the editor (formerly the Background Tone extension). Its Background Tone tints the window chrome per
+repo/window and shows a repo-local logo, so you can tell VS Code / Cursor windows apart; the Repo Identity card adds
+pf action buttons and the Versions view.
 
 ## Usage
 
@@ -31,7 +33,7 @@ customization keys are left alone.
 
 - **Quick pick**: the color-palette icon in the Explorer header (or the status bar item at the bottom left)
   opens a list of about 40 colors plus your own palette, and a link to the full settings page.
-- **Repo Settings page**: the gear icon in the Explorer header, or **Background Tone: Open Repo Settings**.
+- **Repo Settings page**: the gear icon in the Explorer header, or **pulpfixer: Open Repo Settings**.
   Its cards are grouped in tabs: **Color** (palette, hex input, intensity slider, per-area toggles and base
   colors, live preview), **Logo** (the logo picker, where it shows, the window title prefix) and **Actions**
   (the featured repo actions) and **Versions** (the categories of `versions.json`: add, recolor, rename,
@@ -44,7 +46,7 @@ customization keys are left alone.
   have uncommitted changes (`git status`, untracked files included), hidden at zero or outside a git repo. The number is a link: it asks for a commit message, then
   stages everything (`git add -A`) and commits (hooks run; nothing is pushed). Only in a trusted workspace.
 - **Versions**: in a repo with a `versions.json`, Source Control lists the stack and every package with its version and
-  two `[+]` buttons, like `pf v` (featured packages, the `featured` level the CLI's `feature --level` writes on each package, have bold names: the main one (at most one) is on top of the list, the promoted ones come under the stack, a regular featured one is first inside its category; the star at the left of a package row, one shape per level, opens a picker for its level and edits that key; when `versions.json` has `categories` (the CLI's `category` / `categorize`), the rest are grouped by category under a small header each, in the order of the `categories` object, and a category's `color` tints its rows; the tag at the right of a package row picks its category, and the tag button in the view toolbar (the card's Versions title in card mode, or *Background Tone: Manage Version Categories...*) adds, recolors, renames, reorders and removes categories, writing the same `categories` / `category` keys as the CLI's `category` / `categorize`) (the one before the version bumps major, the one after it minor; hover shows the
+  two `[+]` buttons, like `pf v` (featured packages, the `featured` level the CLI's `feature --level` writes on each package, have bold names: the main one (at most one) is on top of the list, the promoted ones come under the stack, a regular featured one is first inside its category; the star at the left of a package row, one shape per level, opens a picker for its level and edits that key; when `versions.json` has `categories` (the CLI's `category` / `categorize`), the rest are grouped by category under a small header each, in the order of the `categories` object, and a category's `color` tints its rows; the tag at the right of a package row picks its category, and the tag button in the view toolbar (the card's Versions title in card mode, or *pulpfixer: Manage Version Categories...*) adds, recolors, renames, reorders and removes categories, writing the same `categories` / `category` keys as the CLI's `category` / `categorize`) (the one before the version bumps major, the one after it minor; hover shows the
   result). A package bump also raises the stack minor, but only once until the next commit (the stack counts as
   already bumped when its version differs from `HEAD:versions.json`, so a bump made in a terminal counts too; a click
   on the stack itself always bumps it). A click edits `versions.json` (same format as the `ver` CLI) and runs
@@ -148,19 +150,23 @@ yourself in the workspace is never overwritten.
 
 ## Install and update
 
-This package is part of the pulpfixer suite and ships as `@pulpfixer/ext-bg-tone` (a `.vsix`) on the cellars registry.
-`pf suite enable cursor` installs it into Cursor, `pf update` keeps it current and `pf rp` offers it for a repo. Reload
-the Cursor window after an install or update.
+This package is part of the pulpfixer suite and ships as `@pulpfixer/ext-pulpfixer-vscode` (a `.vsix`, extension id
+`local.pulpfixer-vscode`) on the cellars registry. `pf suite enable cursor` installs it into Cursor, `pf update` keeps it
+current and `pf rp` offers it for a repo. Reload the Cursor window after an install or update.
+
+It used to be `@pulpfixer/ext-bg-tone` (`local.bg-tone`). Its `pf.extension.replaces` lists that id, so `pf update`
+installs this extension where the old one is and then uninstalls the old one. Settings and command ids (`bgTone.*`) did
+not change. While the old extension is still loaded in a window, this one stays idle and asks for a reload.
 
 ## Development
 
 Run from the pulpfixer checkout:
 
 ```sh
-pnpm --filter @pulpfixer/ext-bg-tone typecheck
-pnpm --filter @pulpfixer/ext-bg-tone package   # builds bg-tone.vsix
-pnpm test                                      # runs this package's tests with the rest
-cursor --install-extension packages/ext-bg-tone/bg-tone.vsix --force
+pnpm --filter @pulpfixer/ext-pulpfixer-vscode typecheck
+pnpm --filter @pulpfixer/ext-pulpfixer-vscode package   # builds pulpfixer-vscode.vsix
+pnpm test                                               # runs this package's tests with the rest
+cursor --install-extension packages/ext-pulpfixer-vscode/pulpfixer-vscode.vsix --force
 ```
 
 The package has two manifests: `package.json` is the npm package (its version is the one `pnpm ver` bumps) and

@@ -36,7 +36,7 @@ export async function pickFeatureLevel(service: VersionsService, target: unknown
 	const now = file.featured[target];
 	const main = Object.keys(file.featured).find(path => file.featured[path] === 'main' && path !== target);
 	const picked = await vscode.window.showQuickPick(featureChoices(now, main && lastSegment(main)), {
-		title: `Background Tone: Feature ${lastSegment(target)}`,
+		title: `pulpfixer: Feature ${lastSegment(target)}`,
 		placeHolder: 'How prominent should this package be in the Versions list?',
 		matchOnDescription: true,
 	});

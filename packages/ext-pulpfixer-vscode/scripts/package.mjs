@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Build the extension and package it as bg-tone.vsix next to this package's package.json.
+// Build the extension and package it as pulpfixer-vscode.vsix next to this package's package.json.
 //
 // This package has two manifests: package.json is the npm package (its version is the one `pnpm ver`
 // bumps), extension/package.json is the VS Code manifest. The vsix is built from a staging folder

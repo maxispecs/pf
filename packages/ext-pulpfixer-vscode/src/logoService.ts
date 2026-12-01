@@ -131,7 +131,7 @@ export class LogoService implements vscode.Disposable {
 export async function pickLogoPath(): Promise<string | undefined> {
 	const folder = primaryFolder();
 	if (!folder) {
-		void vscode.window.showInformationMessage('Background Tone: open a folder or workspace first.');
+		void vscode.window.showInformationMessage('pulpfixer: open a folder or workspace first.');
 		return undefined;
 	}
 	const picked = await vscode.window.showOpenDialog({
@@ -150,7 +150,7 @@ export async function pickLogoPath(): Promise<string | undefined> {
 	const rel = toRelativeLogoPath(folder.uri.fsPath, file.fsPath);
 	if (!rel) {
 		void vscode.window.showWarningMessage(
-			`Background Tone: the logo must be an image file inside this repo (${folder.name}). ` +
+			`pulpfixer: the logo must be an image file inside this repo (${folder.name}). ` +
 				'Copy it into the repo first so the reference stays valid for everyone who clones it.',
 		);
 		return undefined;
@@ -165,7 +165,7 @@ export async function pickLogoPath(): Promise<string | undefined> {
 export function droppedLogoPath(dropped: unknown): string | undefined {
 	const folder = primaryFolder();
 	if (folder?.uri.scheme !== 'file') {
-		void vscode.window.showInformationMessage('Background Tone: open a local folder to set a repo logo by dropping an image.');
+		void vscode.window.showInformationMessage('pulpfixer: open a local folder to set a repo logo by dropping an image.');
 		return undefined;
 	}
 	const result = logoPathFromDrop(folder.uri.fsPath, dropped);
@@ -174,11 +174,11 @@ export function droppedLogoPath(dropped: unknown): string | undefined {
 	}
 	const message =
 		result.reason === 'type'
-			? `Background Tone: the logo must be an image (${LOGO_EXTENSIONS.join(', ')}).`
+			? `pulpfixer: the logo must be an image (${LOGO_EXTENSIONS.join(', ')}).`
 			: result.reason === 'outside'
-				? `Background Tone: the logo must be an image file inside this repo (${folder.name}). ` +
+				? `pulpfixer: the logo must be an image file inside this repo (${folder.name}). ` +
 					'Copy it into the repo first so the reference stays valid for everyone who clones it.'
-				: 'Background Tone: drag an image from the Explorer onto the card, holding Shift while you drop it.';
+				: 'pulpfixer: drag an image from the Explorer onto the card, holding Shift while you drop it.';
 	void vscode.window.showWarningMessage(message);
 	return undefined;
 }

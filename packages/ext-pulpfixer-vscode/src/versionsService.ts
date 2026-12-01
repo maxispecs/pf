@@ -196,12 +196,12 @@ export class VersionsService {
 			return false;
 		}
 		if (!vscode.workspace.isTrusted) {
-			void vscode.window.showWarningMessage(`Background Tone: trust this workspace to ${what}.`);
+			void vscode.window.showWarningMessage(`pulpfixer: trust this workspace to ${what}.`);
 			return false;
 		}
 		const plan = make(readVersionsText());
 		if (!plan.ok) {
-			void vscode.window.showErrorMessage(`Background Tone: cannot ${what}: ${plan.reason}.`);
+			void vscode.window.showErrorMessage(`pulpfixer: cannot ${what}: ${plan.reason}.`);
 			return false;
 		}
 		if (!plan.changed) {
@@ -210,7 +210,7 @@ export class VersionsService {
 		try {
 			writeAtomic(path.join(folder.uri.fsPath, VERSIONS_FILE), plan.text);
 		} catch (e) {
-			void vscode.window.showErrorMessage(`Background Tone: could not write ${VERSIONS_FILE}: ${e instanceof Error ? e.message : String(e)}`);
+			void vscode.window.showErrorMessage(`pulpfixer: could not write ${VERSIONS_FILE}: ${e instanceof Error ? e.message : String(e)}`);
 			return false;
 		}
 		return true;
@@ -222,12 +222,12 @@ export class VersionsService {
 			return false;
 		}
 		if (!vscode.workspace.isTrusted) {
-			void vscode.window.showWarningMessage('Background Tone: trust this workspace to feature packages.');
+			void vscode.window.showWarningMessage('pulpfixer: trust this workspace to feature packages.');
 			return false;
 		}
 		const plan = planFeature(readVersionsText(), target, level);
 		if (!plan.ok) {
-			void vscode.window.showErrorMessage(`Background Tone: cannot ${level === null ? 'unfeature' : 'feature'}: ${plan.reason}.`);
+			void vscode.window.showErrorMessage(`pulpfixer: cannot ${level === null ? 'unfeature' : 'feature'}: ${plan.reason}.`);
 			return false;
 		}
 		if (!plan.changed) {
@@ -236,7 +236,7 @@ export class VersionsService {
 		try {
 			writeAtomic(path.join(folder.uri.fsPath, VERSIONS_FILE), plan.text);
 		} catch (e) {
-			void vscode.window.showErrorMessage(`Background Tone: could not write ${VERSIONS_FILE}: ${e instanceof Error ? e.message : String(e)}`);
+			void vscode.window.showErrorMessage(`pulpfixer: could not write ${VERSIONS_FILE}: ${e instanceof Error ? e.message : String(e)}`);
 			return false;
 		}
 		return true;
@@ -248,14 +248,14 @@ export class VersionsService {
 			return false;
 		}
 		if (!vscode.workspace.isTrusted) {
-			void vscode.window.showWarningMessage('Background Tone: trust this workspace to bump versions.');
+			void vscode.window.showWarningMessage('pulpfixer: trust this workspace to bump versions.');
 			return false;
 		}
 		const cwd = folder.uri.fsPath;
 		const text = readVersionsText();
 		const plan = planBump(text, target, part, { stackDone: await stackDone(cwd, text) });
 		if (!plan.ok) {
-			void vscode.window.showErrorMessage(`Background Tone: cannot bump: ${plan.reason}.`);
+			void vscode.window.showErrorMessage(`pulpfixer: cannot bump: ${plan.reason}.`);
 			return false;
 		}
 		// What the bump and its sync (hooks included) change is what the commit button commits.
@@ -263,7 +263,7 @@ export class VersionsService {
 		try {
 			writeAtomic(path.join(cwd, VERSIONS_FILE), plan.text);
 		} catch (e) {
-			void vscode.window.showErrorMessage(`Background Tone: could not write ${VERSIONS_FILE}: ${e instanceof Error ? e.message : String(e)}`);
+			void vscode.window.showErrorMessage(`pulpfixer: could not write ${VERSIONS_FILE}: ${e instanceof Error ? e.message : String(e)}`);
 			return false;
 		}
 		const summary = plan.changes.map(c => `${c.target} ${c.from} -> ${c.to}`).join(', ');
@@ -274,12 +274,12 @@ export class VersionsService {
 			const err = e as NodeJS.ErrnoException & { stderr?: string };
 			const detail = err.code === 'ENOENT' ? 'pf was not found' : ((err.stderr ?? '').trim().split('\n').pop() || err.message);
 			void vscode.window.showWarningMessage(
-				`Background Tone: bumped ${summary} in ${VERSIONS_FILE}, but "pf ver sync" failed (${detail}). Run it to update the package manifests.`.slice(0, 300),
+				`pulpfixer: bumped ${summary} in ${VERSIONS_FILE}, but "pf ver sync" failed (${detail}). Run it to update the package manifests.`.slice(0, 300),
 			);
 			return true;
 		}
 		this.remember(before, await changedFiles(cwd));
-		void vscode.window.showInformationMessage(`Background Tone: bumped ${summary}.`);
+		void vscode.window.showInformationMessage(`pulpfixer: bumped ${summary}.`);
 		return true;
 	}
 
@@ -308,7 +308,7 @@ export class VersionsService {
 			return false;
 		}
 		if (!vscode.workspace.isTrusted) {
-			void vscode.window.showWarningMessage('Background Tone: trust this workspace to commit versions.');
+			void vscode.window.showWarningMessage('pulpfixer: trust this workspace to commit versions.');
 			return false;
 		}
 		const cwd = folder.uri.fsPath;
@@ -316,18 +316,18 @@ export class VersionsService {
 		const file = parseVersionsFile(text);
 		const changes = pendingChanges(await headVersionsText(cwd), text);
 		if (!file || !changes.length) {
-			void vscode.window.showInformationMessage('Background Tone: no version bump is waiting for a commit.');
+			void vscode.window.showInformationMessage('pulpfixer: no version bump is waiting for a commit.');
 			return true;
 		}
 		const hooks = hookCommands(file, 'preCommit');
 		if (!hooks.ok) {
-			void vscode.window.showErrorMessage(`Background Tone: cannot commit: ${hooks.reason}.`);
+			void vscode.window.showErrorMessage(`pulpfixer: cannot commit: ${hooks.reason}.`);
 			return false;
 		}
 		const candidates = [...versionFileCandidates(changes, VERSIONS_FILE), ...this.touched];
 		const files = new Set((await changedFiles(cwd, candidates)).keys());
 		if (!files.size) {
-			void vscode.window.showInformationMessage('Background Tone: the version files have no changes to commit.');
+			void vscode.window.showInformationMessage('pulpfixer: the version files have no changes to commit.');
 			return true;
 		}
 		const noun = files.size === 1 ? '1 file' : `${files.size} files`;
@@ -346,7 +346,7 @@ export class VersionsService {
 				const before = await changedFiles(cwd);
 				const run = await runShell(cwd, command.split('{files}').join(current.map(shellQuote).join(' ')), { ...env, VER_FILES: current.join('\n') });
 				if (!run.ok) {
-					void vscode.window.showErrorMessage(`Background Tone: preCommit hook failed: ${command}: ${tail(run.output)}`.slice(0, 300));
+					void vscode.window.showErrorMessage(`pulpfixer: preCommit hook failed: ${command}: ${tail(run.output)}`.slice(0, 300));
 					return true;
 				}
 				for (const name of touchedBetween(before, await changedFiles(cwd))) {
@@ -369,12 +369,12 @@ export class VersionsService {
 					commit = await attempt();
 				}
 				if (!commit.ok) {
-					void vscode.window.showErrorMessage(`Background Tone: git commit failed: ${tail(`${commit.stdout}\n${commit.stderr}`, 3)}`.slice(0, 300));
+					void vscode.window.showErrorMessage(`pulpfixer: git commit failed: ${tail(`${commit.stdout}\n${commit.stderr}`, 3)}`.slice(0, 300));
 					return true; // files may be staged now: redraw
 				}
 			}
 			this.touched.clear();
-			void vscode.window.showInformationMessage(`Background Tone: committed ${noun}.`);
+			void vscode.window.showInformationMessage(`pulpfixer: committed ${noun}.`);
 			return true;
 		});
 	}

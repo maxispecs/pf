@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "3.96",
+    "version": "3.97",
     "since": "2026-12-01"
   },
   "categories": {
@@ -13,7 +13,7 @@
     "db": {
       "color": "#f0883e"
     },
-    "cursor": {
+    "vscode": {
       "color": "#8b949e"
     },
     "system": {
@@ -46,20 +46,20 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.46",
+      "version": "2.47",
       "since": "2026-12-01",
       "type": "node",
       "featured": "promoted"
     },
-    "packages/ext-bg-tone": {
-      "version": "2.19",
+    "packages/ext-pulpfixer-vscode": {
+      "version": "2.20",
       "since": "2026-12-01",
       "type": "node",
-      "category": "cursor",
-      "featured": "promoted"
+      "category": "vscode",
+      "featured": "regular"
     },
     "packages/kit": {
-      "version": "6.21",
+      "version": "6.22",
       "since": "2026-12-01",
       "type": "node",
       "category": "sdk"
@@ -103,7 +103,7 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.13",
+      "version": "1.14",
       "since": "2026-12-01",
       "type": "node",
       "category": "system",
@@ -128,7 +128,7 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "7.37",
+      "version": "7.38",
       "since": "2026-12-01",
       "type": "node",
       "featured": "main"
@@ -146,8 +146,8 @@
       "category": "skills"
     },
     "packages/suite": {
-      "version": "2.0",
-      "since": "2026-11-20",
+      "version": "2.1",
+      "since": "2026-12-01",
       "type": "node",
       "category": "system",
       "featured": "promoted"

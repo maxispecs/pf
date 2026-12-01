@@ -307,7 +307,7 @@ export class ActionsService implements vscode.Disposable {
 			return false;
 		}
 		if (!vscode.workspace.isTrusted) {
-			void vscode.window.showWarningMessage('Background Tone: trust this workspace to run repo actions.');
+			void vscode.window.showWarningMessage('pulpfixer: trust this workspace to run repo actions.');
 			return true;
 		}
 		const name = `pf: ${action.label}`;

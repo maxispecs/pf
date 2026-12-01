@@ -8,32 +8,40 @@ import { EXTENSION_SCOPE, ensurePresetsDir, installArgv, isExtensionPackage, npm
  * An extension package (`@pulpfixer/ext-<name>`) is an npm package that ships one `.vsix` and says which
  * extension it is in its package.json:
  *
- *   "pf": { "extension": { "id": "publisher.name", "vsix": "file.vsix" } }
+ *   "pf": { "extension": { "id": "publisher.name", "vsix": "file.vsix", "replaces": ["publisher.old-name"] } }
  *
  * pf installs the latest version into `~/.pf/sys/presets` (next to the presets) and hands the file to the
  * app's launcher (`cursor --install-extension file.vsix --force`). Only the `@pulpfixer` scope is accepted.
+ * `replaces` (optional) lists extension ids this one took over from (a rename): where one of them is installed,
+ * pf installs this extension in its place and uninstalls the old one.
  */
 export interface ExtensionInfo {
-  /** `@pulpfixer/ext-bg-tone`. */
+  /** `@pulpfixer/ext-pulpfixer-vscode`. */
   pkg: string;
   version: string;
-  /** Extension id inside the app (`local.bg-tone`). */
+  /** Extension id inside the app (`local.pulpfixer-vscode`). */
   id: string;
   /** Absolute path of the `.vsix`. */
   file: string;
+  /** Extension ids this one replaces (`local.bg-tone`); empty for most. */
+  replaces: string[];
 }
 
 const EXTENSION_ID = /^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9._-]*$/i;
 const VSIX_FILE = /^[\w][\w.-]*\.vsix$/;
 
-/** Check a package.json's `pf.extension`. Returns the id and file name, or why the package is unusable. */
-export function validateExtensionManifest(pkg: unknown): { id: string; vsix: string } | string {
+/** Check a package.json's `pf.extension`. Returns the id, file name and replaced ids, or why the package is unusable. */
+export function validateExtensionManifest(pkg: unknown): { id: string; vsix: string; replaces: string[] } | string {
   const ext = (pkg as { pf?: { extension?: unknown } } | null)?.pf?.extension;
   if (!ext || typeof ext !== 'object' || Array.isArray(ext)) return 'package.json has no "pf.extension" ({ "id", "vsix" })';
-  const { id, vsix } = ext as { id?: unknown; vsix?: unknown };
+  const { id, vsix, replaces } = ext as { id?: unknown; vsix?: unknown; replaces?: unknown };
   if (typeof id !== 'string' || !EXTENSION_ID.test(id)) return '"pf.extension.id" must be an extension id (publisher.name)';
   if (typeof vsix !== 'string' || !VSIX_FILE.test(vsix)) return '"pf.extension.vsix" must be a plain .vsix file name inside the package';
-  return { id, vsix };
+  if (replaces !== undefined && (!Array.isArray(replaces) || !replaces.every((r) => typeof r === 'string' && EXTENSION_ID.test(r)))) {
+    return '"pf.extension.replaces" must be a list of extension ids (publisher.name)';
+  }
+  const old = [...new Set(((replaces ?? []) as string[]).map((r) => r.toLowerCase()))].filter((r) => r !== id.toLowerCase());
+  return { id, vsix, replaces: old };
 }
 
 export interface CachedExtension {
@@ -57,7 +65,7 @@ export function cachedExtension(pkg: string): CachedExtension | null {
   if (typeof checked === 'string') return { pkg, version, info: null, problem: checked };
   const file = path.join(dir, checked.vsix);
   if (!fs.existsSync(file)) return { pkg, version, info: null, problem: `${checked.vsix} is missing from the package` };
-  return { pkg, version, info: { pkg, version, id: checked.id, file } };
+  return { pkg, version, info: { pkg, version, id: checked.id, file, replaces: checked.replaces } };
 }
 
 /** Every extension package already on this machine (`@pulpfixer/ext-<name>` in the presets prefix). */

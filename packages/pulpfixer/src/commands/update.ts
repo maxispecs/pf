@@ -99,7 +99,7 @@ function refreshRepoTools(ctx: Context, dryRun: boolean, check = false): number 
 }
 
 /**
- * Plugins, skills and the suite extensions in Cursor (Background Tone) follow pf: `pf update` updates them too. The version and
+ * Plugins, skills and the suite extensions in Cursor (the pulpfixer extension) follow pf: `pf update` updates them too. The version and
  * pnpm skills ship with pf (pinned packages), so an old registry install of them in ~/.pf/skills is removed and
  * copies of them that the user installed elsewhere (`pf skill install`) are refreshed from pf.
  */

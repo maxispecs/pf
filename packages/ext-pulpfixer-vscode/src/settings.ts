@@ -95,7 +95,7 @@ function updateBgToneMany(context: vscode.ExtensionContext, changes: Record<stri
 	};
 	writeQueue = writeQueue.then(run).catch(err => {
 		console.error(`[bgTone] failed to write ${Object.keys(changes).join(', ')}`, err);
-		void vscode.window.showErrorMessage(`Background Tone: could not save "${Object.keys(changes).join(', ')}". ${String(err?.message ?? err)}`);
+		void vscode.window.showErrorMessage(`pulpfixer: could not save "${Object.keys(changes).join(', ')}". ${String(err?.message ?? err)}`);
 	});
 	return writeQueue;
 }

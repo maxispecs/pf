@@ -19,7 +19,7 @@ A command named like a task (`dev`, `build`, `test`, `lint`, `install` or `setup
 
 ## pf actions
 
-`pf actions` lists what this repo can do, the same things the menu offers, as **actions**: each has an id, a tooltip label, a [codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) name and a **featured** flag. Editors draw the featured ones as small icon buttons; the [Background Tone](/plugins/bg-tone#action-buttons) extension shows them on the Repo Identity card.
+`pf actions` lists what this repo can do, the same things the menu offers, as **actions**: each has an id, a tooltip label, a [codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) name and a **featured** flag. Editors draw the featured ones as small icon buttons; the [pulpfixer extension](/plugins/pulpfixer-vscode#action-buttons) shows them on the Repo Identity card.
 
 ```bash
 pf actions                      # the featured actions
@@ -157,7 +157,7 @@ The menu lists it as `repo commit` in a git repo (`pf actions` id `repo:commit`,
 
 ### Background tone
 
-The Background Tone extension (`@pulpfixer/ext-bg-tone`, part of the [pulpfixer suite](/plugins/bg-tone)) tints a window and shows the repo's logo so you can tell Cursor windows apart. It keeps its settings in the `bgTone` section of `pulpfixer.json`, which is committed with the repo. `pf rp` takes care of the repo side:
+The pulpfixer extension (`@pulpfixer/ext-pulpfixer-vscode`, formerly Background Tone, part of the [pulpfixer suite](/plugins/pulpfixer-vscode)) tints a window and shows the repo's logo so you can tell Cursor windows apart. It keeps its settings in the `bgTone` section of `pulpfixer.json`, which is committed with the repo. `pf rp` takes care of the repo side:
 
 - the logo: if `bgTone.logo` is empty, `pf rp` finds the repo's image and writes it (`pf rp --dry-run` says what it would write). A logo you set yourself is never replaced, and one that points to a missing file is reported;
 - the extension: when Cursor does not have it, `pf rp` asks whether to run `pf suite enable cursor` (default yes). Without a terminal it prints the command instead. When it is installed, `pf rp` reports its version and `pf update` keeps it current.

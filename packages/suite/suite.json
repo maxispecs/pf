@@ -3,9 +3,9 @@
   "features": [
     {
       "id": "cursor",
-      "summary": "The standard Cursor setup plus the Background Tone extension",
+      "summary": "The standard Cursor setup plus the pulpfixer extension (Background Tone, Repo Identity, actions, versions)",
       "preset": "cursor",
-      "packages": ["@pulpfixer/ext-bg-tone"]
+      "packages": ["@pulpfixer/ext-pulpfixer-vscode"]
     },
     {
       "id": "obsidian",

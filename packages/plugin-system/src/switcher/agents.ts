@@ -8,7 +8,7 @@ import { CHAT_ID, requestFromUserText, transcriptDirs } from '@pulpfixer/kit/cha
  * What the switcher shows under each project: are agents running in that window, and the latest agent added.
  * Read from the transcripts Cursor keeps at `~/.cursor/projects/<folder-slug>/agent-transcripts/<id>/<id>.jsonl`
  * (one JSON event per line, a finished turn ends with `{"type":"turn_ended","status":...}`), the same files and
- * rules the Background Tone extension reads for its Repo Identity card (`ext-bg-tone/src/agentRuns.ts`, which
+ * rules the Background Tone extension reads for its Repo Identity card (`ext-pulpfixer-vscode/src/agentRuns.ts`, which
  * cannot import kit). Read only; only the first request and the last line of a chat are looked at.
  *
  * A transcript is not always written while a turn runs (a chat's first turn has none yet, a long turn may write

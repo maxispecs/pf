@@ -18,6 +18,6 @@
     "packages/template-scratch/files/tests"
   ],
   "exclude": [
-    "packages/ext-bg-tone"
+    "packages/ext-pulpfixer-vscode"
   ]
 }

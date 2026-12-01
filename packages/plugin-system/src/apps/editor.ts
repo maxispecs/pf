@@ -47,6 +47,7 @@ export const listExtensionsArgv = (cli: string, withVersions = false): string[] 
 export const installExtensionArgv = (cli: string, id: string): string[] => [cli, '--install-extension', id];
 /** Install a `.vsix` file; `--force` replaces an installed version (an update). */
 export const installVsixArgv = (cli: string, file: string): string[] => [cli, '--install-extension', file, '--force'];
+export const uninstallExtensionArgv = (cli: string, id: string): string[] => [cli, '--uninstall-extension', id];
 
 const ID_LINE = /^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9._-]*$/i;
 const VERSION_LINE = /^([a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9._-]*)@(\d+(?:\.\d+){0,3}(?:-[\w.]+)?)$/i;
@@ -102,5 +103,6 @@ export function editorAdapter(spec: EditorSpec): AppAdapter {
     },
     installArgv: (state, id) => (state.cli ? installExtensionArgv(state.cli, id) : null),
     installVsixArgv: (state, file) => (state.cli ? installVsixArgv(state.cli, file) : null),
+    uninstallArgv: (state, id) => (state.cli ? uninstallExtensionArgv(state.cli, id) : null),
   };
 }

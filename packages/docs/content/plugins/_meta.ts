@@ -5,7 +5,7 @@ const meta: MetaRecord = {
   aws: 'AWS plugin',
   cri: 'CRI events plugin',
   system: 'System plugin',
-  'bg-tone': 'Background Tone (suite)',
+  'pulpfixer-vscode': 'pulpfixer extension (suite)',
   yubikey: 'YubiKey plugin',
   db: 'Database plugin',
   io: 'IO plugin',

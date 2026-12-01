@@ -144,7 +144,7 @@ export interface RepoConfig {
   /** What the repo asks for. It can only narrow the profile's limits, never widen them. */
   agent?: { aws?: AgentAwsScope };
   /**
-   * Settings of the Background Tone extension (`@pulpfixer/ext-bg-tone`): `color`, `logo`, ... The extension
+   * Settings of the pulpfixer extension's Background Tone (`@pulpfixer/ext-pulpfixer-vscode`): `color`, `logo`, ... The extension
    * reads and writes this section itself; `pf rp` sets `logo`. Kept as a plain object, pf does not interpret it.
    */
   bgTone?: Record<string, unknown>;

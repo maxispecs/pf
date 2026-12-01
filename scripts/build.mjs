@@ -37,6 +37,6 @@ if (!existsSync(bin)) {
 }
 chmodSync(bin, 0o755);
 
-const pkg = spawnSync(process.execPath, [path.join(root, 'packages', 'ext-bg-tone', 'scripts', 'package.mjs')], { cwd: root, stdio: 'inherit' });
+const pkg = spawnSync(process.execPath, [path.join(root, 'packages', 'ext-pulpfixer-vscode', 'scripts', 'package.mjs')], { cwd: root, stdio: 'inherit' });
 if (pkg.status !== 0) process.exit(pkg.status ?? 1);
-console.log('built packages/ext-bg-tone (bg-tone.vsix)');
+console.log('built packages/ext-pulpfixer-vscode (pulpfixer-vscode.vsix)');

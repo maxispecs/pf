@@ -72,7 +72,7 @@ export function repoValues(): Record<string, unknown> {
 	}
 	if (parsed.type === 'invalid' && file && warnedInvalid !== file) {
 		warnedInvalid = file;
-		void vscode.window.showWarningMessage(`Background Tone: ${path.basename(file)} is ${parsed.reason}, so its bgTone section is ignored. Fix the file; it is never overwritten.`);
+		void vscode.window.showWarningMessage(`pulpfixer: ${path.basename(file)} is ${parsed.reason}, so its bgTone section is ignored. Fix the file; it is never overwritten.`);
 	}
 	return legacyWorkspaceValues();
 }

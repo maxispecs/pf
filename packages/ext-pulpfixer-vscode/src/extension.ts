@@ -28,8 +28,18 @@ import { logFocus } from './windowLog.ts';
 const NO_COLOR_LABEL = 'No color';
 const CUSTOM_LABEL = 'Custom hex color...';
 const SETTINGS_LABEL = 'Open full repo settings...';
+/** The extension this one replaced (Background Tone). It owns the same commands and views until the window reloads. */
+const LEGACY_EXTENSION = 'local.bg-tone';
 
 export function activate(context: vscode.ExtensionContext): void {
+	if (vscode.extensions.getExtension(LEGACY_EXTENSION)) {
+		void vscode.window
+			.showInformationMessage('pulpfixer replaces the Background Tone extension. Reload the window to finish the switch (pf update removes the old one).', 'Reload Window')
+			.then((pick) => {
+				if (pick) void vscode.commands.executeCommand('workbench.action.reloadWindow');
+			});
+		return;
+	}
 	const logos = new LogoService();
 	const actions = new ActionsService();
 	const cardCache = new CardCache(context.workspaceState);
@@ -169,7 +179,7 @@ export function deactivate(): void {
 
 function ensureWorkspace(): boolean {
 	if (!hasWorkspace()) {
-		void vscode.window.showInformationMessage('Background Tone: open a folder or workspace first.');
+		void vscode.window.showInformationMessage('pulpfixer: open a folder or workspace first.');
 		return false;
 	}
 	return true;
@@ -229,7 +239,7 @@ async function setColor(context: vscode.ExtensionContext): Promise<void> {
 	);
 
 	const picked = await vscode.window.showQuickPick(items, {
-		title: 'Background Tone: Set Tone Color',
+		title: 'pulpfixer: Set Tone Color',
 		placeHolder: 'Pick a tone for this workspace',
 		matchOnDescription: true,
 	});
@@ -249,7 +259,7 @@ async function setColor(context: vscode.ExtensionContext): Promise<void> {
 			return;
 		case 'custom': {
 			const color = await vscode.window.showInputBox({
-				title: 'Background Tone: Custom Color',
+				title: 'pulpfixer: Custom Color',
 				prompt: 'Hex color, e.g. #3b82f6',
 				value: readConfig().color,
 				validateInput: value => (parseHex(value) ? undefined : 'Enter a valid hex color (#rgb or #rrggbb).'),
@@ -281,7 +291,7 @@ async function editActions(service: ActionsService): Promise<void> {
 	await service.refresh();
 	const all = service.actions;
 	if (all.length === 0) {
-		void vscode.window.showInformationMessage('Background Tone: no repo actions found. Is pf installed and up to date?');
+		void vscode.window.showInformationMessage('pulpfixer: no repo actions found. Is pf installed and up to date?');
 		return;
 	}
 	const items = all.map(a => ({
@@ -291,7 +301,7 @@ async function editActions(service: ActionsService): Promise<void> {
 		id: a.id,
 	}));
 	const picked = await vscode.window.showQuickPick(items, {
-		title: 'Background Tone: Featured Repo Actions',
+		title: 'pulpfixer: Featured Repo Actions',
 		placeHolder: 'Tick the actions to show as buttons on the Repo Identity card',
 		canPickMany: true,
 		matchOnDescription: true,
@@ -305,7 +315,7 @@ async function editActions(service: ActionsService): Promise<void> {
 		await service.setFeatured(unfeature, false),
 	].filter((m): m is string => !!m);
 	if (failures.length > 0) {
-		void vscode.window.showErrorMessage(`Background Tone: could not save the featured actions. ${failures[0]}`);
+		void vscode.window.showErrorMessage(`pulpfixer: could not save the featured actions. ${failures[0]}`);
 	}
 }
 
