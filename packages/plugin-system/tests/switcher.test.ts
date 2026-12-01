@@ -4,11 +4,25 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { projectSlug } from '@pulpfixer/kit/chats';
 import { parseHotkey } from '@pulpfixer/kit/hotkey';
 import { switcherCommand } from '../src/commands/switcher.js';
 import { BUILTIN_FEATURES, withBuiltins } from '../src/suitefile.js';
 import { featureStatuses } from '../src/suite.js';
 import { LABEL, helperConfig, helperSource, infoPlist, launchAgentPlist, switcherPaths } from '../src/switcher/install.js';
+import {
+  NO_AGENTS,
+  UNFINISHED_MAX_MS,
+  agentsFromChats,
+  chatsToLookUp,
+  cleanTitle,
+  isRunning,
+  parseStateRows,
+  readAgentChats,
+  statusFromTail,
+  titleFromHead,
+  type AgentChat,
+} from '../src/switcher/agents.js';
 import {
   MAX_LOGO_BYTES,
   NEUTRAL_COLOR,
@@ -127,11 +141,11 @@ test('listWindows gives name, tone color and logo per open folder', () => {
   const file = path.join(root, 'storage.json');
   write(file, storage([a, b, gone], b));
 
-  const got = listWindows(file);
+  const got = listWindows(file, undefined, { home: tmp('nohome') });
   assert.ok('windows' in got);
   assert.deepEqual(got.windows, [
-    { path: b, name: 'beta', color: NEUTRAL_COLOR, logo: null, active: true },
-    { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), active: false },
+    { path: b, name: 'beta', color: NEUTRAL_COLOR, logo: null, active: true, agents: NO_AGENTS },
+    { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), active: false, agents: NO_AGENTS },
   ]);
   assert.deepEqual(switcherJson(got.windows).schema, SWITCHER_SCHEMA);
 });
@@ -295,4 +309,103 @@ test('featureStatuses reports the switcher without a preset', () => {
     if (prev.l === undefined) delete process.env.PF_LAUNCH_AGENTS_DIR;
     else process.env.PF_LAUNCH_AGENTS_DIR = prev.l;
   }
+});
+
+// ---- agents ----
+
+const userLine = (text: string): string => JSON.stringify({ role: 'user', message: { content: [{ type: 'text', text: `<user_query>\n${text}\n</user_query>` }] } });
+const ENDED = JSON.stringify({ type: 'turn_ended', status: 'success' });
+const pause = (ms = 25): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+function transcript(home: string, folder: string, id: string, lines: string[]): string {
+  const file = path.join(home, '.cursor', 'projects', projectSlug(folder), 'agent-transcripts', id, `${id}.jsonl`);
+  write(file, lines.join('\n') + '\n');
+  return file;
+}
+
+const ID1 = '11111111-1111-4111-8111-111111111111';
+const ID2 = '22222222-2222-4222-8222-222222222222';
+
+test('cleanTitle, titleFromHead and statusFromTail', () => {
+  assert.equal(cleanTitle('  a \n  b\t c '), 'a b c');
+  assert.equal(cleanTitle('x'.repeat(100)).length, 80);
+  assert.equal(titleFromHead(userLine('fix   the\nbug')), 'fix the bug');
+  const now = 1_000_000;
+  assert.equal(statusFromTail(`${userLine('q')}\n${ENDED}\n`, now, now), 'success');
+  assert.equal(statusFromTail(JSON.stringify({ type: 'turn_ended', status: 'error' }), now, now), 'error');
+  assert.equal(statusFromTail(userLine('q'), now - 1000, now), 'running');
+  assert.equal(statusFromTail(userLine('q'), now - 10 * 60 * 1000, now), 'stopped');
+});
+
+test('the newest added chat is the latest, and a chat still being written is running', async () => {
+  const home = tmp('agents');
+  const folder = '/work/proj';
+  transcript(home, folder, ID1, [userLine('older request'), ENDED]);
+  await pause();
+  transcript(home, folder, ID2, [userLine('newer request')]);
+  const chats = readAgentChats(folder, { home });
+  assert.deepEqual(chats.map((c) => c.id), [ID2, ID1]);
+  assert.deepEqual(chats.map((c) => c.status), ['running', 'success']);
+  const info = agentsFromChats(folder, chats, { home });
+  assert.equal(info.running, 1);
+  assert.deepEqual(info.latest && { title: info.latest.title, status: info.latest.status }, { title: 'newer request', status: 'running' });
+});
+
+test("Cursor's tab title wins over the first request, and a folder with no chats has none", () => {
+  const home = tmp('titles');
+  const folder = '/work/other';
+  transcript(home, folder, ID1, [userLine('first request'), ENDED]);
+  const chats = readAgentChats(folder, { home });
+  const info = agentsFromChats(folder, chats, { home, states: new Map([[ID1, { name: 'Tab title', unfinishedRunAt: null }]]) });
+  assert.equal(info.running, 0);
+  assert.equal(info.latest?.title, 'Tab title');
+  assert.equal(info.latest?.status, 'success');
+  assert.deepEqual(agentsFromChats('/work/none', readAgentChats('/work/none', { home }), { home }), NO_AGENTS);
+});
+
+test('an unfinished run in the state database counts until the chat finishes or the run is too old', () => {
+  const now = 10 * UNFINISHED_MAX_MS;
+  const chat = (over: Partial<AgentChat>): AgentChat => ({ id: ID1, title: '', status: 'success', createdAt: 0, updatedAt: now - 3_600_000, ...over });
+  const st = (at: number | null) => ({ name: 'n', unfinishedRunAt: at });
+  // began after the last transcript write: running even though the transcript says success (it is the previous turn)
+  assert.equal(isRunning(chat({}), st(now - 600_000), now), true);
+  // the transcript was written after the run began and ended the turn: finished
+  assert.equal(isRunning(chat({ updatedAt: now - 1000 }), st(now - 600_000), now), false);
+  // a run that never ended in the database for longer than the limit was killed
+  assert.equal(isRunning(chat({}), st(now - UNFINISHED_MAX_MS - 1), now), false);
+  assert.equal(isRunning(chat({}), st(null), now), false);
+  assert.equal(isRunning(chat({}), undefined, now), false);
+  assert.equal(isRunning(chat({ status: 'running' }), undefined, now), true);
+});
+
+test('only the newest chat and recently touched ones are looked up in the database', () => {
+  const now = 100 * UNFINISHED_MAX_MS;
+  const mk = (id: string, ago: number): AgentChat => ({ id, title: '', status: 'success', createdAt: 0, updatedAt: now - ago });
+  const ids = chatsToLookUp([mk('aaaaaaaa-1', UNFINISHED_MAX_MS * 5), mk('bbbbbbbb-2', 1000), mk('cccccccc-3', UNFINISHED_MAX_MS * 5)], now);
+  assert.deepEqual(ids, ['aaaaaaaa-1', 'bbbbbbbb-2']);
+});
+
+test('parseStateRows reads name and unfinished run, and skips junk', () => {
+  const rows = parseStateRows(`${ID1}\tSome name\t1796082019576\n${ID2}\tOther\t\nnot-an-id\tx\t1\n\n`);
+  assert.deepEqual([...rows.entries()], [
+    [ID1, { name: 'Some name', unfinishedRunAt: 1796082019576 }],
+    [ID2, { name: 'Other', unfinishedRunAt: null }],
+  ]);
+});
+
+test('listWindows adds each window\'s agents', () => {
+  const root = tmp('agentwin');
+  const home = tmp('agenthome');
+  const a = path.join(root, 'alpha');
+  fs.mkdirSync(a);
+  transcript(home, a, ID1, [userLine('do the thing'), ENDED]);
+  const file = path.join(root, 'storage.json');
+  write(file, storage([a]));
+  const got = listWindows(file, undefined, { home });
+  assert.ok('windows' in got);
+  assert.equal(got.windows[0]!.agents.latest?.title, 'do the thing');
+  assert.equal(got.windows[0]!.agents.running, 0);
+  const off = listWindows(file, undefined, { home, agents: false });
+  assert.ok('windows' in off);
+  assert.deepEqual(off.windows[0]!.agents, NO_AGENTS);
 });

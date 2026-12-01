@@ -26,12 +26,24 @@ struct HelperConfig: Decodable {
     let path: String
 }
 
+struct LatestAgent: Decodable {
+    let title: String
+    let status: String
+}
+
+struct AgentsInfo: Decodable {
+    let running: Int
+    let latest: LatestAgent?
+}
+
 struct WindowItem: Decodable {
     let path: String
     let name: String
     let color: String
     let logo: String?
     let active: Bool
+    // added later in schema 1: an older pf leaves it out
+    let agents: AgentsInfo?
 }
 
 struct WindowList: Decodable {
@@ -142,6 +154,27 @@ func logoImage(for item: WindowItem, size: CGFloat) -> NSImage {
     }
 }
 
+/// `● 2 running  ·  title` (green) while agents run, `○ title` otherwise, `○ no agents yet` for a project without chats.
+func agentLine(_ agents: AgentsInfo?) -> NSAttributedString {
+    let small = NSFont.systemFont(ofSize: 11.5)
+    let line = NSMutableAttributedString()
+    let running = agents?.running ?? 0
+    if running > 0 {
+        line.append(NSAttributedString(
+            string: "\u{25CF} \(running) running",
+            attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.systemGreen]))
+        if let latest = agents?.latest {
+            line.append(NSAttributedString(string: "  \u{00B7}  " + latest.title, attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
+        }
+    } else if let latest = agents?.latest {
+        line.append(NSAttributedString(string: "\u{25CB} ", attributes: [.font: small, .foregroundColor: NSColor.tertiaryLabelColor]))
+        line.append(NSAttributedString(string: latest.title, attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
+    } else {
+        line.append(NSAttributedString(string: "\u{25CB} no agents yet", attributes: [.font: small, .foregroundColor: NSColor.tertiaryLabelColor]))
+    }
+    return line
+}
+
 final class RowCell: NSView {
     init(item: WindowItem, index: Int) {
         super.init(frame: .zero)
@@ -153,15 +186,20 @@ final class RowCell: NSView {
         icon.layer?.masksToBounds = true
         icon.translatesAutoresizingMaskIntoConstraints = false
 
-        let name = NSTextField(labelWithString: item.name)
-        name.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        // line 1: the project, then its folder in a lighter weight
+        let title = NSMutableAttributedString(
+            string: item.name,
+            attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        title.append(NSAttributedString(
+            string: "   " + shortPath(item.path),
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor]))
+        let name = NSTextField(labelWithAttributedString: title)
         name.lineBreakMode = .byTruncatingTail
         name.translatesAutoresizingMaskIntoConstraints = false
 
-        let sub = NSTextField(labelWithString: shortPath(item.path))
-        sub.font = NSFont.systemFont(ofSize: 11)
-        sub.textColor = .secondaryLabelColor
-        sub.lineBreakMode = .byTruncatingMiddle
+        // line 2: are agents running here, and the agent added last
+        let sub = NSTextField(labelWithAttributedString: agentLine(item.agents))
+        sub.lineBreakMode = .byTruncatingTail
         sub.translatesAutoresizingMaskIntoConstraints = false
 
         let key = NSTextField(labelWithString: index < 9 ? "\u{2318}\(index + 1)" : "")

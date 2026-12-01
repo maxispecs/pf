@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadRepoConfig } from '@pulpfixer/kit/config';
 import { normalizeLogoPath } from '@pulpfixer/kit/detect/logo';
+import { NO_AGENTS, agentsFromChats, readAgentChats, readChatStates, chatsToLookUp, type AgentsInfo } from './agents.js';
 
 /**
  * The data side of the Cursor window switcher: which Cursor windows are open, and for each the project name,
@@ -42,6 +43,8 @@ export interface SwitcherWindow {
   logo: string | null;
   /** The window that was last active. */
   active: boolean;
+  /** Agents of this project: how many run now and the one added last (additive field of schema 1). */
+  agents: AgentsInfo;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -189,20 +192,33 @@ export function describeFolder(open: OpenFolder, files: FileSystem = nodeFs): Sw
     color: normalizeColor(tone.color) ?? NEUTRAL_COLOR,
     logo: files.isDir(dir) ? resolveLogo(dir, tone.logo, files) : null,
     active: open.active,
+    agents: NO_AGENTS,
   };
 }
 
 export type WindowsResult = { windows: SwitcherWindow[] } | { error: string; hint?: string };
 
 /** The open Cursor windows with their tone and logo. */
-export function listWindows(storageFile: string = cursorStoragePath(), files: FileSystem = nodeFs): WindowsResult {
+export function listWindows(storageFile: string = cursorStoragePath(), files: FileSystem = nodeFs, opts: { agents?: boolean; home?: string } = {}): WindowsResult {
   const text = files.readText(storageFile);
   if (text === null) return { error: `Cursor's window list was not found (${storageFile})`, hint: 'Cursor writes it once it has been started and quit or run for a while' };
   const open = parseOpenFolders(text);
   if (open === null) return { error: `${storageFile} has no windows state`, hint: 'it is written by Cursor; open Cursor and try again' };
   // a folder that was deleted since is not worth a row
   const present = open.filter((o) => files.isDir(o.path) || (o.path.endsWith('.code-workspace') && files.fileSize(o.path) !== null));
-  return { windows: present.map((o) => describeFolder(o, files)) };
+  const windows = present.map((o) => describeFolder(o, files));
+  if (opts.agents !== false) addAgents(windows, path.join(path.dirname(storageFile), 'state.vscdb'), opts.home);
+  return { windows };
+}
+
+/** Fill in `agents` of every window: chats from the transcripts, titles and unfinished runs from Cursor's state database in one lookup. */
+function addAgents(windows: SwitcherWindow[], dbPath: string, home?: string): void {
+  const opts = home ? { home } : {};
+  const chats = windows.map((w) => readAgentChats(w.path.endsWith('.code-workspace') ? path.dirname(w.path) : w.path, opts));
+  const states = readChatStates(dbPath, chats.flatMap((c) => chatsToLookUp(c)));
+  windows.forEach((w, i) => {
+    w.agents = agentsFromChats(w.path.endsWith('.code-workspace') ? path.dirname(w.path) : w.path, chats[i]!, { ...opts, states });
+  });
 }
 
 /** The JSON `pf switcher list --json` prints and the helper reads. */

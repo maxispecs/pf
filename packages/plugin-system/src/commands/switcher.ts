@@ -4,6 +4,7 @@ import { setSuiteSetting, shortHome, suiteSetting, unsetSuiteSetting } from '@pu
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, table, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag } from '@pulpfixer/kit/util';
+import type { AgentsInfo } from '../switcher/agents.js';
 import { installSwitcher, refreshHelper, switcherStatus, uninstallSwitcher } from '../switcher/install.js';
 import { cursorStoragePath, listWindows, switcherJson } from '../switcher/windows.js';
 
@@ -23,6 +24,11 @@ function problem(message: string, code = 1, hint?: string): number {
   return code;
 }
 
+function agentLine(a: AgentsInfo, c: ReturnType<typeof out>): string {
+  const latest = a.latest ? a.latest.title : c.dim('no agents yet');
+  return a.running > 0 ? `${c.green('●')} ${a.running} running  ${latest}` : `${c.dim('○')} ${latest}`;
+}
+
 function runList(json: boolean): number {
   const got = listWindows();
   if ('error' in got) return problem(got.error, 1, got.hint);
@@ -37,9 +43,10 @@ function runList(json: boolean): number {
   }
   process.stdout.write(
     table(
-      ['project', 'tone', 'logo', 'folder'],
+      ['project', 'agents', 'tone', 'logo', 'folder'],
       got.windows.map((w) => [
         w.active ? c.bold(`${w.name} *`) : w.name,
+        agentLine(w.agents, c),
         w.color,
         w.logo ? shortHome(w.logo) : c.dim('none'),
         c.dim(shortHome(w.path)),
