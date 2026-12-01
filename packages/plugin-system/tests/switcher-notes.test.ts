@@ -7,7 +7,9 @@ import {
   NOTES_SCHEMA,
   appliedVaults,
   cleanNotePath,
+  findNotes,
   listNotes,
+  matchRank,
   noteUrl,
   parseBookmarks,
   parseLastOpen,
@@ -222,4 +224,53 @@ test('a broken pins file is never replaced by pin', () => {
   assert.ok(!got.ok);
   if (!got.ok) assert.equal(got.code, 1);
   assert.equal(fs.readFileSync(f.pins, 'utf8'), '{"pins": "mine"}');
+});
+
+test('matchRank: exact, prefix, contains, path, letters in order', () => {
+  assert.equal(matchRank('Roadmap', 'Plans/Roadmap.md', 'roadmap'), 0);
+  assert.equal(matchRank('Roadmap', 'Plans/Roadmap.md', 'road'), 1);
+  assert.equal(matchRank('Roadmap', 'Plans/Roadmap.md', 'map'), 2);
+  assert.equal(matchRank('Roadmap', 'Plans/Roadmap.md', 'plans'), 3);
+  assert.equal(matchRank('Roadmap', 'Plans/Roadmap.md', 'rdmp'), 4);
+  assert.equal(matchRank('Roadmap', 'Plans/Roadmap.md', 'xyz'), null);
+  assert.equal(matchRank('Roadmap', 'Plans/Roadmap.md', '  '), null);
+  assert.equal(matchRank('Roadmap', 'Plans/Roadmap.md', 'z'), null);
+});
+
+test('findNotes: any note of an applied vault by name, best first (pinned first among equals), with pins marked', () => {
+  const f = fixture();
+  write(path.join(f.vault, 'Plans', 'Road trip.md'), 'x');
+  write(path.join(f.vault, 'Misc', 'The road.md'), 'x');
+  write(path.join(f.vault, 'notes.txt'), 'x');
+  write(path.join(f.vault, '.obsidian', 'Hidden road.md'), 'x');
+  write(path.join(f.vault, '.trash', 'Old road.md'), 'x');
+  pinNote('Plans/Roadmap.md', undefined, f);
+  const got = findNotes('road', f);
+  assert.ok(!('error' in got));
+  if ('error' in got) return;
+  assert.deepEqual(got.notes.map((n) => [n.path, n.source, n.pinned]), [
+    ['Plans/Roadmap.md', 'found', true],
+    ['Plans/Road trip.md', 'found', false],
+    ['Misc/The road.md', 'found', false],
+  ]);
+  assert.equal(got.notes[1]!.url, 'obsidian://open?vault=aaa111&file=Plans%2FRoad%20trip.md');
+  // the other vault is never searched
+  const other = findNotes('secret', f);
+  assert.ok(!('error' in other) && other.notes.length === 0);
+});
+
+test('findNotes: empty search, no vault, symlinks and a broken pins file', () => {
+  const f = fixture();
+  const none = findNotes('  ', f);
+  assert.ok(!('error' in none) && none.notes.length === 0 && none.vaults.length === 1);
+  const novault = findNotes('daily', { ...f, state: { features: {} } });
+  assert.ok(!('error' in novault) && novault.notes.length === 0 && novault.vaults.length === 0);
+  const outside = path.join(path.dirname(f.vault), 'outside');
+  write(path.join(outside, 'Leak.md'), 'x');
+  fs.symlinkSync(outside, path.join(f.vault, 'link'));
+  fs.symlinkSync(path.join(outside, 'Leak.md'), path.join(f.vault, 'Leak2.md'));
+  const leak = findNotes('leak', f);
+  assert.ok(!('error' in leak) && leak.notes.length === 0);
+  write(f.pins, 'not json');
+  assert.ok('error' in findNotes('daily', f));
 });

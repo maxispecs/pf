@@ -8,7 +8,7 @@ import { takeFlag, takeOption } from '@pulpfixer/kit/util';
 import type { AgentsInfo } from '../switcher/agents.js';
 import { refreshService } from '../service/install.js';
 import { activityFile, cleanActivityPath, recordActivity } from '../switcher/activity.js';
-import { listNotes, pinNote, pinsFile, unpinNote } from '../switcher/notes.js';
+import { findNotes, listNotes, pinNote, pinsFile, unpinNote } from '../switcher/notes.js';
 import { cursorStoragePath, listWindows, switcherJson } from '../switcher/windows.js';
 
 const USAGE = `Usage:
@@ -18,6 +18,7 @@ const USAGE = `Usage:
   pf switcher record <folder>            log that a folder was just used (the switcher runs it when you pick a row)
   pf switcher notes [--json]             the Notes category: notes pinned by pf, Obsidian's Bookmarks and the notes last open, in the
                                          Obsidian vaults the suite set up (pf suite enable obsidian)
+  pf switcher notes find <text> [--json] any note of those vaults by name (the panel's search; pin one from there)
   pf switcher notes pin <note> [--vault <name>] [--dry-run]
   pf switcher notes unpin <note> [--vault <name>] [--dry-run]
                                          pin a note (a path inside the vault, or an absolute one) or take its pin away
@@ -102,9 +103,11 @@ function runNotes(args: string[], json: boolean, dryRun: boolean): number {
   const vault = takeOption(args, '--vault');
   const [action = 'list', ...rest] = args;
   const c = out();
-  if (action === 'list' || action === 'ls') {
-    if (rest.length) return problem(`unexpected "${rest[0]}"\n${USAGE}`, 2);
-    const got = listNotes();
+  if (action === 'list' || action === 'ls' || action === 'find') {
+    const finding = action === 'find';
+    if (finding && !rest.length) return problem(`what to look for? pf switcher notes find <text>\n${USAGE}`, 2);
+    if (!finding && rest.length) return problem(`unexpected "${rest[0]}"\n${USAGE}`, 2);
+    const got = finding ? findNotes(rest.join(' ')) : listNotes();
     if ('error' in got) return problem(got.error);
     if (json) {
       process.stdout.write(JSON.stringify(got, null, 2) + '\n');
@@ -116,7 +119,7 @@ function runNotes(args: string[], json: boolean, dryRun: boolean): number {
       return 0;
     }
     if (!got.notes.length) {
-      process.stdout.write(c.dim('no pinned, bookmarked or recent notes') + '\n');
+      process.stdout.write(c.dim(finding ? 'no note matches' : 'no pinned, bookmarked or recent notes') + '\n');
       return 0;
     }
     process.stdout.write(
@@ -124,7 +127,7 @@ function runNotes(args: string[], json: boolean, dryRun: boolean): number {
         ['note', 'how', 'vault', 'folder'],
         got.notes.map((n) => [
           n.title,
-          n.source === 'pin' ? c.green('pinned') : n.source === 'bookmark' ? 'bookmark' : c.dim('recent'),
+          n.pinned ? c.green('pinned') : n.bookmarked ? 'bookmark' : c.dim(n.source === 'found' ? 'in vault' : 'recent'),
           n.vault,
           c.dim(n.folder || '-'),
         ]),
@@ -176,7 +179,7 @@ export const switcherCommand: Command = {
   name: 'switcher',
   summary: 'The data and hotkey of the Cursor window switcher: windows with each project\'s logo and tone color (the panel is a pulpfixer service module)',
   group: 'Tools',
-  usage: 'pf switcher [list [--json] [--open-only] | record <folder> | notes [--json] [pin|unpin <note> [--vault <name>]] | config [set <hotkey> | unset]]',
+  usage: 'pf switcher [list [--json] [--open-only] | record <folder> | notes [--json] [find <text> | pin|unpin <note> [--vault <name>]] | config [set <hotkey> | unset]]',
   async run(_ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');

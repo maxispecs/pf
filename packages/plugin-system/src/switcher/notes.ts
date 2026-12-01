@@ -24,7 +24,13 @@ export const MAX_BOOKMARKS = 200;
 const MAX_PINS_BYTES = 1024 * 1024;
 const MAX_PINS = 500;
 
-export type NoteSource = 'pin' | 'bookmark' | 'recent';
+/** The most notes `findNotes` answers with, and the most files it looks at (a huge vault is cut, not slowed down). */
+export const MAX_FOUND = 20;
+export const MAX_SCAN = 20000;
+const MAX_QUERY = 100;
+
+/** `found`: a note of the vault that matched a search (any note can be pinned from there). */
+export type NoteSource = 'pin' | 'bookmark' | 'recent' | 'found';
 
 export interface NoteItem {
   /** The vault's folder name. */
@@ -302,6 +308,96 @@ export function listNotes(opts: NotesOptions = {}): NotesList | { error: string 
     }
   }
   return { schema: NOTES_SCHEMA, vaults: vaults.map(toNotesVault), notes: [...items.values()] };
+}
+
+// MARK: search
+
+/**
+ * How well a note matches a search, lower is better, null for no match: title starts with it, title has it, its path
+ * has it, the letters of it in order in the title (`rdmp` finds `Roadmap`).
+ */
+export function matchRank(title: string, notePath: string, query: string): number | null {
+  const q = query.trim().toLowerCase();
+  if (!q) return null;
+  const t = title.toLowerCase();
+  if (t === q) return 0;
+  if (t.startsWith(q)) return 1;
+  if (t.includes(q)) return 2;
+  if (notePath.toLowerCase().includes(q)) return 3;
+  if (q.length >= 2) {
+    let i = 0;
+    for (const ch of t) if (ch === q[i] && ++i === q.length) return 4;
+  }
+  return null;
+}
+
+/** The notes of the applied vaults whose name matches `query`, best first, at most `MAX_FOUND`; pinned and bookmarked ones are marked. */
+export function findNotes(query: string, opts: NotesOptions = {}): NotesList | { error: string } {
+  const vaults = appliedVaults(opts);
+  const empty: NotesList = { schema: NOTES_SCHEMA, vaults: vaults.map(toNotesVault), notes: [] };
+  const q = query.trim().slice(0, MAX_QUERY);
+  if (!q || !vaults.length) return empty;
+  const got = readPins(opts.pins);
+  if ('error' in got) return { error: got.error };
+  const pinned = new Set(got.pins.map((p) => `${real(p.vaultPath)}\n${p.path}`));
+  const hits: { rank: number; pinned: boolean; item: NoteItem }[] = [];
+  let seen = 0;
+  for (const v of vaults) {
+    let bookmarked: Set<string> | null = null;
+    const root = real(v.path);
+    const stack: string[] = [''];
+    while (stack.length && seen < MAX_SCAN) {
+      const rel = stack.pop()!;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(path.join(v.path, ...(rel ? rel.split('/') : [])), { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of entries) {
+        if (++seen > MAX_SCAN) break;
+        // a dot folder (`.obsidian`, `.trash`, `.git`) holds no notes of the vault, a symlink may lead out of it
+        if (e.name.startsWith('.') || e.isSymbolicLink()) continue;
+        const child = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) {
+          stack.push(child);
+        } else if (e.isFile()) {
+          const clean = cleanNotePath(child);
+          if (!clean) continue;
+          const title = noteTitle(clean);
+          const rank = matchRank(title, clean, q);
+          if (rank === null) continue;
+          if (!bookmarked) {
+            let text: string | null = null;
+            try {
+              text = fs.readFileSync(path.join(v.path, '.obsidian', 'bookmarks.json'), 'utf8');
+            } catch {
+              // no Bookmarks
+            }
+            bookmarked = new Set(parseBookmarks(text).map((b) => b.path));
+          }
+          const isPinned = pinned.has(`${root}\n${clean}`);
+          hits.push({
+            rank,
+            pinned: isPinned,
+            item: {
+              vault: path.basename(v.path),
+              vaultId: v.id,
+              path: clean,
+              title,
+              folder: noteFolder(clean),
+              source: 'found',
+              pinned: isPinned,
+              bookmarked: bookmarked.has(clean),
+              url: noteUrl(v.id, clean),
+            },
+          });
+        }
+      }
+    }
+  }
+  hits.sort((a, b) => a.rank - b.rank || Number(b.pinned) - Number(a.pinned) || a.item.title.localeCompare(b.item.title) || a.item.path.localeCompare(b.item.path));
+  return { ...empty, notes: hits.slice(0, MAX_FOUND).map((h) => h.item) };
 }
 
 // MARK: pin and unpin

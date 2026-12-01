@@ -5,12 +5,13 @@
 // Three categories, shown as small pills under the search field: Active (the open windows, the default each time the
 // panel opens), Recent (folders from Cursor's history with no window, last used first) and Notes (notes of the
 // Obsidian vaults the suite set up: pinned in pf, in Obsidian's Bookmarks, or last open; absent without a vault).
-// Left and right arrows switch between them while the search field is empty.
+// Left and right arrows switch between them while the search field is empty. Pinned notes also lead the Active list
+// before anything is typed, and a search finds any note of those vaults by name, so it can be pinned (Cmd+P).
 //
 // Type to filter (the search covers all categories), up/down arrows and Enter to switch, Esc or a click elsewhere to
 // close, Cmd+1...9 to jump, Cmd+P on a note to pin or unpin it.
 // No logic about repos or vaults lives here: pf gathers the data and keeps the order. The only commands this
-// module runs are `pf switcher list --json`, `pf switcher notes --json`, `cursor <folder>` (or `open -a Cursor <folder>`),
+// module runs are `pf switcher list --json`, `pf switcher notes --json`, `pf switcher notes find --json <text>`, `cursor <folder>` (or `open -a Cursor <folder>`),
 // `pf switcher record <folder>`, `pf switcher notes pin|unpin <absolute note path>` and `open <obsidian://open link>`, all
 // without a shell. A folder or note path must be an absolute path that pf itself printed, and a link must be one pf built.
 
@@ -271,6 +272,8 @@ final class NoteCell: NSView {
             how.append(NSAttributedString(string: "\u{2605} pinned", attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.systemOrange]))
         } else if item.bookmarked {
             how.append(NSAttributedString(string: "\u{25C6} bookmark", attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
+        } else if item.source == "found" {
+            how.append(NSAttributedString(string: "\u{25C7} note in vault", attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
         } else {
             how.append(NSAttributedString(string: "\u{25CB} recently opened", attributes: [.font: small, .foregroundColor: NSColor.tertiaryLabelColor]))
         }
@@ -400,6 +403,12 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     var loading = false
     var loadingNotes = false
     var openedFromCursor = false
+    /// pinned notes shown above the windows in Active (the rest stay in Notes)
+    let maxPinnedOnTop = 5
+    /// notes of the vaults that matched `foundQuery` (`pf switcher notes find`): any note can be pinned from the search
+    var foundNotes: [NoteItem] = []
+    var foundQuery = ""
+    var findWork: DispatchWorkItem?
 
     let panel: SwitcherPanel
     let field = NSTextField()
@@ -525,6 +534,9 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         openedFromCursor = NSWorkspace.shared.frontmostApplication?.localizedName == "Cursor"
         field.stringValue = ""
         category = .active
+        findWork?.cancel()
+        foundNotes = []
+        foundQuery = ""
         applyFilter()
         position()
         NSApp.activate(ignoringOtherApps: true)
@@ -599,15 +611,63 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
                     self.notes = []
                     self.noteVaults = []
                 }
-                // the rows may have moved while this ran: keep the selected one
-                let keep = self.table.selectedRow >= 0 && self.table.selectedRow < self.shown.count ? self.shown[self.table.selectedRow].id : nil
-                self.applyFilter()
-                if let keep = keep, let at = self.shown.firstIndex(where: { $0.id == keep }) {
-                    self.table.selectRowIndexes(IndexSet(integer: at), byExtendingSelection: false)
-                    self.table.scrollRowToVisible(at)
+                self.applyFilterKeepingSelection()
+                // a pin may have changed what a search shows
+                self.scheduleFind(immediately: true)
+            }
+        }
+    }
+
+    /// The rows may have moved while something loaded: keep the selected one when it is still there.
+    func applyFilterKeepingSelection() {
+        let keep = table.selectedRow >= 0 && table.selectedRow < shown.count ? shown[table.selectedRow].id : nil
+        applyFilter()
+        if let keep = keep, let at = shown.firstIndex(where: { $0.id == keep }) {
+            table.selectRowIndexes(IndexSet(integer: at), byExtendingSelection: false)
+            table.scrollRowToVisible(at)
+        }
+    }
+
+    /// With something typed, ask pf for the notes of the vaults that match (any note can be pinned from there). Debounced,
+    /// and a result that is not for the current text is dropped.
+    func scheduleFind(immediately: Bool = false) {
+        findWork?.cancel()
+        let q = field.stringValue.trimmingCharacters(in: .whitespaces)
+        // a text that starts with a dash would read as an option
+        if q.isEmpty || noteVaults.isEmpty || q.hasPrefix("-") {
+            if !foundNotes.isEmpty {
+                foundNotes = []
+                foundQuery = ""
+                if !q.isEmpty { applyFilterKeepingSelection() }
+            }
+            return
+        }
+        let argv = config.pf + ["switcher", "notes", "find", "--json", q]
+        let path = config.path
+        let work = DispatchWorkItem { [weak self] in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let data = run(argv, path: path)
+                let list = data.flatMap { try? JSONDecoder().decode(NoteList.self, from: $0) }
+                DispatchQueue.main.async {
+                    guard let self = self, self.field.stringValue.trimmingCharacters(in: .whitespaces) == q else { return }
+                    self.foundQuery = q
+                    self.foundNotes = (list?.schema == supportedNotesSchema) ? (list?.notes ?? []) : []
+                    self.applyFilterKeepingSelection()
                 }
             }
         }
+        findWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (immediately ? 0 : 0.15), execute: work)
+    }
+
+    /// What a search shows of the notes: the ones pf listed for the panel and the ones the vault search found, once each.
+    func searchedNotes() -> [NoteItem] {
+        var result = notes.filter { matches($0, query) }
+        let have = Set(result.map { $0.url })
+        // while a newer search is on its way, the older answer still counts when it fits the text
+        let found = foundQuery == query ? foundNotes : foundNotes.filter { matches($0, query) }
+        for n in found where !have.contains(n.url) { result.append(n) }
+        return result
     }
 
     func matches(_ item: NoteItem, _ query: String) -> Bool {
@@ -639,12 +699,14 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         // that is not open yet can be opened in a new window
         if query.isEmpty {
             switch category {
-            case .active: shown = all.filter { $0.isOpen }.map { Row.window($0) }
+            case .active:
+                // the pinned notes lead, before anything is typed; the selection still starts on the windows
+                shown = notes.filter { $0.pinned }.prefix(maxPinnedOnTop).map { Row.note($0) } + all.filter { $0.isOpen }.map { Row.window($0) }
             case .recent: shown = all.filter { !$0.isOpen }.map { Row.window($0) }
             case .notes: shown = notes.map { Row.note($0) }
             }
         } else {
-            shown = all.filter { matches($0, query) }.map { Row.window($0) } + notes.filter { matches($0, query) }.map { Row.note($0) }
+            shown = all.filter { matches($0, query) }.map { Row.window($0) } + searchedNotes().map { Row.note($0) }
         }
         updatePills()
         table.reloadData()
@@ -664,8 +726,14 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         status.isHidden = !shown.isEmpty
         resize()
         if !shown.isEmpty {
-            // in Active the first row is the window that was active; from inside Cursor that is the one you are in
-            let first = (openedFromCursor && query.isEmpty && category == .active && shown.count > 1) ? 1 : 0
+            // in Active the first window is the one that was active; from inside Cursor that is the one you are in, so
+            // the next one is selected. Pinned notes above the windows are reached with the up arrow
+            var first = 0
+            if query.isEmpty && category == .active {
+                let lead = shown.prefix { if case .note = $0 { return true } else { return false } }.count
+                let windows = shown.count - lead
+                first = windows == 0 ? 0 : lead + ((openedFromCursor && windows > 1) ? 1 : 0)
+            }
             table.selectRowIndexes(IndexSet(integer: first), byExtendingSelection: false)
             table.scrollRowToVisible(first)
         }
@@ -785,7 +853,10 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
 
     // MARK: field
 
-    func controlTextDidChange(_ obj: Notification) { applyFilter() }
+    func controlTextDidChange(_ obj: Notification) {
+        applyFilter()
+        scheduleFind()
+    }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
