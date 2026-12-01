@@ -13,7 +13,7 @@
     "db": {
       "color": "#f0883e"
     },
-    "vscode": {
+    "integrations": {
       "color": "#8b949e"
     },
     "system": {
@@ -49,13 +49,14 @@
       "version": "2.50",
       "since": "2026-12-01",
       "type": "node",
-      "featured": "promoted"
+      "featured": "regular",
+      "category": "sdk"
     },
     "packages/ext-pulpfixer-vscode": {
       "version": "2.21",
       "since": "2026-12-01",
       "type": "node",
-      "category": "vscode",
+      "category": "integrations",
       "featured": "regular"
     },
     "packages/kit": {
