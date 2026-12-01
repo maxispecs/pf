@@ -4,7 +4,7 @@ title: Templates
 
 # Templates
 
-`pf template` creates a new repo from a **template**: a data package `@pulpfixer/template-<name>` on cellars. pf installs the template's latest version every time it applies one, so a template changes with a version bump on the registry and needs no new pf. The templates are `query-package` (the starting point of a [query package](/plugins/writing-a-query-package)), `pipe-package` (a [pipe package](/plugins/writing-a-pipe-package)) and `io-adapter` (an [IO adapter add-on](/plugins/writing-an-io-adapter)).
+`pf template` creates a new repo from a **template**: a data package `@pulpfixer/template-<name>` on cellars. pf installs the template's latest version every time it applies one, so a template changes with a version bump on the registry and needs no new pf. The templates are `query-package` (the starting point of a [query package](/plugins/writing-a-query-package)), `pipe-package` (a [pipe package](/plugins/writing-a-pipe-package)), `io-adapter` (an [IO adapter add-on](/plugins/writing-an-io-adapter)) and `scratch` (a private repo with a small sample to try things in).
 
 ```bash
 pf template                                         # list templates: cached here and on the registry
@@ -20,17 +20,18 @@ In a terminal, pf asks for each value you did not pass, with its default filled 
 
 ## pf new
 
-`pf new` is the shortcut for the three things you start most often. In a terminal it shows a menu (query package, pipe package, empty scratch); it prints the matching command so you can skip the menu next time.
+`pf new` is the shortcut for the things you start most often. In a terminal it shows a menu (query package, pipe package, scratch repo, empty repo); it prints the matching command so you can skip the menu next time.
 
 ```bash
 pf new                      # the menu
 pf new query revrec --driver mysql     # = pf template apply query-package revrec --driver mysql
 pf new pipe orders --input db --output csv
-pf new scratch try-1        # an empty repo ~/dev/try-1 (the repos folder, or --dir)
+pf new scratch try-1        # = pf template apply scratch try-1: ~/dev/try-1 with the sample
 pf new scratch              # asks for a name, `scratch-<date>` by default
+pf new empty try-2          # an empty repo ~/dev/try-2 (the repos folder, or --dir)
 ```
 
-`query` and `pipe` hand every other argument to `pf template apply`, so they take the same flags. `scratch` creates the folder (it must not exist, or must be empty), runs `git init` unless it is already inside a git repo, runs `pf repo --no-deploy`, and prints `cd <the folder>`. It takes `--dir <path>`, `--dry-run`, `--no-git` and `--no-repo`. A scratch name is lowercase letters, digits and dashes. Without a terminal `pf new` prints its usage (exit 2) and `pf new scratch` needs a name.
+`query`, `pipe` and `scratch` hand every other argument to `pf template apply`, so they take the same flags. `empty` creates the folder (it must not exist, or must be empty), runs `git init` unless it is already inside a git repo, runs `pf repo --no-deploy`, and prints `cd <the folder>`. It takes `--dir <path>`, `--dry-run`, `--no-git` and `--no-repo`. A scratch or empty repo name is lowercase letters, digits and dashes. Without a terminal `pf new` prints its usage (exit 2), and `pf new scratch` / `pf new empty` need a name.
 
 ## What apply does
 
@@ -108,6 +109,27 @@ It has `src/index.ts` (`definePipes` with the `copy` pipe to replace), `tests/pi
 | `--summary` | `The <name> IO adapter for pf pipes` | one line for `pf io` |
 
 It has `src/adapter.ts` (a working JSON Lines adapter to replace), `src/index.ts` (the plugin: `api: 3` and `ioAdapters`), `tests/adapter.test.ts` (contract, round trip, failed pipe, dry run), `package.json` (depending on `kit` only), `AGENTS.md`, the cellars `.npmrc` and the rest. The agent side is the bundled `io-adapter` skill.
+
+## The scratch template
+
+`pf template apply scratch <name>` (or `pf new scratch <name>`) creates a private repo to try things in, `<repos folder>/<name>/`, that runs, tests and shows up in pf as it is:
+
+| Value | Default | Meaning |
+|-------|---------|---------|
+| `name` | (required) | the folder and the package name: lowercase letters, digits and dashes |
+| `--summary` | `Scratch repo <name>` | one line for `package.json` and the README |
+
+| File | What |
+|------|------|
+| `src/lib.ts` | plain, tested functions (`greet`, `countText`, `table`) to replace |
+| `src/cli.ts`, `src/index.ts` | a small CLI (`hello`, `count <file...>`, `help`) whose `main(args, io)` the tests run with captured output |
+| `tests/sample.test.ts` | `node:test` tests for both |
+| `pulpfixer.json` | a `hello` custom command, so `pf hello [name]` and the menu entry work at once |
+| `package.json` | private, no runtime dependencies; `dev` (`tsx watch`, what `pf r` runs), `start`, `test`, `typecheck` |
+| `AGENTS.md` | the rules the coding agent follows in a scratch repo, and when to move on to `pf new query` / `pf new pipe` |
+| `pnpm-workspace.yaml`, `README.md`, `tsconfig.json`, `.gitignore` | the rest (`pnpm-workspace.yaml` allows esbuild's build script, which `tsx` needs) |
+
+There is no `.npmrc` and no publish script: a scratch repo is never published.
 
 ## Writing a template
 

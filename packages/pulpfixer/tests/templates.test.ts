@@ -77,7 +77,7 @@ test('pf template is a command, and template packages are not pinned by core', (
   assert.ok(isPreset({ name: '@pulpfixer/template-query-package' }));
   assert.equal(templatePackage('query-package'), '@pulpfixer/template-query-package');
   assert.equal(templateOfPackage('@pulpfixer/template-query-package'), 'query-package');
-  for (const t of ['pipe-package', 'io-adapter']) {
+  for (const t of ['pipe-package', 'io-adapter', 'scratch']) {
     assert.ok(isPreset({ name: `@pulpfixer/template-${t}` }));
     assert.equal(templatePackage(t), `@pulpfixer/template-${t}`);
     assert.equal(templateOfPackage(`@pulpfixer/template-${t}`), t);
@@ -333,7 +333,6 @@ function renderBundled(name: string, given: Record<string, string>) {
   const byPath = Object.fromEntries(r.files.map((f) => [f.path, String(f.content)]));
   assert.ok(!Object.keys(byPath).some((p) => p.startsWith('_')));
   for (const [p, content] of Object.entries(byPath)) assert.doesNotMatch(content, /\{\{/, p);
-  assert.match(byPath['.npmrc']!, /_authToken=\$\{NPM_TOKEN\}/);
   return { t, values: resolved.values, byPath, pkg: JSON.parse(byPath['package.json']!), versions, dir };
 }
 
@@ -345,6 +344,7 @@ test('the pipe-package template renders a pipe package wired to this pf', () => 
   assert.equal(r.pkg.name, '@pulpfixer/pipe-orders');
   for (const dep of ['kit', 'plugin-io', 'plugin-db', 'plugin-csv']) assert.equal(r.pkg.dependencies[`@pulpfixer/${dep}`], `^${r.versions[`@pulpfixer/${dep}`]}`, dep);
   assert.ok(r.pkg.scripts['publish:cellars']);
+  assert.match(r.byPath['.npmrc']!, /_authToken=\$\{NPM_TOKEN\}/);
   assert.match(r.byPath['src/index.ts']!, /const INPUT = 'csv' as string/);
   assert.match(r.byPath['src/index.ts']!, /const OUTPUT = 'db' as string/);
   assert.match(r.byPath['src/index.ts']!, /CONNECTION = 'orders'/);
@@ -358,6 +358,7 @@ test('the io-adapter template renders an adapter add-on that registers itself', 
   assert.deepEqual(renderDir(r.t, r.values), { dir: 'io-acme-api' });
   for (const p of ['package.json', '.gitignore', '.npmrc', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'src/index.ts', 'src/adapter.ts', 'tests/adapter.test.ts']) assert.ok(p in r.byPath, p);
   assert.equal(r.pkg.name, '@pulpfixer/io-acme-api');
+  assert.match(r.byPath['.npmrc']!, /_authToken=\$\{NPM_TOKEN\}/);
   assert.deepEqual(Object.keys(r.pkg.dependencies), ['@pulpfixer/kit']);
   assert.equal(r.pkg.dependencies['@pulpfixer/kit'], `^${r.versions['@pulpfixer/kit']}`);
   assert.match(r.byPath['src/index.ts']!, /name: 'io-acme-api'/);
@@ -365,6 +366,24 @@ test('the io-adapter template renders an adapter add-on that registers itself', 
   assert.match(r.byPath['src/adapter.ts']!, /const ID = 'acme-api'/);
   assert.ok(resolveParams(r.t.params, { name: 'Bad Name' }) && 'error' in resolveParams(r.t.params, { name: 'Bad Name' }));
   assert.ok('error' in resolveParams(r.t.params, { name: '1abc' }));
+});
+
+test('the scratch template renders a private sample repo with a pf command', () => {
+  const r = renderBundled('scratch', { name: 'try-1' });
+  assert.deepEqual(r.values, { name: 'try-1', summary: 'Scratch repo try-1' });
+  assert.deepEqual(renderDir(r.t, r.values), { dir: 'try-1' });
+  for (const p of ['package.json', '.gitignore', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'tsconfig.json', 'pnpm-workspace.yaml', 'src/index.ts', 'src/cli.ts', 'src/lib.ts', 'tests/sample.test.ts']) assert.ok(p in r.byPath, p);
+  assert.match(r.byPath['pnpm-workspace.yaml']!, /esbuild: true/);
+  assert.ok(!('.npmrc' in r.byPath), 'a scratch repo is never published');
+  assert.equal(r.pkg.name, 'try-1');
+  assert.equal(r.pkg.private, true);
+  assert.equal(r.pkg.dependencies, undefined);
+  for (const s of ['dev', 'start', 'test', 'typecheck']) assert.ok(r.pkg.scripts[s], s);
+  const pf = JSON.parse(r.byPath['pulpfixer.json']!);
+  assert.equal(pf.name, 'try-1');
+  assert.match(pf.commands.hello.run, /start hello$/);
+  assert.match(r.byPath['src/cli.ts']!, /\(try-1\)/);
+  assert.ok('error' in resolveParams(r.t.params, { name: 'Bad Name' }));
 });
 
 test('the bundled skills for pipes and adapters exist and name their template', () => {

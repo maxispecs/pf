@@ -9,7 +9,7 @@ import { pick } from '@pulpfixer/kit/ui/picker';
 import { ask } from '@pulpfixer/kit/ui/prompt';
 import { badgeLabel, h2, termLine, ul } from '@pulpfixer/kit/ui/text';
 import { interactive, takeFlag, takeOption } from '@pulpfixer/kit/util';
-import { agentText, isLoginFailure, LOGIN_COMMANDS } from '../agent/oneshot.js';
+import { agentText, isLoginFailure, LOGIN_COMMANDS, quickModel } from '../agent/oneshot.js';
 import { resolveAgent, type AgentChoice } from '../agent/agents.js';
 import {
   buildCommitPrompt,
@@ -38,7 +38,7 @@ import {
  */
 
 export const REPO_COMMIT_USAGE =
-  'pf repo commit [-m <message>] [--chat <id>] [--agent <name>] [--no-agent] [--dry-run] [--yes]';
+  'pf repo commit [-m <message>] [--chat <id>] [--agent <name>] [--model <name>] [--no-agent] [--dry-run] [--yes]';
 
 export interface CommitDeps {
   /** Ask an agent for text; replaced in tests. */
@@ -129,7 +129,7 @@ async function messageFromAgent(
   ctx: Context,
   root: string,
   chat: Chat | null,
-  opts: { agentFlag: string | undefined; status: string; untracked: string[] },
+  opts: { agentFlag: string | undefined; modelFlag: string | undefined; status: string; untracked: string[] },
   deps: CommitDeps,
 ): Promise<CommitMessage | null> {
   const c = err();
@@ -138,12 +138,16 @@ async function messageFromAgent(
     if (opts.agentFlag || choice.requested) process.stderr.write(`${badgeLabel('warning', c)} agent "${choice.requested ?? opts.agentFlag}" is not available\n`);
     return null;
   }
+  const { model, error } = quickModel(choice.agent.id, opts.modelFlag, ctx.user.quickModel);
+  if (error) {
+    process.stderr.write(`${badgeLabel('warning', c)} ${error}, using ${choice.agent.label}'s default model\n`);
+  }
   const stat = git(root, 'diff', '--stat', 'HEAD');
   const diff = buildDiffExcerpt(readDiff(root), readUntracked(root, opts.untracked));
   const prompt = buildCommitPrompt({ chat, status: opts.status, stat: stat.ok ? stat.stdout : '', diff });
-  process.stderr.write(`${c.dim(`asking ${choice.agent.label} to describe the changes...`)}\n`);
+  process.stderr.write(`${c.dim(`asking ${choice.agent.label}${model ? ` (${model})` : ''} to describe the changes...`)}\n`);
   let reason = '';
-  const reply = await (deps.agentText ?? agentText)(choice.agent, prompt, root, { onError: (r) => (reason = r) });
+  const reply = await (deps.agentText ?? agentText)(choice.agent, prompt, root, { onError: (r) => (reason = r), ...(model ? { model } : {}) });
   const parsed = reply ? parseAgentMessage(reply) : null;
   if (!parsed) {
     const why = reason ? `: ${reason}` : '';
@@ -169,6 +173,7 @@ export async function runRepoCommit(ctx: Context, args: string[], deps: CommitDe
   const message = takeOption(rest, '--message') ?? takeOption(rest, '-m');
   const chatId = takeOption(rest, '--chat');
   const agentFlag = takeOption(rest, '--agent');
+  const modelFlag = takeOption(rest, '--model');
   if (rest.length) return fail(`unexpected argument "${rest[0]}". Usage: ${REPO_COMMIT_USAGE}`, 2);
   if (!ctx.repo) return fail('pf repo commit needs a repo. Run it inside a project directory.');
   const root = ctx.repo.root;
@@ -192,7 +197,7 @@ export async function runRepoCommit(ctx: Context, args: string[], deps: CommitDe
     if (!chat && chatId) return fail(`no Cursor chat "${chatId}" found for this repo`);
     if (!noAgent) {
       const short = git(root, 'status', '--short', '-uall').stdout;
-      msg = await messageFromAgent(ctx, root, chat, { agentFlag, status: short, untracked: status.untracked.map((e) => e.path) }, deps);
+      msg = await messageFromAgent(ctx, root, chat, { agentFlag, modelFlag, status: short, untracked: status.untracked.map((e) => e.path) }, deps);
     }
     if (!msg) {
       msg = labelsFromFiles(changedFiles(status));

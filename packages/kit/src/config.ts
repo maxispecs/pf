@@ -161,6 +161,8 @@ export interface UserConfig {
   defaultProfile?: string;
   /** The user's own shortcuts (`pf shortcut add`): `pf <name>` runs `pf <target...>`. */
   shortcuts?: Record<string, ShortcutDef>;
+  /** Model per agent CLI for small one-shot tasks such as commit messages (`{ "claude": "haiku" }`); `""` keeps the agent's default. Checked where it is used. */
+  quickModel?: Partial<Record<'claude' | 'cursor' | 'codex', string>>;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);

@@ -15,34 +15,39 @@ import { repoCommand } from './repo.js';
 /**
  * `pf new`: start something new, from a menu.
  *
- *   pf new                    menu: query package, pipe package, empty scratch
+ *   pf new                    menu: query package, pipe package, scratch, empty
  *   pf new query [<name>]     a query package repo (`pf template apply query-package`)
  *   pf new pipe [<name>]      a pipe package repo (`pf template apply pipe-package`)
- *   pf new scratch [<name>]   an empty scratch repo in the suite's repos folder
+ *   pf new scratch [<name>]   a scratch repo with a small sample (`pf template apply scratch`)
+ *   pf new empty [<name>]     an empty repo in the suite's repos folder
  *
- * The first two hand every other argument to `pf template apply`; a scratch repo is a folder, `git init`
+ * The first three hand every other argument to `pf template apply`; an empty repo is a folder, `git init`
  * and `pf repo --no-deploy`, nothing else.
  */
 
 const USAGE = `Usage:
-  pf new                                   menu: a new query package, pipe package or empty scratch
-  pf new query [<name>] [<template flags>]   a query package repo (pf template apply query-package)
-  pf new pipe  [<name>] [<template flags>]   a pipe package repo (pf template apply pipe-package)
-  pf new scratch [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]
-                                           an empty repo to try things in, in the repos folder
-                                           (pf suite config, ~/dev by default) or in --dir`;
+  pf new                                     menu: a new query package, pipe package, scratch or empty repo
+  pf new query   [<name>] [<template flags>]   a query package repo (pf template apply query-package)
+  pf new pipe    [<name>] [<template flags>]   a pipe package repo (pf template apply pipe-package)
+  pf new scratch [<name>] [<template flags>]   a repo with a small sample to try things in (pf template apply scratch)
+  pf new empty   [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]
+                                             an empty repo, in the repos folder
+                                             (pf suite config, ~/dev by default) or in --dir`;
 
-export type NewKind = 'query' | 'pipe' | 'scratch';
+export type NewKind = 'query' | 'pipe' | 'scratch' | 'empty';
 
 /** What `pf new` can make, as the menu shows it. */
 export const NEW_KINDS: { kind: NewKind; label: string; hint: string }[] = [
   { kind: 'query', label: 'Query package', hint: 'a repo of named database queries (@pulpfixer/query-<name>)' },
   { kind: 'pipe', label: 'Pipe package', hint: 'a repo of scripted IO, like db to csv (@pulpfixer/pipe-<name>)' },
-  { kind: 'scratch', label: 'Empty scratch', hint: 'an empty repo to try things in' },
+  { kind: 'scratch', label: 'Scratch repo', hint: 'a repo to try things in, with a small sample CLI, tests and a pf command' },
+  { kind: 'empty', label: 'Empty repo', hint: 'an empty folder with git and pf, nothing else' },
 ];
 
-/** The template a kind is made from, or null for a scratch repo. */
-export const templateOfKind = (kind: NewKind): string | null => (kind === 'query' ? 'query-package' : kind === 'pipe' ? 'pipe-package' : null);
+const KIND_TEMPLATES: Partial<Record<NewKind, string>> = { query: 'query-package', pipe: 'pipe-package', scratch: 'scratch' };
+
+/** The template a kind is made from, or null for an empty repo. */
+export const templateOfKind = (kind: NewKind): string | null => KIND_TEMPLATES[kind] ?? null;
 
 const SCRATCH_NAME = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -51,7 +56,7 @@ export function scratchNameProblem(name: string): string | null {
   return SCRATCH_NAME.test(name) ? null : `"${name}" is not a usable name (lowercase letters, digits and dashes, starting with a letter or digit)`;
 }
 
-/** A name to offer for a new scratch repo: `scratch-YYYYMMDD`. */
+/** A name to offer for a new scratch or empty repo: `scratch-YYYYMMDD`. */
 export function defaultScratchName(now: Date = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `scratch-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}`;
@@ -68,7 +73,15 @@ const sameWithout = (cmd: string): void => {
   process.stderr.write(`${c.dim('same without the menu:')} ${termLine(cmd, c)}\n`);
 };
 
-async function newScratch(cwd: string, args: string[]): Promise<number> {
+const tty = (): boolean => Boolean(process.stdin.isTTY && process.stderr.isTTY);
+
+/** Ask for a repo name with the dated default. Null when cancelled. */
+async function askName(): Promise<string | null> {
+  const asked = await ask('Scratch name', { initial: defaultScratchName(), validate: (v) => scratchNameProblem(v.trim()) });
+  return asked === null ? null : asked.trim();
+}
+
+async function newEmpty(cwd: string, args: string[]): Promise<number> {
   const c = err();
   const rest = [...args];
   const dryRun = takeFlag(rest, '--dry-run', '-n');
@@ -76,13 +89,13 @@ async function newScratch(cwd: string, args: string[]): Promise<number> {
   const noRepo = takeFlag(rest, '--no-repo');
   const dirOpt = takeOption(rest, '--dir');
   let name = rest[0] !== undefined && !rest[0].startsWith('-') ? rest.shift() : undefined;
-  if (rest.length) return fail(`unexpected ${rest.join(' ')}\n  ${c.dim('usage')} ${termLine('pf new scratch [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]', c)}`, 2);
+  if (rest.length) return fail(`unexpected ${rest.join(' ')}\n  ${c.dim('usage')} ${termLine('pf new empty [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]', c)}`, 2);
 
   if (name === undefined) {
-    if (!(process.stdin.isTTY && process.stderr.isTTY)) return fail(`name the scratch repo: ${termLine('pf new scratch <name>', c)}`, 2);
-    const asked = await ask('Scratch name', { initial: defaultScratchName(), validate: (v) => scratchNameProblem(v.trim()) });
+    if (!tty()) return fail(`name the repo: ${termLine('pf new empty <name>', c)}`, 2);
+    const asked = await askName();
     if (asked === null) return (process.stderr.write(c.dim('cancelled, nothing was written\n')), 130);
-    name = asked.trim();
+    name = asked;
   }
   const bad = scratchNameProblem(name);
   if (bad) return fail(bad, 2);
@@ -124,9 +137,16 @@ async function newScratch(cwd: string, args: string[]): Promise<number> {
 }
 
 /** Make one kind of thing; `args` are what followed its name on the command line. */
-export function makeNew(cwd: string, kind: NewKind, args: string[]): Promise<number> {
+export async function makeNew(cwd: string, kind: NewKind, args: string[]): Promise<number> {
   const template = templateOfKind(kind);
-  return template ? applyTemplate(cwd, [template, ...args]) : newScratch(cwd, args);
+  if (!template) return newEmpty(cwd, args);
+  const named = (args[0] !== undefined && !args[0].startsWith('-')) || args.includes('--name');
+  if (kind === 'scratch' && !named && tty()) {
+    const name = await askName();
+    if (name === null) return (process.stderr.write(err().dim('cancelled, nothing was written\n')), 130);
+    return applyTemplate(cwd, [template, name, ...args]);
+  }
+  return applyTemplate(cwd, [template, ...args]);
 }
 
 async function menu(cwd: string): Promise<number> {
@@ -138,9 +158,9 @@ async function menu(cwd: string): Promise<number> {
 
 export const newCommand: Command = {
   name: 'new',
-  summary: 'Start a new query package, pipe package or empty scratch repo',
+  summary: 'Start a new query package, pipe package, scratch or empty repo',
   group: 'Tools',
-  usage: 'pf new [query|pipe|scratch] [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]',
+  usage: 'pf new [query|pipe|scratch|empty] [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]',
   async run(ctx, args) {
     const [sub, ...rest] = args;
     if (!sub) {

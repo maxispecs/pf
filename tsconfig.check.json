@@ -13,7 +13,9 @@
     "packages/template-pipe-package/files/src",
     "packages/template-pipe-package/files/tests",
     "packages/template-io-adapter/files/src",
-    "packages/template-io-adapter/files/tests"
+    "packages/template-io-adapter/files/tests",
+    "packages/template-scratch/files/src",
+    "packages/template-scratch/files/tests"
   ],
   "exclude": [
     "packages/ext-bg-tone"

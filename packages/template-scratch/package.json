@@ -1,0 +1,20 @@
+{
+  "name": "@pulpfixer/template-scratch",
+  "version": "1.0.0",
+  "description": "pf template: a scratch repo with a small sample (a TypeScript CLI, a tested library and a pf command), created by pf new scratch <name>",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./template.json": "./template.json"
+  },
+  "files": [
+    "template.json",
+    "files"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  }
+}

@@ -10,7 +10,7 @@ import { runRepoCommit, messageFromFlag } from '../src/commands/repocommit.js';
 import { listActions } from '../src/commands/actions.js';
 import { SHORTCUTS } from '../src/commands/shortcuts.js';
 import { agentInfo } from '../src/agent/agents.js';
-import { failureReason, isLoginFailure, oneshotArgv } from '../src/agent/oneshot.js';
+import { agentText, failureReason, isLoginFailure, oneshotArgv, quickModel } from '../src/agent/oneshot.js';
 import { entriesFor } from '../src/menu.js';
 import {
   buildCommitPrompt,
@@ -113,6 +113,32 @@ test('oneshotArgv gives each agent a plain-text print command with the prompt la
   assert.deepEqual(oneshotArgv(agentInfo('claude')!, 'P', '/r'), ['claude', '-p', '--output-format', 'text', 'P']);
   assert.deepEqual(oneshotArgv(agentInfo('codex')!, 'P', '/r'), ['codex', 'exec', 'P']);
   assert.deepEqual(oneshotArgv(agentInfo('cursor')!, 'P', '/r'), ['cursor-agent', '-p', '--output-format', 'text', '--workspace', '/r', 'P']);
+  assert.deepEqual(oneshotArgv(agentInfo('claude')!, 'P', '/r', 'haiku'), ['claude', '-p', '--output-format', 'text', '--model', 'haiku', 'P']);
+  assert.deepEqual(oneshotArgv(agentInfo('codex')!, 'P', '/r', 'm1'), ['codex', 'exec', '-m', 'm1', 'P']);
+  assert.deepEqual(oneshotArgv(agentInfo('cursor')!, 'P', '/r', 'm2'), ['cursor-agent', '-p', '--output-format', 'text', '--model', 'm2', '--workspace', '/r', 'P']);
+});
+
+test('quickModel: the flag, then quickModel in the user config, then a small default for Claude only', () => {
+  assert.deepEqual(quickModel('claude', undefined, undefined), { model: 'haiku' });
+  assert.deepEqual(quickModel('cursor', undefined, undefined), {});
+  assert.deepEqual(quickModel('claude', undefined, { claude: 'sonnet' }), { model: 'sonnet' });
+  assert.deepEqual(quickModel('claude', undefined, { claude: '' }), {}, 'empty keeps the agent default');
+  assert.deepEqual(quickModel('claude', 'default', { claude: 'sonnet' }), {});
+  assert.deepEqual(quickModel('cursor', 'gpt-5-mini', { claude: 'sonnet' }), { model: 'gpt-5-mini' });
+  assert.match(quickModel('claude', '--dangerously-skip-permissions', undefined).error!, /not a model name/);
+  assert.match(quickModel('claude', 'a b', undefined).error!, /not a model name/);
+});
+
+test('agentText tries the agent default once when the quick model fails, but not after a sign-in failure', async () => {
+  const dir = mkRepo({});
+  const bin = path.join(dir, 'fake-claude');
+  fs.writeFileSync(bin, '#!/bin/sh\ncase "$*" in *"--model bad"*) echo "model bad not found" >&2; exit 1;; *"--model locked"*) echo "Failed to authenticate" >&2; exit 1;; esac\necho "fake labels"\n', { mode: 0o755 });
+  const agent = { ...agentInfo('claude')!, bin };
+  let reason = '';
+  assert.equal(await agentText(agent, 'P', dir, { model: 'bad', onError: (r) => (reason = r) }), 'fake labels\n');
+  assert.equal(reason, '');
+  assert.equal(await agentText(agent, 'P', dir, { model: 'locked', onError: (r) => (reason = r) }), null);
+  assert.equal(reason, 'Failed to authenticate');
 });
 
 test('pf g is a shortcut for pf repo commit, and the repo has a repo:commit action that is not featured', () => {
@@ -196,14 +222,16 @@ test('pf repo commit --dry-run shows the plan and runs no git write', async () =
 test('pf repo commit --yes commits staged, unstaged and untracked files with the agent-written message', async () => {
   const dir = dirtyRepo();
   let prompt = '';
+  let model: string | undefined;
   const code = await withEnv(() =>
     runRepoCommit(buildContext(dir), ['--yes'], {
       readChat: () => chat,
       choose: () => ({ agent: agentInfo('claude')!, source: 'flag' }),
-      agentText: async (_a, p) => ((prompt = p), 'feat: Version badge, service update.\n\nA long body the agent was told not to write.'),
+      agentText: async (_a, p, _c, opts) => ((prompt = p), (model = opts?.model), 'feat: Version badge, service update.\n\nA long body the agent was told not to write.'),
     }),
   );
   assert.equal(code, 0);
+  assert.equal(model, 'haiku', 'a small model writes the message');
   assert.match(prompt, /add a new repo action called pf repo commit/);
   assert.match(prompt, /\?\? c\.txt/);
   assert.match(prompt, /<git_diff>[\s\S]*\+a2[\s\S]*\+b2[\s\S]*new file: c\.txt\nc\n[\s\S]*<\/git_diff>/, 'the diff and the new file reach the agent');

@@ -1,0 +1,25 @@
+{
+  "summary": "A scratch repo to try things in: a small TypeScript CLI, a tested library and a pf command to grow from, never published",
+  "dir": "{{name}}",
+  "params": {
+    "name": {
+      "prompt": "Scratch name",
+      "help": "the folder and the package name; lowercase letters, digits and dashes",
+      "pattern": "[a-z0-9][a-z0-9-]*"
+    },
+    "summary": {
+      "prompt": "One-line summary",
+      "default": "Scratch repo {{name}}"
+    }
+  },
+  "rename": {
+    "_package.json": "package.json",
+    "_gitignore": ".gitignore"
+  },
+  "next": [
+    "pnpm install",
+    "pf hello          (the sample command; pf r runs it in watch mode)",
+    "pnpm test",
+    "pf a              (ask the agent to build on it: it follows AGENTS.md)"
+  ]
+}
