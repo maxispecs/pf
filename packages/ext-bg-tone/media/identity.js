@@ -187,7 +187,54 @@
 		}
 		updateAgentTime();
 		root.replaceChildren(...children);
+		fitCard();
 	}
+
+	/** Below this many characters of the name (four letters and the ellipsis) the buttons get smaller. */
+	const NAME_MIN_CHARS = 5;
+
+	/** The width the name column wants: a few letters of the name and the whole version line. */
+	function wantedInfoWidth(name, meta) {
+		let want = 0;
+		const chars = name ? name.textContent.length : 0;
+		if (chars) {
+			want = Math.min(name.scrollWidth, (name.scrollWidth / chars) * NAME_MIN_CHARS);
+		}
+		if (meta && meta.children.length) {
+			const gap = parseFloat(getComputedStyle(meta).columnGap) || 0;
+			let line = gap * (meta.children.length - 1);
+			for (const child of meta.children) {
+				line += child.scrollWidth;
+			}
+			want = Math.max(want, line);
+		}
+		return Math.ceil(want);
+	}
+
+	/**
+	 * Smaller action buttons when the card is too narrow for the name and the version line. Always measured with
+	 * the full-size buttons, so the result does not depend on the previous one.
+	 */
+	function fitCard() {
+		const card = root.querySelector('.card');
+		if (!card) {
+			return;
+		}
+		card.classList.remove('compact');
+		const info = card.querySelector('.info');
+		if (!info || !card.querySelector('.actions-inline')) {
+			return;
+		}
+		if (info.clientWidth < wantedInfoWidth(card.querySelector('.name'), card.querySelector('.meta'))) {
+			card.classList.add('compact');
+		}
+	}
+
+	let fitFrame = 0;
+	new ResizeObserver(() => {
+		cancelAnimationFrame(fitFrame);
+		fitFrame = requestAnimationFrame(fitCard);
+	}).observe(document.body);
 
 	let agentTimes = [];
 

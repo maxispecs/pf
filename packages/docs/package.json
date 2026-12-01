@@ -1,6 +1,6 @@
 {
   "name": "@pulpfixer/docs",
-  "version": "2.44.0",
+  "version": "2.45.0",
   "private": true,
   "description": "pf documentation site (Nextra). Private: never published.",
   "license": "MIT",

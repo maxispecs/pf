@@ -49,6 +49,7 @@ body.logo-drop .logo { outline: 2px dashed var(--vscode-focusBorder); outline-of
 	font-size: 0.9em;
 	color: var(--vscode-descriptionForeground);
 	white-space: nowrap;
+	overflow: hidden;
 }
 .version { overflow: hidden; text-overflow: ellipsis; }
 .stack-badge {
@@ -132,6 +133,10 @@ body.logo-drop .logo { outline: 2px dashed var(--vscode-focusBorder); outline-of
 .act .codicon { font-size: 16px; }
 /* Beside the name: the name gives way (ellipsis), the buttons keep their size. */
 .actions-inline { flex: none; flex-wrap: nowrap; margin-top: 0; }
+/* Narrow view (set by identity.js when the name or the version line would not fit): smaller buttons. */
+.card.compact .actions-inline { gap: 0; }
+.card.compact .act { width: 18px; height: 18px; border-radius: 4px; }
+.card.compact .act .codicon { font-size: 14px; }
 .act-edit { opacity: 0.55; }
 .act-edit:hover, .act-edit:focus-visible { opacity: 1; }
 .actions-hint { font-size: 0.9em; color: var(--vscode-descriptionForeground); }

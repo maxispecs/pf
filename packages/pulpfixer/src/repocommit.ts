@@ -43,6 +43,12 @@ export function changedPaths(s: SplitStatus): string[] {
   return [...new Set([...s.staged, ...s.unstaged, ...s.untracked].map((e) => e.path))];
 }
 
+/** Every distinct changed path with whether it is new (untracked or added). */
+export function changedFiles(s: SplitStatus): ChangedFile[] {
+  const added = new Set([...s.untracked, ...s.staged.filter((e) => e.code[0] === 'A')].map((e) => e.path));
+  return changedPaths(s).map((p) => ({ path: p, added: added.has(p) }));
+}
+
 const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
 
 /** Files whose content never goes to the agent: secrets and keys, and generated or noisy files that say nothing about intent. */
@@ -225,6 +231,107 @@ export function mechanicalMessage(chat: Pick<Chat, 'requests' | 'answer'>): Comm
   const sentence = first.split(/(?<=[.!?])\s+/)[0] ?? first;
   const subject = fitSubject(sentence.replace(/[.!?\s]+$/, ''), FALLBACK_SUBJECT_MAX);
   return subject ? { subject, body: '' } : null;
+}
+
+export interface ChangedFile {
+  path: string;
+  /** Untracked or added: a new file names a new thing, so it gets a label of its own. */
+  added: boolean;
+}
+
+/** Files that only carry versions or locks: they say nothing about what was done. */
+const BOOKKEEPING = /(^|\/)(package\.json|versions\.json|composer\.json|pyproject\.toml|Cargo\.toml|CHANGELOG\.md)$/i;
+const DOCS = /(^|\/)(docs?|content)\/|\.(md|mdx|rst)$/i;
+const TESTS = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[a-z]+$/i;
+/** Folders whose children are the areas of a repo (`packages/plugin-system` is the area `system`). */
+const WORKSPACE_DIRS = new Set(['packages', 'apps', 'services', 'libs', 'modules', 'plugins', 'crates']);
+const AREA_PREFIX = /^(plugin|ext|db|skill|template|preset|pkg|lib|app)-/;
+/** Path parts that name no feature. */
+const GENERIC = new Set(['src', 'lib', 'app', 'assets', 'commands', 'scripts', 'index', 'main', 'mod', 'utils', 'util', 'helpers', 'extension', 'components', 'public', 'cli', 'bin', 'types', 'config', 'tests', 'test']);
+
+/** `windowLog` / `window-log` / `window_log` -> `window log`. */
+const words = (s: string): string =>
+  s
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[-_.]+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+const stem = (file: string): string =>
+  file
+    .replace(/\.(test|spec)(?=\.)/i, '')
+    .replace(/\.[^.]+$/, '')
+    .replace(/@\dx$/, '');
+
+/** The area a path belongs to: the workspace package, else the top folder, else the root file. */
+function areaOf(p: string): string {
+  const parts = p.split('/');
+  if (parts.length > 2 && WORKSPACE_DIRS.has(parts[0]!)) return words(parts[1]!.replace(AREA_PREFIX, ''));
+  return words(parts.length > 1 ? parts[0]! : stem(parts[0]!));
+}
+
+/** What a new file adds: its name, led by its folder when that folder names something (`switcher/activity.ts` -> `switcher activity`). */
+function newFileLabel(p: string): string | null {
+  const parts = p.split('/');
+  const name = words(stem(parts.at(-1)!));
+  const parent = parts.length > 1 ? words(parts.at(-2)!) : '';
+  const named = (w: string) => w && !GENERIC.has(w) && !WORKSPACE_DIRS.has(w);
+  if (named(name)) return named(parent) && !name.includes(parent) ? `${parent} ${name}` : name;
+  return named(parent) ? parent : null;
+}
+
+/** The word most of an area's paths share (`switcher.swift`, `commands/switcher.ts`), else the area itself. */
+function modifiedLabel(area: string, paths: string[]): string {
+  const counts = new Map<string, number>();
+  for (const p of paths) {
+    const all = p.split('/');
+    const parts = all.slice(all.length > 2 && WORKSPACE_DIRS.has(all[0]!) ? 2 : all.length > 1 ? 1 : 0);
+    const tokens = new Set([...parts.slice(0, -1), stem(parts.at(-1)!)].map(words).filter((w) => w && !GENERIC.has(w) && !WORKSPACE_DIRS.has(w) && w !== area));
+    for (const t of tokens) counts.set(t, (counts.get(t) ?? 0) + 1);
+  }
+  const top = [...counts].sort((a, b) => b[1] - a[1])[0];
+  if (GENERIC.has(area)) return top ? top[0] : area;
+  return top && top[1] >= 2 ? `${area} ${top[0]}` : area;
+}
+
+const LABELS_MAX = 60;
+
+/**
+ * A brief line of labels made from the changed files alone (`switcher activity, window log, docs`), for when no agent
+ * answered: one label per new file, one per area that only changed, then `docs`. Version and lock files count only
+ * when nothing else changed. Null when there is nothing to name.
+ */
+export function labelsFromFiles(files: ChangedFile[]): CommitMessage | null {
+  const real = files.filter((f) => !BOOKKEEPING.test(f.path) && !hidesContent(f.path));
+  if (!real.length) return files.length ? { subject: 'versions', body: '' } : null;
+  const code = real.filter((f) => !DOCS.test(f.path));
+  const nonTest = code.filter((f) => !TESTS.test(f.path));
+  const used = nonTest.length ? nonTest : code;
+  const labels: string[] = [];
+  const add = (l: string | null) => {
+    if (l && !labels.some((x) => x === l || x.includes(l))) labels.push(l);
+  };
+  const covered = new Set<string>();
+  const byFolder = new Map<string, string[]>();
+  for (const f of used.filter((x) => x.added)) {
+    const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
+    byFolder.set(dir, [...(byFolder.get(dir) ?? []), f.path]);
+  }
+  for (const [dir, paths] of byFolder) {
+    const folder = words(dir.split('/').at(-1) ?? '');
+    const named = folder && !GENERIC.has(folder) && !WORKSPACE_DIRS.has(folder);
+    const group = paths.length > 1 && named ? [folder] : paths.map(newFileLabel);
+    for (const l of group) add(l);
+    if (group.some(Boolean)) for (const p of paths) covered.add(areaOf(p));
+  }
+  const byArea = new Map<string, string[]>();
+  for (const f of used.filter((x) => !x.added)) {
+    const a = areaOf(f.path);
+    if (!covered.has(a)) byArea.set(a, [...(byArea.get(a) ?? []), f.path]);
+  }
+  for (const [area, paths] of byArea) add(modifiedLabel(area, paths));
+  if (real.some((f) => DOCS.test(f.path))) add('docs');
+  return labels.length ? { subject: fitSubject(labels.join(', '), LABELS_MAX), body: '' } : null;
 }
 
 /** `git commit` arguments for a message: the subject and the body as two `-m` paragraphs. */

@@ -9,15 +9,17 @@ import { pick } from '@pulpfixer/kit/ui/picker';
 import { ask } from '@pulpfixer/kit/ui/prompt';
 import { badgeLabel, h2, termLine, ul } from '@pulpfixer/kit/ui/text';
 import { interactive, takeFlag, takeOption } from '@pulpfixer/kit/util';
-import { agentText } from '../agent/oneshot.js';
+import { agentText, isLoginFailure, LOGIN_COMMANDS } from '../agent/oneshot.js';
 import { resolveAgent, type AgentChoice } from '../agent/agents.js';
 import {
   buildCommitPrompt,
   buildDiffExcerpt,
+  changedFiles,
   changedPaths,
   commitArgs,
   fitSubject,
   hidesContent,
+  labelsFromFiles,
   mechanicalMessage,
   parseAgentMessage,
   splitStatus,
@@ -30,8 +32,9 @@ import {
  * `pf repo commit` (shortcut `pf g`): commit everything uncommitted (staged, unstaged and untracked). The coding
  * agent writes a short message that says what the changed files do, from the git status, the diff stat and an
  * excerpt of the diff (the most recent Cursor chat of the repo is added as context when there is one). Without
- * an agent (or with `--no-agent`), or when it gives nothing, the message is made from the chat's first request
- * and last answer. It always shows the files and the message and asks first (`--yes` without a terminal). Never pushes.
+ * an agent (or with `--no-agent`), or when it gives nothing (the warning says why), the message is a line of labels
+ * made from the changed files, else the chat's first request. It always shows the files and the message and asks
+ * first (`--yes` without a terminal). Never pushes.
  */
 
 export const REPO_COMMIT_USAGE =
@@ -139,10 +142,15 @@ async function messageFromAgent(
   const diff = buildDiffExcerpt(readDiff(root), readUntracked(root, opts.untracked));
   const prompt = buildCommitPrompt({ chat, status: opts.status, stat: stat.ok ? stat.stdout : '', diff });
   process.stderr.write(`${c.dim(`asking ${choice.agent.label} to describe the changes...`)}\n`);
-  const reply = await (deps.agentText ?? agentText)(choice.agent, prompt, root);
+  let reason = '';
+  const reply = await (deps.agentText ?? agentText)(choice.agent, prompt, root, { onError: (r) => (reason = r) });
   const parsed = reply ? parseAgentMessage(reply) : null;
   if (!parsed) {
-    process.stderr.write(`${badgeLabel('warning', c)} ${choice.agent.label} gave no usable message${chat ? ", using the chat's first request instead" : ''}\n`);
+    const why = reason ? `: ${reason}` : '';
+    process.stderr.write(`${badgeLabel('warning', c)} ${choice.agent.label} gave no usable message${why}\n`);
+    if (isLoginFailure(reason)) {
+      process.stderr.write(`  ${c.dim('sign in with')} ${termLine(LOGIN_COMMANDS[choice.agent.id], c)} ${c.dim('or pick another agent with')} ${termLine('--agent <name>', c)}\n`);
+    }
     return null;
   }
   // One brief line of labels ("version badge, service update"): no conventional-commit prefix, no body, even if the agent added them.
@@ -185,6 +193,10 @@ export async function runRepoCommit(ctx: Context, args: string[], deps: CommitDe
     if (!noAgent) {
       const short = git(root, 'status', '--short', '-uall').stdout;
       msg = await messageFromAgent(ctx, root, chat, { agentFlag, status: short, untracked: status.untracked.map((e) => e.path) }, deps);
+    }
+    if (!msg) {
+      msg = labelsFromFiles(changedFiles(status));
+      if (msg && !noAgent) process.stderr.write(`${c.dim('using labels made from the changed files instead')}\n`);
     }
     if (!msg && chat) msg = mechanicalMessage(chat);
     if (!msg) {

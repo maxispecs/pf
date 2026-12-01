@@ -1,9 +1,12 @@
 {
   "stack": {
-    "version": "3.93",
+    "version": "3.95",
     "since": "2026-12-01"
   },
   "categories": {
+    "sdk": {
+      "color": "#f0883e"
+    },
     "plugins": {
       "color": "#5cb85c"
     },
@@ -43,13 +46,13 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.44",
+      "version": "2.45",
       "since": "2026-12-01",
       "type": "node",
       "featured": "promoted"
     },
     "packages/ext-bg-tone": {
-      "version": "2.18",
+      "version": "2.19",
       "since": "2026-12-01",
       "type": "node",
       "category": "cursor",
@@ -58,7 +61,8 @@
     "packages/kit": {
       "version": "6.20",
       "since": "2026-11-30",
-      "type": "node"
+      "type": "node",
+      "category": "sdk"
     },
     "packages/plugin-aws": {
       "version": "6.1",
@@ -82,13 +86,15 @@
       "version": "1.7",
       "since": "2026-11-28",
       "type": "node",
-      "category": "db"
+      "category": "db",
+      "featured": "regular"
     },
     "packages/plugin-io": {
       "version": "1.2",
       "since": "2026-11-28",
       "type": "node",
-      "category": "io"
+      "category": "io",
+      "featured": "regular"
     },
     "packages/plugin-pdf": {
       "version": "1.0",
@@ -100,7 +106,8 @@
       "version": "1.13",
       "since": "2026-12-01",
       "type": "node",
-      "category": "system"
+      "category": "system",
+      "featured": "regular"
     },
     "packages/plugin-yubikey": {
       "version": "1.1",
@@ -121,7 +128,7 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "7.35",
+      "version": "7.36",
       "since": "2026-12-01",
       "type": "node",
       "featured": "main"
@@ -149,24 +156,25 @@
       "version": "1.0",
       "since": "2026-11-20",
       "type": "node",
-      "category": "io"
+      "category": "sdk"
     },
     "packages/template-pipe-package": {
       "version": "1.2",
       "since": "2026-11-28",
       "type": "node",
-      "category": "io"
+      "category": "sdk"
     },
     "packages/template-query-package": {
       "version": "1.2",
       "since": "2026-11-28",
       "type": "node",
-      "category": "db"
+      "category": "sdk"
     },
     "workbench": {
       "version": "0.2",
       "since": "2026-11-20",
-      "type": "node"
+      "type": "node",
+      "category": "sdk"
     }
   }
 }

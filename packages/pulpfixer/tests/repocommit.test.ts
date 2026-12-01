@@ -10,7 +10,7 @@ import { runRepoCommit, messageFromFlag } from '../src/commands/repocommit.js';
 import { listActions } from '../src/commands/actions.js';
 import { SHORTCUTS } from '../src/commands/shortcuts.js';
 import { agentInfo } from '../src/agent/agents.js';
-import { oneshotArgv } from '../src/agent/oneshot.js';
+import { failureReason, isLoginFailure, oneshotArgv } from '../src/agent/oneshot.js';
 import { entriesFor } from '../src/menu.js';
 import {
   buildCommitPrompt,
@@ -18,6 +18,7 @@ import {
   changedPaths,
   commitArgs,
   fitSubject,
+  labelsFromFiles,
   mechanicalMessage,
   parseAgentMessage,
   splitStatus,
@@ -67,6 +68,38 @@ test('mechanicalMessage is one brief line from the first request, with no body',
   const long = mechanicalMessage({ requests: ['in repo identity make the stack version badge slightly less prominent and round the corners'], answer: '' })!;
   assert.ok(long.subject.length <= 50, long.subject);
   assert.equal(mechanicalMessage({ requests: [], answer: 'x' }), null);
+});
+
+test('labelsFromFiles names new files and changed areas in a few words, skipping version files and tests', () => {
+  const m = (path: string, added = false) => ({ path, added });
+  const files = [
+    m('AGENTS.md'),
+    m('package.json'),
+    m('packages/docs/content/plugins/system.mdx'),
+    m('packages/ext-bg-tone/package.json'),
+    m('packages/ext-bg-tone/src/extension.ts'),
+    m('packages/plugin-system/assets/service/switcher.swift'),
+    m('packages/plugin-system/src/commands/switcher.ts'),
+    m('packages/plugin-system/tests/switcher.test.ts'),
+    m('versions.json'),
+    m('packages/ext-bg-tone/src/windowLog.ts', true),
+    m('packages/ext-bg-tone/tests/windowLog.test.ts', true),
+    m('packages/plugin-system/src/switcher/activity.ts', true),
+  ];
+  assert.deepEqual(labelsFromFiles(files), { subject: 'window log, switcher activity, docs', body: '' });
+  assert.equal(labelsFromFiles(files.filter((f) => !f.added))!.subject, 'bg tone, system switcher, docs', 'an area is named by the word its paths share');
+  assert.equal(labelsFromFiles([m('src/service/a.ts', true), m('src/service/b.ts', true), m('assets/icon@2x.png', true)])!.subject, 'service, icon', 'several new files in one folder are that folder');
+  assert.equal(labelsFromFiles([m('versions.json'), m('packages/kit/package.json')])!.subject, 'versions');
+  assert.equal(labelsFromFiles([]), null);
+});
+
+test('failureReason keeps the first line that says something, and isLoginFailure spots a sign-in problem', () => {
+  assert.equal(failureReason('\u001b[31mFailed to authenticate: OAuth session expired\u001b[0m\nmore\n', 1), 'Failed to authenticate: OAuth session expired');
+  assert.equal(failureReason('', 3), 'it exited with code 3');
+  assert.equal(failureReason('', null), 'it was stopped');
+  assert.ok(isLoginFailure('Failed to authenticate: OAuth session expired and could not be refreshed'));
+  assert.ok(isLoginFailure("Error: Authentication required. Please run 'agent login' first"));
+  assert.ok(!isLoginFailure('spawn codex ENOENT'));
 });
 
 test('commitArgs and messageFromFlag make the subject and the body two paragraphs', () => {
@@ -180,17 +213,19 @@ test('pf repo commit --yes commits staged, unstaged and untracked files with the
   assert.equal(git(dir, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort().join(','), 'a.txt,b.txt,c.txt');
 });
 
-test('pf repo commit falls back to the chat when the agent gives nothing, and -m skips the chat', async () => {
+test('pf repo commit falls back to labels from the files when the agent gives nothing, and -m skips the chat', async () => {
   const dir = dirtyRepo();
+  let told = false;
   const code = await withEnv(() =>
     runRepoCommit(buildContext(dir), ['--yes'], {
       readChat: () => chat,
       choose: () => ({ agent: agentInfo('claude')!, source: 'flag' }),
-      agentText: async () => null,
+      agentText: async (_a, _p, _c, opts) => ((told = Boolean(opts?.onError)), opts?.onError?.('Failed to authenticate: OAuth session expired'), null),
     }),
   );
   assert.equal(code, 0);
-  assert.equal(git(dir, 'log', '-1', '--format=%s'), 'add a new repo action called pf repo commit');
+  assert.ok(told, 'the command asks for the failure reason');
+  assert.equal(git(dir, 'log', '-1', '--format=%s'), 'c, b, a', 'the new file first, then the changed ones in git order');
 
   fs.writeFileSync(path.join(dir, 'd.txt'), 'd\n');
   const manual = await withEnv(() =>
@@ -244,8 +279,14 @@ test('pf repo commit has nothing to do on a clean tree, and without a chat or me
   git(clean, 'commit', '-m', 'first');
   assert.equal(await withEnv(() => runRepoCommit(buildContext(clean), ['--yes'])), 0);
 
+  const unnamed = mkRepo({ 'a.txt': 'a\n' });
+  git(unnamed, 'init', '-b', 'main');
+  git(unnamed, 'add', '.');
+  git(unnamed, 'commit', '-m', 'first');
+  fs.mkdirSync(path.join(unnamed, 'src'));
+  fs.writeFileSync(path.join(unnamed, 'src', 'index.ts'), 'export {};\n');
+  assert.equal(await withEnv(() => runRepoCommit(buildContext(unnamed), ['--yes'], { readChat: () => null, choose: noAgent })), 2, 'no label for src/index.ts and no chat');
   const dir = dirtyRepo();
-  assert.equal(await withEnv(() => runRepoCommit(buildContext(dir), ['--yes'], { readChat: () => null, choose: noAgent })), 2);
   assert.equal(await withEnv(() => runRepoCommit(buildContext(dir), ['--chat', 'deadbeef-dead', '--yes'], { readChat: () => null, choose: noAgent })), 1);
   assert.equal(await withEnv(() => runRepoCommit(buildContext(dir), ['--bogus'])), 2);
 });
