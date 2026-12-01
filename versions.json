@@ -1,7 +1,7 @@
 {
   "stack": {
-    "version": "3.90",
-    "since": "2026-11-30"
+    "version": "3.91",
+    "since": "2026-12-01"
   },
   "categories": {
     "plugins": {
@@ -97,8 +97,8 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.11",
-      "since": "2026-11-30",
+      "version": "1.12",
+      "since": "2026-12-01",
       "type": "node",
       "category": "system"
     },
@@ -121,8 +121,8 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "7.33",
-      "since": "2026-11-30",
+      "version": "7.34",
+      "since": "2026-12-01",
       "type": "node",
       "featured": "main"
     },
