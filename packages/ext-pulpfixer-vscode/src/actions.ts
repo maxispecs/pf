@@ -201,10 +201,11 @@ export function commandLine(pf: string, argv: string[], platform: string = proce
 
 /**
  * Actions whose button click must not stop at a prompt: a click is the confirmation, so the button passes the
- * flag that skips pf's own question. (`pf repo commit` shows the files and message, then continues.) The menu
+ * flag that skips pf's own question. (`pf repo commit` shows the files and message, then continues; `pf cycle`
+ * skips both its confirmation and the commit message prompt, using the suggested message.) The menu
  * and the plain command keep asking.
  */
-const BUTTON_FLAGS: Readonly<Record<string, string>> = { 'repo:commit': '--yes' };
+const BUTTON_FLAGS: Readonly<Record<string, string>> = { 'repo:commit': '--yes', cycle: '--yes' };
 
 /** The pf arguments a button click runs: the action's argv plus its non-interactive flag, once. */
 export function buttonArgv(action: Pick<RepoAction, 'id' | 'argv'>): string[] {

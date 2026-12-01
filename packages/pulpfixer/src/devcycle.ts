@@ -244,7 +244,8 @@ export async function runDevCycle(root: string, args: string[] = []): Promise<nu
     for (const l of pending.slice(0, 15)) r.info(l);
     if (pending.length > 15) r.info(`... and ${pending.length - 15} more`);
     const suggested = suggestCommitMessage(pending, bumps.length ? stackVersion(root) : null);
-    let msg = message ?? (await ask('Commit message (empty skips the commit)', { initial: suggested, placeholder: 'what changed' }));
+    // --yes means no prompts at all (the repo identity button passes it): take the suggested message.
+    let msg = message ?? (yes ? suggested : await ask('Commit message (empty skips the commit)', { initial: suggested, placeholder: 'what changed' }));
     if (msg === null && !message) {
       if (process.stdin.isTTY) {
         process.stderr.write(c.dim('cancelled\n'));

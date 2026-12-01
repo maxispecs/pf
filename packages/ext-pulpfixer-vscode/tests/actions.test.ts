@@ -78,6 +78,7 @@ test('commandLine puts pf first and quotes the path to it', () => {
 test('buttonArgv makes the commit button skip pf\'s confirmation, and only that one', () => {
 	assert.deepEqual(buttonArgv({ id: 'repo:commit', argv: ['repo', 'commit'] }), ['repo', 'commit', '--yes']);
 	assert.deepEqual(buttonArgv({ id: 'repo:commit', argv: ['repo', 'commit', '--yes'] }), ['repo', 'commit', '--yes']);
+	assert.deepEqual(buttonArgv({ id: 'cycle', argv: ['cycle'] }), ['cycle', '--yes']);
 	assert.deepEqual(buttonArgv({ id: 'git:push', argv: ['git', 'push'] }), ['git', 'push']);
 });
 

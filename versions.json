@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "3.98",
+    "version": "3.100",
     "since": "2026-12-01"
   },
   "categories": {
@@ -46,13 +46,13 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.48",
+      "version": "2.49",
       "since": "2026-12-01",
       "type": "node",
       "featured": "promoted"
     },
     "packages/ext-pulpfixer-vscode": {
-      "version": "2.20",
+      "version": "2.21",
       "since": "2026-12-01",
       "type": "node",
       "category": "vscode",
@@ -134,7 +134,7 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "7.39",
+      "version": "7.40",
       "since": "2026-12-01",
       "type": "node",
       "featured": "main"
