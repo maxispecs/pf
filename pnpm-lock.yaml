@@ -102,6 +102,12 @@ importers:
         specifier: workspace:*
         version: link:../kit
 
+  packages/plugin-chrome:
+    dependencies:
+      '@pulpfixer/kit':
+        specifier: workspace:*
+        version: link:../kit
+
   packages/plugin-cri:
     dependencies:
       '@pulpfixer/kit':
@@ -165,6 +171,9 @@ importers:
       '@pulpfixer/plugin-aws':
         specifier: workspace:*
         version: link:../plugin-aws
+      '@pulpfixer/plugin-chrome':
+        specifier: workspace:*
+        version: link:../plugin-chrome
       '@pulpfixer/plugin-cri':
         specifier: workspace:*
         version: link:../plugin-cri

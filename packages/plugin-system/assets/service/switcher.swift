@@ -2,9 +2,11 @@
 // Cursor windows (what `pf switcher list --json` prints), each with its project logo and tone color, plus the
 // folders from Cursor's history, which it opens in a new window.
 //
-// Three categories, shown as small pills under the search field: Active (the open windows, the default each time the
-// panel opens), Recent (folders from Cursor's history with no window, last used first) and Notes (notes of the
-// Obsidian vaults the suite set up: pinned in pf, in Obsidian's Bookmarks, or last open; absent without a vault).
+// Up to four categories, shown as small pills under the search field: Active (the open windows, the default each time
+// the panel opens), Recent (folders from Cursor's history with no window, last used first), Notes (notes of the
+// Obsidian vaults the suite set up: pinned in pf, in Obsidian's Bookmarks, or last open; absent without a vault) and
+// Chrome (the Google Chrome windows, one row each; absent unless `pf suite enable chrome` turned it on, and a search
+// then also finds Chrome tabs by title or site and switches to that tab).
 // Left and right arrows switch between them while the search field is empty. Pinned notes also lead the Active list
 // before anything is typed, and a search finds any note of those vaults by name, so it can be pinned (Cmd+P).
 //
@@ -12,8 +14,10 @@
 // close, Cmd+1...9 to jump, Cmd+P on a note to pin or unpin it.
 // No logic about repos or vaults lives here: pf gathers the data and keeps the order. The only commands this
 // module runs are `pf switcher list --json`, `pf switcher notes --json`, `pf switcher notes find --json <text>`, `cursor <folder>` (or `open -a Cursor <folder>`),
-// `pf switcher record <folder>`, `pf switcher notes pin|unpin <absolute note path>` and `open <obsidian://open link>`, all
-// without a shell. A folder or note path must be an absolute path that pf itself printed, and a link must be one pf built.
+// `pf switcher record <folder>`, `pf switcher notes pin|unpin <absolute note path>`, `open <obsidian://open link>` and,
+// with the Chrome category on, `pf chrome windows --json` and `pf chrome focus <window id> [--tab <tab id>]`, all
+// without a shell. A folder or note path must be an absolute path that pf itself printed, a link must be one pf built,
+// and a Chrome id must be the digits pf printed. Chrome itself is only ever asked by `pf chrome` (AppleScript).
 
 import AppKit
 import Carbon
@@ -80,16 +84,61 @@ struct NoteList: Decodable {
 
 let supportedNotesSchema = 1
 
+/// One tab of `pf chrome windows --json`. pf keeps the site only, never the full URL; an incognito tab has no title.
+struct ChromeTab: Decodable {
+    let id: String
+    let title: String
+    let host: String
+}
+
+struct ChromeWindow: Decodable {
+    let id: String
+    /// 1 = the frontmost Chrome window
+    let index: Int
+    let incognito: Bool
+    let tabCount: Int
+    let activeTab: ChromeTab?
+    let tabs: [ChromeTab]
+}
+
+struct ChromeList: Decodable {
+    let schema: Int
+    let running: Bool
+    let windows: [ChromeWindow]
+}
+
+let supportedChromeSchema = 1
+
+/// A Chrome id is the digits pf printed: nothing else is ever put on a command line.
+func isChromeId(_ s: String) -> Bool {
+    !s.isEmpty && s.count <= 15 && s.allSatisfy { $0.isASCII && $0.isNumber }
+}
+
+let chromeBlue = NSColor(srgbRed: 0.26, green: 0.52, blue: 0.96, alpha: 1)
+
+/// The Chrome app's own icon, found by its bundle id; a globe when Chrome cannot be found.
+let chromeIcon: NSImage = {
+    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") {
+        return NSWorkspace.shared.icon(forFile: url.path)
+    }
+    if #available(macOS 11.0, *), let globe = NSImage(systemSymbolName: "globe", accessibilityDescription: nil) { return globe }
+    return NSImage(size: NSSize(width: 32, height: 32))
+}()
+
 /// What a row of the panel stands for.
 enum Row {
     case window(WindowItem)
     case note(NoteItem)
+    case chrome(ChromeWindow)
+    case tab(ChromeWindow, ChromeTab)
 
     /// Stable across refreshes, to keep the selection.
     var id: String {
         switch self {
         case .window(let w): return "w:" + w.path
         case .note(let n): return "n:" + n.url
+        case .chrome(let w): return "c:" + w.id
+        case .tab(let w, let t): return "t:" + w.id + ":" + t.id
         }
     }
 
@@ -97,6 +146,7 @@ enum Row {
         switch self {
         case .window(let w): return color(hex: w.color)
         case .note(let n): return vaultColor(n.vault)
+        case .chrome(let w), .tab(let w, _): return w.incognito ? NSColor.systemGray : chromeBlue
         }
     }
 }
@@ -318,16 +368,90 @@ final class NoteCell: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 }
 
+/// A Chrome window (its visible tab and how many tabs it has) or one tab found by a search.
+final class ChromeCell: NSView {
+    init(window: ChromeWindow, tab: ChromeTab?, index: Int) {
+        super.init(frame: .zero)
+        let icon = NSImageView()
+        icon.image = chromeIcon
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.alphaValue = window.incognito ? 0.55 : 1
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        // a window shows its visible tab, a search result shows the tab that matched
+        let shownTab = tab ?? window.activeTab
+        var heading = shownTab?.title ?? ""
+        if window.incognito { heading = "Incognito window" }
+        else if heading.isEmpty { heading = "Untitled" }
+        let title = NSMutableAttributedString(
+            string: heading,
+            attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        if let host = shownTab?.host, !host.isEmpty, !window.incognito {
+            title.append(NSAttributedString(
+                string: "   " + host,
+                attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor]))
+        }
+        let name = NSTextField(labelWithAttributedString: title)
+        name.lineBreakMode = .byTruncatingTail
+        name.translatesAutoresizingMaskIntoConstraints = false
+
+        let small = NSFont.systemFont(ofSize: 11.5)
+        let tabs = window.tabCount == 1 ? "1 tab" : "\(window.tabCount) tabs"
+        let how = NSMutableAttributedString()
+        if let tab = tab {
+            let active = window.activeTab?.id == tab.id
+            how.append(NSAttributedString(
+                string: active ? "\u{25CF} visible tab" : "\u{25CB} tab",
+                attributes: [.font: small, .foregroundColor: active ? NSColor.systemBlue : NSColor.secondaryLabelColor]))
+            how.append(NSAttributedString(string: "  \u{00B7}  window \(window.index) of Chrome  \u{00B7}  \(tabs)", attributes: [.font: small, .foregroundColor: NSColor.tertiaryLabelColor]))
+        } else {
+            how.append(NSAttributedString(
+                string: window.incognito ? "\u{25CF} incognito" : "\u{25CB} Chrome window \(window.index)",
+                attributes: [.font: small, .foregroundColor: window.incognito ? NSColor.secondaryLabelColor : NSColor.tertiaryLabelColor]))
+            how.append(NSAttributedString(string: "  \u{00B7}  \(tabs)", attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
+        }
+        let sub = NSTextField(labelWithAttributedString: how)
+        sub.lineBreakMode = .byTruncatingTail
+        sub.translatesAutoresizingMaskIntoConstraints = false
+
+        let key = NSTextField(labelWithString: index < 9 ? "\u{2318}\(index + 1)" : "")
+        key.font = NSFont.systemFont(ofSize: 11)
+        key.textColor = .tertiaryLabelColor
+        key.alignment = .right
+        key.translatesAutoresizingMaskIntoConstraints = false
+
+        for v in [icon, name, sub, key] { addSubview(v) }
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 32),
+            icon.heightAnchor.constraint(equalToConstant: 32),
+            key.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
+            key.centerYAnchor.constraint(equalTo: centerYAnchor),
+            key.widthAnchor.constraint(equalToConstant: 72),
+            name.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
+            name.trailingAnchor.constraint(equalTo: key.leadingAnchor, constant: -8),
+            name.bottomAnchor.constraint(equalTo: centerYAnchor, constant: 1),
+            sub.leadingAnchor.constraint(equalTo: name.leadingAnchor),
+            sub.trailingAnchor.constraint(equalTo: name.trailingAnchor),
+            sub.topAnchor.constraint(equalTo: centerYAnchor, constant: 2),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+}
+
 // MARK: - Categories
 
 enum Category {
-    case active, recent, notes
+    case active, recent, notes, chrome
 
     var title: String {
         switch self {
         case .active: return "Active"
         case .recent: return "Recent"
         case .notes: return "Notes"
+        case .chrome: return "Chrome"
         }
     }
 }
@@ -397,6 +521,13 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     var notes: [NoteItem] = []
     var noteVaults: [NoteVault] = []
     var shown: [Row] = []
+    /// the Chrome windows (`pf chrome windows --json`); only asked for when `pf suite enable chrome` turned the category on
+    let chromeEnabled: Bool
+    var chromeWindows: [ChromeWindow] = []
+    var loadingChrome = false
+    /// what the Chrome category says while it has no rows (loading, Chrome not running, or why Chrome could not be read)
+    var chromeMessage = "Loading Chrome windows..."
+    let maxChromeTabs = 40
     var message = "Loading Cursor windows..."
     var query = ""
     var category: Category = .active
@@ -415,6 +546,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     let activePill = PillView()
     let recentPill = PillView()
     let notesPill = PillView()
+    let chromePill = PillView()
     let status = NSTextField(labelWithString: "")
     let table = NSTableView()
     let scroll = NSScrollView()
@@ -422,8 +554,9 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     let width: CGFloat = 580
     let headerHeight: CGFloat = 86
 
-    init(config: ServiceConfig) {
+    init(config: ServiceConfig, chrome: Bool) {
         self.config = config
+        self.chromeEnabled = chrome
         panel = SwitcherPanel(
             contentRect: NSRect(x: 0, y: 0, width: width, height: headerHeight + rowHeight),
             styleMask: [.borderless], backing: .buffered, defer: false)
@@ -456,7 +589,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = NSFont.systemFont(ofSize: 21, weight: .light)
-        field.placeholderString = "Switch Cursor window, open a folder or a note..."
+        field.placeholderString = placeholder()
         field.delegate = self
         field.translatesAutoresizingMaskIntoConstraints = false
 
@@ -492,26 +625,29 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         recentPill.translatesAutoresizingMaskIntoConstraints = false
         notesPill.translatesAutoresizingMaskIntoConstraints = false
         notesPill.isHidden = true
+        chromePill.translatesAutoresizingMaskIntoConstraints = false
+        chromePill.isHidden = !chromeEnabled
+        // a stack, so a category that is absent leaves no gap
+        let pills = NSStackView(views: [activePill, recentPill, notesPill, chromePill])
+        pills.orientation = .horizontal
+        pills.spacing = 4
+        pills.translatesAutoresizingMaskIntoConstraints = false
         let hint = NSTextField(labelWithString: "\u{2190} \u{2192}")
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.textColor = .tertiaryLabelColor
         hint.translatesAutoresizingMaskIntoConstraints = false
 
-        for v in [field, activePill, recentPill, notesPill, hint, rule, scroll, status] { blur.addSubview(v) }
+        for v in [field, pills, hint, rule, scroll, status] { blur.addSubview(v) }
         NSLayoutConstraint.activate([
             field.topAnchor.constraint(equalTo: blur.topAnchor, constant: 16),
             field.leadingAnchor.constraint(equalTo: blur.leadingAnchor, constant: 24),
             field.trailingAnchor.constraint(equalTo: blur.trailingAnchor, constant: -24),
             field.heightAnchor.constraint(equalToConstant: 30),
-            activePill.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 6),
-            activePill.leadingAnchor.constraint(equalTo: blur.leadingAnchor, constant: 18),
-            recentPill.leadingAnchor.constraint(equalTo: activePill.trailingAnchor, constant: 4),
-            recentPill.centerYAnchor.constraint(equalTo: activePill.centerYAnchor),
-            notesPill.leadingAnchor.constraint(equalTo: recentPill.trailingAnchor, constant: 4),
-            notesPill.centerYAnchor.constraint(equalTo: activePill.centerYAnchor),
+            pills.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 6),
+            pills.leadingAnchor.constraint(equalTo: blur.leadingAnchor, constant: 18),
             hint.trailingAnchor.constraint(equalTo: blur.trailingAnchor, constant: -24),
-            hint.centerYAnchor.constraint(equalTo: activePill.centerYAnchor),
-            rule.topAnchor.constraint(equalTo: activePill.bottomAnchor, constant: 8),
+            hint.centerYAnchor.constraint(equalTo: pills.centerYAnchor),
+            rule.topAnchor.constraint(equalTo: pills.bottomAnchor, constant: 8),
             rule.leadingAnchor.constraint(equalTo: blur.leadingAnchor),
             rule.trailingAnchor.constraint(equalTo: blur.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: 2),
@@ -591,6 +727,55 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
             }
         }
         refreshNotes()
+        refreshChrome()
+    }
+
+    /// Chrome has its own command and is asked only when the category is on. The first call makes macOS ask whether this
+    /// app may control Chrome; a refusal (or Chrome missing) shows up as the category's message, never as an error dialog.
+    func refreshChrome() {
+        guard chromeEnabled, !loadingChrome else { return }
+        loadingChrome = true
+        let argv = config.pf + ["chrome", "windows", "--json"]
+        let path = config.path
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = run(argv, path: path)
+            let list = data.flatMap { try? JSONDecoder().decode(ChromeList.self, from: $0) }
+            DispatchQueue.main.async {
+                self.loadingChrome = false
+                if let list = list, list.schema == supportedChromeSchema {
+                    self.chromeWindows = list.windows
+                    self.chromeMessage = !list.running ? "Google Chrome is not running" : (list.windows.isEmpty ? "Google Chrome has no windows open" : "")
+                } else {
+                    self.chromeWindows = []
+                    self.chromeMessage = list == nil
+                        ? "Could not read Chrome: allow pulpfixer in System Settings > Privacy & Security > Automation"
+                        : "Update pf: this helper is older than pf"
+                }
+                self.applyFilterKeepingSelection()
+            }
+        }
+    }
+
+    func placeholder() -> String {
+        chromeEnabled ? "Switch Cursor window, open a folder, a note or a Chrome tab..." : "Switch Cursor window, open a folder or a note..."
+    }
+
+    /// Every word of the search must be in the tab's title or site (incognito tabs have neither, so they never match).
+    func matches(_ tab: ChromeTab, _ query: String) -> Bool {
+        let hay = (tab.title + " " + tab.host).lowercased()
+        return query.lowercased().split(separator: " ").allSatisfy { hay.contains($0) }
+    }
+
+    /// The Chrome tabs a search finds, window by window (frontmost first), at most `maxChromeTabs`.
+    func searchedTabs() -> [Row] {
+        var rows: [Row] = []
+        for w in chromeWindows where !w.incognito {
+            for t in w.tabs where matches(t, query) {
+                rows.append(Row.tab(w, t))
+                if rows.count >= maxChromeTabs { return rows }
+            }
+        }
+        return rows
     }
 
     /// The notes come from their own command: an older pf does not have it, and the Notes category is then simply absent.
@@ -694,6 +879,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         query = field.stringValue.trimmingCharacters(in: .whitespaces)
         // Notes only exist when the suite set up a vault
         if category == .notes && noteVaults.isEmpty { category = .active }
+        if category == .chrome && !chromeEnabled { category = .active }
         // with nothing typed: the selected category, Active (open windows), Recent (history folders with no window) or
         // Notes (pinned first), all already in pf's order. Typing searches all of them, open windows first, so a folder
         // that is not open yet can be opened in a new window
@@ -704,21 +890,28 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
                 shown = notes.filter { $0.pinned }.prefix(maxPinnedOnTop).map { Row.note($0) } + all.filter { $0.isOpen }.map { Row.window($0) }
             case .recent: shown = all.filter { !$0.isOpen }.map { Row.window($0) }
             case .notes: shown = notes.map { Row.note($0) }
+            case .chrome: shown = chromeWindows.map { Row.chrome($0) }
             }
         } else {
-            shown = all.filter { matches($0, query) }.map { Row.window($0) } + searchedNotes().map { Row.note($0) }
+            shown = all.filter { matches($0, query) }.map { Row.window($0) } + searchedNotes().map { Row.note($0) } + searchedTabs()
         }
         updatePills()
         table.reloadData()
         var empty = ""
         if shown.isEmpty {
-            if all.isEmpty && notes.isEmpty && category != .notes { empty = message }
-            else if !query.isEmpty { empty = noteVaults.isEmpty ? "No window or recent folder matches" : "No window, folder or note matches" }
+            if all.isEmpty && notes.isEmpty && chromeWindows.isEmpty && category != .notes && category != .chrome { empty = message }
+            else if !query.isEmpty {
+                var kinds = ["window", "folder"]
+                if !noteVaults.isEmpty { kinds.append("note") }
+                if chromeEnabled { kinds.append("tab") }
+                empty = kinds.count == 2 ? "No window or recent folder matches" : "No " + kinds.dropLast().joined(separator: ", ") + " or " + kinds[kinds.count - 1] + " matches"
+            }
             else {
                 switch category {
                 case .active: empty = "No Cursor windows are open"
                 case .recent: empty = "No other recent folders"
                 case .notes: empty = "No notes yet: bookmark one in Obsidian or pin it with \u{2318}P"
+                case .chrome: empty = chromeMessage
                 }
             }
         }
@@ -739,8 +932,13 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         }
     }
 
-    /// The categories this machine has: Notes only with a vault the suite set up.
-    var categories: [Category] { noteVaults.isEmpty ? [.active, .recent] : [.active, .recent, .notes] }
+    /// The categories this machine has: Notes only with a vault the suite set up, Chrome only when the suite turned it on.
+    var categories: [Category] {
+        var list: [Category] = [.active, .recent]
+        if !noteVaults.isEmpty { list.append(.notes) }
+        if chromeEnabled { list.append(.chrome) }
+        return list
+    }
 
     /// Counts in the pills; while searching no category is selected, because the search covers all of them.
     func updatePills() {
@@ -751,9 +949,11 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         recentPill.update("\(Category.recent.title) \(recent)", selected: !searching && category == .recent)
         notesPill.isHidden = noteVaults.isEmpty
         notesPill.update("\(Category.notes.title) \(notes.count)", selected: !searching && category == .notes)
+        chromePill.isHidden = !chromeEnabled
+        chromePill.update("\(Category.chrome.title) \(chromeWindows.count)", selected: !searching && category == .chrome)
     }
 
-    /// Left and right arrows: Active, Recent, Notes, no wrap. Only with nothing typed, so the arrows still move the caret.
+    /// Left and right arrows: Active, Recent, Notes, Chrome (those that exist), no wrap. Only with nothing typed, so the arrows still move the caret.
     func switchCategory(_ delta: Int) -> Bool {
         guard field.stringValue.isEmpty else { return false }
         let list = categories
@@ -781,8 +981,20 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         switch shown[index] {
         case .window(let w): open(w)
         case .note(let n): openNote(n)
+        case .chrome(let w): openChrome(w, tab: nil)
+        case .tab(let w, let t): openChrome(w, tab: t.id)
         }
         return true
+    }
+
+    /// `pf chrome focus <window> [--tab <tab>]`: the ids are the digits pf printed, anything else is dropped.
+    func openChrome(_ window: ChromeWindow, tab: String?) {
+        guard isChromeId(window.id), tab.map(isChromeId) ?? true else { return }
+        panel.orderOut(nil)
+        var argv = config.pf + ["chrome", "focus", window.id]
+        if let tab = tab { argv += ["--tab", tab] }
+        let path = config.path
+        DispatchQueue.global(qos: .userInitiated).async { _ = run(argv, path: path) }
     }
 
     /// pf built the link; nothing else is ever handed to `open`.
@@ -848,6 +1060,8 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         switch shown[row] {
         case .window(let w): return RowCell(item: w, index: row)
         case .note(let n): return NoteCell(item: n, index: row)
+        case .chrome(let w): return ChromeCell(window: w, tab: nil, index: row)
+        case .tab(let w, let t): return ChromeCell(window: w, tab: t, index: row)
         }
     }
 
@@ -900,7 +1114,7 @@ final class SwitcherModule: ServiceModule {
             statusLine = "no hotkey in service.json (pf service install)"
             return statusLine
         }
-        let panel = Switcher(config: config)
+        let panel = Switcher(config: config, chrome: options.chrome ?? false)
         let registered = HotkeyCenter.shared.register(hotkey, owner: id) { panel.toggle() }
         if registered != noErr {
             statusLine = "could not register \(hotkey.text) (another app may use it: pf switcher config set <hotkey>)"

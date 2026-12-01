@@ -1,0 +1,53 @@
+---
+title: Chrome plugin
+---
+
+# Chrome plugin
+
+The built-in `chrome` plugin (`@pulpfixer/plugin-chrome`) lists the windows and tabs of **Google Chrome** and brings one to the front. It is macOS only: pf asks Chrome through AppleScript (`osascript`, JavaScript for Automation). Its main use is the **Chrome category** of the [window switcher](/plugins/system#window-switcher), which `pf suite enable chrome` turns on.
+
+## Commands
+
+```bash
+pf chrome                           # the open Chrome windows, frontmost first: the visible tab, its site and the tab count
+pf chrome windows --json            # the same as JSON (schema 1: running, windows with id, index, incognito, tabCount, activeTab, tabs)
+pf chrome focus 1141579975          # bring a window to the front
+pf chrome focus 1141579975 --tab 1141588764   # make a tab the visible one first, then bring its window forward
+pf chrome focus 1141579975 --dry-run          # say what it would do
+```
+
+Window and tab ids are Chrome's own, digits only; take them from `pf chrome windows --json`. Exit code 2 is a usage error (an id that is not digits), 1 a failure (no such window, Chrome not running, permission refused).
+
+## What it reads
+
+- **Titles and sites, never URLs.** Each tab is a title and a host (`github.com`, `chrome://settings`); the full URL, which can hold a token, never leaves the script's output. A leading `www.` is dropped.
+- **Incognito windows** are listed (so you can switch to one) but with no titles or sites: the row says `Incognito window`.
+- **Chrome is never started.** Listing asks `running()` first; with Chrome closed the list is empty and `running` is `false`.
+- **Fixed scripts.** The two scripts are constant text. An id is passed as an argument and must be digits before pf runs anything.
+
+## Permission
+
+The first time Chrome is asked, macOS shows *"... wants to control Google Chrome"* (Automation). Allow it. Which app is named depends on who runs pf: your terminal (or Cursor) for the commands above, and **pulpfixer** for the switcher panel. If it was refused, allow it in System Settings, Privacy & Security, Automation; the panel's Chrome category says so when it cannot read Chrome. The service app is signed ad hoc by `swiftc`, so macOS can ask again after the service is rebuilt (`pf update` does that when pf ships new sources).
+
+## The switcher's Chrome category
+
+```bash
+pf suite enable chrome              # turn it on (asks first; --yes without a terminal, --dry-run previews)
+```
+
+This records that the feature is on (`~/.pf/sys/suite-state.json`) and rewrites `~/.pf/service/service.json` (`"switcher": { ..., "chrome": true }`) so the panel shows a fourth pill, **Chrome**, next to Active, Recent and Notes. It needs the [pulpfixer service](/plugins/system#the-pulpfixer-service) (`pf suite enable pulpfixer`); without it the feature shows as `partial`. Until the feature is on, the panel never runs `pf chrome` and macOS never asks.
+
+- **Chrome category:** one row per window, frontmost first: the Chrome icon, the visible tab's title and site, and the tab count. Enter (or `cmd+1` to `cmd+9`) brings that window forward.
+- **Search:** typing also searches every tab of every window (each word must be in the title or site, at most 40 results, after the windows, folders and notes). A tab row says whether it is the visible one; Enter makes that tab the visible one and brings its window forward.
+- The panel runs only `pf chrome windows --json` and `pf chrome focus <window> [--tab <tab>]`, never through a shell, and only with the digits pf printed.
+
+There is no `pf suite disable`: to turn the category off remove the `chrome` entry from `~/.pf/sys/suite-state.json` and run `pf service restart`.
+
+## Limits
+
+- **Google Chrome only.** Brave, Arc, Edge and Chromium are not covered. The app name is one constant (`CHROME_APP` in `src/chrome.ts`), so another Chromium browser is a small addition.
+- A window on another Space is brought forward the way your Mission Control setting says.
+- A window with hundreds of tabs makes the list slower (the scripts read every tab's title and URL in one call each).
+- **No agent or MCP tools:** tab titles are user data.
+
+To change it, see `packages/plugin-chrome/src/`: `chrome.ts` (scripts, parsing, `listChrome`, `focusChrome`) and `commands/chrome.ts` (`pf chrome`).

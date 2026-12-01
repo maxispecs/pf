@@ -22,6 +22,8 @@ struct HotkeySpec: Decodable {
 /// What `service.json` may hold for one module. A module reads the fields it knows; a field it does not know is ignored.
 struct ModuleOptions: Decodable {
     let hotkey: HotkeySpec?
+    /// the switcher: show the Chrome category (`pf suite enable chrome` turned it on)
+    let chrome: Bool?
 }
 
 struct ServiceConfig: Decodable {

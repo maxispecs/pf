@@ -126,6 +126,14 @@ export const BUILTIN_FEATURES: SuiteFeature[] = [
     optional: true,
     builtin: 'service',
   },
+  {
+    id: 'chrome',
+    summary: 'Chrome category in the window switcher: your Google Chrome windows, one row each, and a search that finds tabs (macOS)',
+    preset: '',
+    packages: [],
+    optional: true,
+    builtin: 'chrome',
+  },
 ];
 
 export function withBuiltins(suite: Suite): Suite {

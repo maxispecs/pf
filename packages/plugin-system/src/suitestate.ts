@@ -39,6 +39,9 @@ export function readSuiteState(): SuiteState {
   return { features };
 }
 
+/** Was the feature applied here (it has an entry)? For a feature with no places, like `chrome`. */
+export const featureRecorded = (id: string): boolean => readSuiteState().features[id] !== undefined;
+
 /** Remember that a feature was applied (to `target`, when it has places). Returns an error message, or null. */
 export function recordEnabled(id: string, target: string | null, version: string, now: Date = new Date()): string | null {
   const state = readSuiteState();

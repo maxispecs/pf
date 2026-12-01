@@ -103,6 +103,7 @@ export function infoPlist(version: string): string {
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>The window switcher asks Google Chrome for its windows and tabs (pf chrome) so you can switch between them. Only the Chrome category of the switcher does this, and only when it is turned on (pf suite enable chrome).</string>
 </dict>
 </plist>
 `;

@@ -2,6 +2,7 @@ import type { Tool } from '@pulpfixer/kit/agent-tool';
 import type { Command, Entry } from '@pulpfixer/kit/types';
 import type { Context } from '@pulpfixer/kit/context';
 import { awsPlugin } from '@pulpfixer/plugin-aws';
+import { chromePlugin } from '@pulpfixer/plugin-chrome';
 import { criPlugin } from '@pulpfixer/plugin-cri';
 import { csvPlugin } from '@pulpfixer/plugin-csv';
 import { dbPlugin } from '@pulpfixer/plugin-db';
@@ -16,7 +17,7 @@ import { loadedPlugins } from './loader.js';
 import { ownPlugin } from './own.js';
 
 /** Plugins that ship inside pf. A new one is one import and one line here. */
-export const BUILTIN_PLUGINS: Plugin[] = [awsPlugin, criPlugin, yubikeyPlugin, systemPlugin, dbPlugin, ioPlugin, csvPlugin, pdfPlugin, excelPlugin];
+export const BUILTIN_PLUGINS: Plugin[] = [awsPlugin, criPlugin, yubikeyPlugin, systemPlugin, chromePlugin, dbPlugin, ioPlugin, csvPlugin, pdfPlugin, excelPlugin];
 
 /**
  * Built-in plugins, then the ones installed from the registry. The checkout's own pipe or query

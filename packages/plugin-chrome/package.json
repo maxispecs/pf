@@ -1,0 +1,29 @@
+{
+  "name": "@pulpfixer/plugin-chrome",
+  "version": "1.0.0",
+  "description": "pf Chrome plugin: list and focus Google Chrome windows and tabs (pf chrome), the data of the switcher's Chrome category",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@pulpfixer/kit": "workspace:*"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  },
+  "keywords": [
+    "cellars:category=plugins"
+  ]
+}

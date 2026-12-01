@@ -24,6 +24,8 @@ import {
   updateService,
 } from '../src/service/install.js';
 import { featureStatuses, updateSuiteFeatures } from '../src/suite.js';
+import { enableChrome } from '../src/chromefeature.js';
+import { recordEnabled } from '../src/suitestate.js';
 import { BUILTIN_FEATURES, withBuiltins } from '../src/suitefile.js';
 
 const tmp = (name: string): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `pf-${name}-`)));
@@ -314,25 +316,99 @@ test('pf update --check and --dry-run on an installed but outdated service chang
 
 test('pulpfixer is an optional built-in feature added to any suite', () => {
   const suite = withBuiltins({ summary: '', features: [{ id: 'cursor', summary: 'c', preset: 'cursor', packages: [], optional: false }] });
-  assert.deepEqual(suite.features.map((f) => f.id), ['cursor', 'pulpfixer']);
+  assert.deepEqual(suite.features.map((f) => f.id), ['cursor', 'pulpfixer', 'chrome']);
   const feature = suite.features[1]!;
   assert.equal(feature.optional, true);
   assert.equal(feature.builtin, 'service');
   // a suite.json that lists the id itself wins, and nothing is added twice
-  assert.equal(withBuiltins(suite).features.length, 2);
-  assert.equal(BUILTIN_FEATURES.length, 1);
+  assert.equal(withBuiltins(suite).features.length, 3);
+  assert.equal(BUILTIN_FEATURES.length, 2);
+  const chrome = suite.features[2]!;
+  assert.equal(chrome.builtin, 'chrome');
+  assert.equal(chrome.optional, true);
 });
 
 test('featureStatuses reports the service without a preset, and an old helper as partial', async () => {
   await withHome(async () => {
-    const [row] = featureStatuses({ summary: '', features: BUILTIN_FEATURES });
+    const [row] = featureStatuses({ summary: '', features: BUILTIN_FEATURES.filter((f) => f.builtin === 'service') });
     assert.ok(row);
     assert.equal(row.state, process.platform === 'darwin' ? 'off' : 'unavailable');
     if (process.platform === 'darwin') {
       oldSwitcher();
-      const [old] = featureStatuses({ summary: '', features: BUILTIN_FEATURES });
+      const [old] = featureStatuses({ summary: '', features: BUILTIN_FEATURES.filter((f) => f.builtin === 'service') });
       assert.equal(old!.state, 'partial');
       assert.match(old!.detail, /old window switcher/);
     }
+  });
+});
+
+// ---- chrome feature ----
+
+const chromeFeature = BUILTIN_FEATURES.find((f) => f.id === 'chrome')!;
+
+/** Run with PF_CHROME_APP pointing at `app` (or at nothing). */
+async function withChromeApp<T>(app: string, fn: () => Promise<T> | T): Promise<T> {
+  const prev = process.env.PF_CHROME_APP;
+  process.env.PF_CHROME_APP = app;
+  try {
+    return await fn();
+  } finally {
+    if (prev === undefined) delete process.env.PF_CHROME_APP;
+    else process.env.PF_CHROME_APP = prev;
+  }
+}
+
+test('the switcher module carries chrome only once the chrome feature is recorded', async () => {
+  await withHome(async () => {
+    assert.equal((modulesConfig().switcher as { chrome?: boolean }).chrome, undefined);
+    assert.equal(recordEnabled('chrome', null, ''), null);
+    assert.equal((modulesConfig().switcher as { chrome?: boolean }).chrome, true);
+    // the hotkey is still there
+    assert.ok((modulesConfig().switcher as { hotkey?: unknown }).hotkey);
+  });
+});
+
+test('the Info.plist says why the app sends Apple events (Chrome automation needs it)', () => {
+  assert.match(infoPlist('1.0'), /<key>NSAppleEventsUsageDescription<\/key><string>[^<]*Chrome/);
+});
+
+test('featureStatuses for chrome: unavailable without Chrome, off, then partial without the service', async () => {
+  await withHome(async () => {
+    const status = () => featureStatuses({ summary: '', features: [chromeFeature] })[0]!;
+    if (process.platform !== 'darwin') {
+      assert.equal(status().state, 'unavailable');
+      return;
+    }
+    await withChromeApp('', () => assert.equal(status().state, 'unavailable'));
+    const app = tmp('chromeapp');
+    await withChromeApp(app, () => {
+      assert.equal(status().state, 'off');
+      recordEnabled('chrome', null, '');
+      const partial = status();
+      assert.equal(partial.state, 'partial');
+      assert.match(partial.detail, /pf suite enable pulpfixer/);
+      const p = servicePaths();
+      write(p.binary, 'binary');
+      assert.equal(status().state, 'on');
+    });
+  });
+});
+
+test('enableChrome: a dry run changes nothing, --yes records it, a missing Chrome is refused', async () => {
+  if (process.platform !== 'darwin') return;
+  await withHome(async () => {
+    const app = tmp('chromeapp');
+    await withChromeApp(app, async () => {
+      assert.equal(await enableChrome(chromeFeature, { dryRun: true }), 0);
+      assert.equal(modulesConfig().switcher!.chrome, undefined);
+      assert.equal(await enableChrome(chromeFeature, { yes: true }), 0);
+      assert.equal(modulesConfig().switcher!.chrome, true);
+    });
+  });
+  await withHome(async () => {
+    await withChromeApp('', async () => {
+      assert.equal(await enableChrome(chromeFeature, { yes: true }), 1);
+      assert.equal(modulesConfig().switcher!.chrome, undefined);
+    });
   });
 });

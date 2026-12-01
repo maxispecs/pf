@@ -19,6 +19,7 @@ pf is a pnpm workspace. The shipped packages are versioned together by `versions
 | `packages/plugin-excel` | `@pulpfixer/plugin-excel` | The Excel plugin: a hand-written `.xlsx` reader and writer (zip, XML, no dependencies), the `excel` adapter and `pf excel`. Depends only on kit |
 | `packages/plugin-system` | `@pulpfixer/plugin-system` | The system plugin (`pf sys`). Depends only on kit |
 | `packages/plugin-yubikey` | `@pulpfixer/plugin-yubikey` | The YubiKey plugin. Depends only on kit |
+| `packages/plugin-chrome` | `@pulpfixer/plugin-chrome` | The Chrome plugin (`pf chrome`, the switcher's Chrome category data). Depends only on kit |
 | `packages/preset-cursor` | `@pulpfixer/preset-cursor` | Data only: the standard Cursor extensions and settings. Published alone, not a dependency of core: `pf sys apply cursor` fetches its latest version |
 | `packages/preset-obsidian` | `@pulpfixer/preset-obsidian` | Data only: the standard Obsidian setup (core plugins, community plugin settings, theme, hotkeys). Published alone, not a dependency of core: `pf suite enable obsidian` fetches its latest version and applies it to one vault; it never installs a plugin |
 | `packages/suite` | `@pulpfixer/suite` | Data only (`suite.json`): the pulpfixer suite, a list of features (a preset each, plus extension packages; Obsidian is optional). Published alone: `pf suite` fetches its latest version |
@@ -32,6 +33,7 @@ flowchart LR
   core --> criPlugin[plugin-cri]
   criPlugin --> awsPlugin
   core --> ykPlugin[plugin-yubikey]
+  core --> chromePlugin[plugin-chrome]
   core --> sysPlugin[plugin-system]
   core --> dbPlugin[plugin-db]
   core --> ioPlugin[plugin-io]
@@ -46,6 +48,7 @@ flowchart LR
   core --> kit
   awsPlugin --> kit
   ykPlugin --> kit
+  chromePlugin --> kit
   sysPlugin --> kit
 ```
 
@@ -87,7 +90,7 @@ cd ~/some/repo && ~/dev/agents/pulpfixer/pf dev --dry-run
 | `packages/pulpfixer/src/install/`, `update/` | Machine setup and update check |
 | `packages/kit/src/detect/` | Repo, stack, docs and staging detection, command resolution |
 | `packages/kit/src/ui/` | Palette, picker, prompts, text helpers |
-| `packages/plugin-aws/src/`, `plugin-cri/src/`, `plugin-system/src/`, `plugin-yubikey/src/` | The built-in plugins |
+| `packages/plugin-aws/src/`, `plugin-cri/src/`, `plugin-system/src/`, `plugin-yubikey/src/`, `plugin-chrome/src/` | The built-in plugins |
 | `packages/preset-cursor/preset.json` | The Cursor standard that `pf sys apply cursor` applies |
 | `packages/suite/suite.json`, `packages/preset-obsidian/preset.json`, `packages/ext-pulpfixer-vscode/` | The suite (`pf suite`), the Obsidian preset it can apply and the pulpfixer extension it installs |
 | `packages/docs/content/` | This site's pages |

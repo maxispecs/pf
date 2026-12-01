@@ -1,5 +1,6 @@
 import { parseHotkey, type Hotkey } from '@pulpfixer/kit/hotkey';
 import { suiteSetting } from '@pulpfixer/kit/suite-settings';
+import { featureRecorded } from '../suitestate.js';
 
 /**
  * The modules the pulpfixer service runs. The service (`assets/service/*.swift`) is a menu bar app that starts the
@@ -31,7 +32,8 @@ export const SERVICE_MODULES: ServiceModuleDef[] = [
     summary: 'global hotkey that switches between Cursor windows (pf switcher)',
     config() {
       const h = currentHotkey();
-      return { hotkey: { modifiers: h.modifiers, keyCode: h.keyCode, text: h.text } };
+      // `chrome` only once `pf suite enable chrome` was run: the panel then asks `pf chrome windows --json` for its Chrome category
+      return { hotkey: { modifiers: h.modifiers, keyCode: h.keyCode, text: h.text }, ...(featureRecorded('chrome') ? { chrome: true } : {}) };
     },
   },
 ];

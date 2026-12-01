@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "4.5",
+    "version": "4.6",
     "since": "2026-12-01"
   },
   "categories": {
@@ -46,7 +46,7 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.53",
+      "version": "2.54",
       "since": "2026-12-01",
       "type": "node",
       "featured": "regular",
@@ -67,6 +67,12 @@
     },
     "packages/plugin-aws": {
       "version": "6.2",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "plugins"
+    },
+    "packages/plugin-chrome": {
+      "version": "1.0",
       "since": "2026-12-01",
       "type": "node",
       "category": "plugins"
@@ -110,7 +116,7 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.17",
+      "version": "1.18",
       "since": "2026-12-01",
       "type": "node",
       "category": "system",
@@ -135,7 +141,7 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "8.2",
+      "version": "8.3",
       "since": "2026-12-01",
       "type": "node",
       "featured": "main"

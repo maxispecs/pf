@@ -7,6 +7,7 @@ import { compareVersions, interactive } from '@pulpfixer/kit/util';
 import { applyPreset, fail, fetchPackages, installVsix, prepareFetched, sayFetched, short, uninstallReplaced } from './apply.js';
 import { findApp, type AppAdapter } from './apps/index.js';
 import { cachedExtension } from './extensions.js';
+import { chromeFeatureStatus, enableChrome } from './chromefeature.js';
 import { applyObsidian } from './obsidian/apply.js';
 import { detectObsidian, listVaults, obsidianConfigDir, resolveVault } from './obsidian/vaults.js';
 import { replacedInstalled } from './plan.js';
@@ -104,6 +105,7 @@ export function featureStatuses(suite: Suite): FeatureStatus[] {
   const saved = readSuiteState();
   return suite.features.map((feature): FeatureStatus => {
     if (feature.builtin === 'service') return serviceFeatureStatus(feature);
+    if (feature.builtin === 'chrome') return chromeFeatureStatus(feature);
     const appId = appOf(feature);
     if (appId === 'obsidian') {
       if (!detectObsidian()) return { feature, state: 'unavailable', detail: `Obsidian not found here (${obsidianConfigDir()})` };
@@ -180,6 +182,7 @@ export interface EnableOptions {
 export async function enableFeature(feature: SuiteFeature, opts: EnableOptions = {}): Promise<number> {
   const offline = opts.offline ?? false;
   if (feature.builtin === 'service') return installService({ yes: opts.yes ?? false, dryRun: opts.dryRun ?? false });
+  if (feature.builtin === 'chrome') return enableChrome(feature, { yes: opts.yes ?? false, dryRun: opts.dryRun ?? false });
   const first = fetchPreset(feature.preset, { offline });
   if ('error' in first) return fail(first.error);
 

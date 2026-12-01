@@ -52,6 +52,7 @@ Afterwards, `pf doctor` checks the machine and `pf rp` (in a repo) hooks pf's he
 | `packages/plugin-aws` | `@pulpfixer/plugin-aws` | AWS plugin (`pf s3`, `pf dl`, `pf aws`, the agent's `pf_aws_*` tools) |
 | `packages/plugin-cri` | `@pulpfixer/plugin-cri` | CRI events plugin (`pf cri`: publishers per route prefix, `dispatch(route, payload)` over EventBridge) |
 | `packages/plugin-yubikey` | `@pulpfixer/plugin-yubikey` | YubiKey plugin (`pf otp`, `pf yk`) |
+| `packages/plugin-chrome` | `@pulpfixer/plugin-chrome` | Chrome plugin (`pf chrome`: windows and tabs; the switcher's Chrome category) |
 | `packages/plugin-db` | `@pulpfixer/plugin-db` | database plugin (`pf db`, query helpers, the `db` IO adapter, the built-in SQLite driver); drivers `packages/db-postgres`, `db-mysql`, `db-dynamodb` are separate plugins |
 | `packages/plugin-io` | `@pulpfixer/plugin-io` | IO plugin (`pf io`): IO adapters and pipes (`@pulpfixer/pipe-<name>` packages, `definePipes`, the chain helpers) |
 | `packages/plugin-csv` | `@pulpfixer/plugin-csv` | CSV plugin (`pf csv`, the `csv` IO adapter) |
