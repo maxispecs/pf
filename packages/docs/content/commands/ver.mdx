@@ -12,7 +12,9 @@ To see what is installed on this machine instead (pf, plugins, skills, extension
 pf ver                         # list versions, with ready-to-run bump commands
 pf ver bump packages/pulpfixer minor
 pf ver bump packages/kit packages/pulpfixer minor   # several targets, the stack minor rises once
-pf ver feature packages/kit    # list a package first (after the stack), in bold in the editor
+pf ver feature packages/kit    # feature a package: first inside its category, in bold in the editor
+pf ver feature --level promoted packages/kit   # promoted: in the block under the stack
+pf ver feature --level main packages/pulpfixer # main: on top of the list (one only)
 pf ver category core --color '#4aa3ff'   # create a category (the color is optional)
 pf ver categorize core kit aws           # put packages in it
 pf ver init                    # create versions.json, or add newly found packages
@@ -41,7 +43,19 @@ A repo with many packages can group them. A **category** is a name with an optio
 | `pf ver categorize <category> <package>...` | Put packages in a category |
 | `pf ver categorize --none <package>...` | Take packages out of their category |
 
-Categories change no version. `pf ver` lists the stack, then the featured packages (whatever their category), then one group per category in the `categories` order, then the packages with none. The list gets a CATEGORY column and a package's name takes its category color; the interactive list has a header per group, and the [Background Tone](/plugins/bg-tone#versions) Versions view tints each group with its color. `list --json` has `category` on each package and a `categories` array. Needs CLI revision 9 or newer.
+Categories change no version. `pf ver` lists the main package, the stack, the promoted packages (whatever their category), then one group per category in the `categories` order (its regular featured packages first), then the packages with none. The list gets a CATEGORY column and a package's name takes its category color; the interactive list has a header per group, and the [Background Tone](/plugins/bg-tone#versions) Versions view tints each group with its color. `list --json` has `category` on each package and a `categories` array. Needs CLI revision 9 or newer.
+
+## Featured packages
+
+A big repo gets a long list, so `pf ver feature` marks the packages that matter, at one of three levels (`--level`, default `regular`). The level is the `featured` key of the package in `versions.json`, and it changes no version.
+
+| Level | In the list | Mark |
+|-------|-------------|------|
+| `regular` | first inside its own category group | `☆` |
+| `promoted` | in a block right under the stack row | `★` |
+| `main` | on top of the list, above the stack row (only one: a new main makes the old one promoted) | `◆` |
+
+`pf ver unfeature <package>...` takes packages out of every level. `list --json` has `featured` (true for any level) and `level` on each package, and a top-level `main`. The main package's version is also what the [Background Tone](/plugins/bg-tone#versions) Repo Identity card leads with, with the stack version in a badge beside it. A top-level `featured` array from an older CLI (revision 9 or older) is read as promoted and dropped the next time the file is written. Needs CLI revision 10 or newer.
 
 ## Rules of thumb
 

@@ -27,13 +27,29 @@ interface Entry {
 	[key: string]: unknown;
 }
 
+/**
+ * How prominent a package is (the `featured` key of its entry, the ver CLI's `feature --level`): `regular` lists it
+ * first inside its own category group, `promoted` in the block under the stack row, `main` on top of the list
+ * (one package at most; it is also the version the Repo Identity card shows first).
+ */
+export type FeatureLevel = 'regular' | 'promoted' | 'main';
+export const FEATURE_LEVELS: readonly FeatureLevel[] = ['regular', 'promoted', 'main'];
+
+export function isFeatureLevel(value: unknown): value is FeatureLevel {
+	return value === 'regular' || value === 'promoted' || value === 'main';
+}
+
 export interface VersionsFile {
 	/** The whole parsed file, so keys this code does not know (`hooks`) survive a write. */
 	data: Record<string, unknown> & { stack: Entry; packages: Record<string, Entry> };
 	stack: Entry;
 	packages: Record<string, Entry>;
-	/** The `featured` array (the ver CLI's `feature`): package paths to list first, in order. Unknown paths are skipped. */
-	featured: string[];
+	/**
+	 * The feature level of each featured package (its `featured` key). A top-level `featured` array from before the
+	 * levels counts as `promoted` for its packages (and is migrated into the entries, so the next write drops the
+	 * array). A second `main` is read as `promoted`: the CLI refuses such a file, the pane only shows it.
+	 */
+	featured: Record<string, FeatureLevel>;
 	/** The `categories` object (the ver CLI's `category`) in file order. A malformed one (or a bad color) is dropped, not an error. */
 	categories: VersionCategory[];
 }
@@ -100,19 +116,48 @@ export function parseVersionsFile(text: string | null): VersionsFile | undefined
 		}
 	}
 	data.packages = rawPackages;
-	// A malformed `featured` is the CLI's error to report; here it only means nothing is featured (and it is kept on write).
+	const packages = rawPackages as Record<string, Entry>;
+	// A legacy top-level `featured` array: its packages are promoted (an own level wins). Migrated in place so a write
+	// carries the levels. A malformed one is the CLI's error to report; here it only means nothing is featured (and it is kept on write).
 	const rawFeatured = data.featured;
-	const featured =
-		Array.isArray(rawFeatured) && rawFeatured.every(x => typeof x === 'string')
-			? rawFeatured.filter((x, i) => rawFeatured.indexOf(x) === i && has(rawPackages, x))
-			: [];
+	if (Array.isArray(rawFeatured) && rawFeatured.every(x => typeof x === 'string')) {
+		for (const path of rawFeatured) {
+			if (has(packages, path) && packages[path].featured === undefined) {
+				packages[path].featured = 'promoted';
+			}
+		}
+	}
+	const featured: Record<string, FeatureLevel> = {};
+	let hasMain = false;
+	for (const path of Object.keys(packages).sort((a, b) => a.localeCompare(b))) {
+		const level = packages[path].featured;
+		if (isFeatureLevel(level)) {
+			featured[path] = level === 'main' && hasMain ? 'promoted' : level;
+			hasMain ||= level === 'main';
+		}
+	}
 	return {
 		data: data as VersionsFile['data'],
 		stack: data.stack,
-		packages: data.packages as Record<string, Entry>,
+		packages,
 		featured,
 		categories: parseCategories(data.categories),
 	};
+}
+
+/** The main package (the one at the `main` level): its short name and version, what the Repo Identity card leads with. */
+export interface MainPackage {
+	label: string;
+	version: string;
+}
+
+/** The main package of the file, or undefined when no package has the `main` level. */
+export function mainPackage(file: VersionsFile | undefined): MainPackage | undefined {
+	const path = file && Object.keys(file.featured).find(p => file.featured[p] === 'main');
+	if (!file || !path) {
+		return undefined;
+	}
+	return { label: shortLabels([path]).get(path) ?? path, version: file.packages[path].version };
 }
 
 /** `major.minor` after a bump: major gives `X+1.0`, minor gives `X.Y+1`. */
@@ -205,32 +250,27 @@ export function planBump(
 }
 
 /**
- * The file text as the ver CLI writes it: `featured` and `categories` right after `stack` (each left out when
- * empty), packages sorted by path, every other key where it was. `over` replaces the featured list or the
- * categories object for an edit of those; otherwise they are written as `data` has them.
+ * The file text as the ver CLI writes it: `categories` right after `stack` (left out when empty), packages sorted
+ * by path, every other key where it was. The feature levels live on the packages; a legacy top-level `featured`
+ * array is never written (see `parseVersionsFile`, which moved it into the entries). `over` replaces the
+ * categories object for an edit of it; otherwise it is written as `data` has it.
  */
 export function composeVersionsText(
 	data: Record<string, unknown> & { packages: Record<string, Entry> },
-	over: { featured?: string[]; categories?: Record<string, unknown> } = {},
+	over: { categories?: Record<string, unknown> } = {},
 ): string {
-	const featured = over.featured ?? data.featured;
 	const categories = over.categories ?? data.categories;
 	const isEmpty = (value: unknown): boolean =>
 		value == null || (Array.isArray(value) ? value.length === 0 : typeof value === 'object' && Object.keys(value).length === 0);
 	const packages = Object.fromEntries(Object.entries(data.packages).sort(([a], [b]) => a.localeCompare(b)));
 	const out: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(data)) {
-		if (key === 'featured' || key === 'categories') {
+		if (key === 'categories' || (key === 'featured' && Array.isArray(value))) {
 			continue;
 		}
 		out[key] = key === 'packages' ? packages : value;
-		if (key === 'stack') {
-			if (!isEmpty(featured)) {
-				out.featured = featured;
-			}
-			if (!isEmpty(categories)) {
-				out.categories = categories;
-			}
+		if (key === 'stack' && !isEmpty(categories)) {
+			out.categories = categories;
 		}
 	}
 	return `${JSON.stringify(out, null, 2)}\n`;
@@ -239,36 +279,44 @@ export function composeVersionsText(
 export type FeaturePlan = { ok: true; text: string; changed: boolean } | { ok: false; reason: string };
 
 /**
- * The new file text after featuring (`on`) or unfeaturing a package, like the CLI's `feature` / `unfeature`:
- * a featured package is appended to the `featured` array (so it lists last among the featured), an unfeatured
- * one is removed, and the array sits right after `stack` and is left out when empty. No version changes. The
- * stack cannot be featured. Entries for packages that no longer exist are kept (the CLI warns about them).
+ * The new file text after giving a package a feature level (`null` takes it out), like the CLI's `feature --level` /
+ * `unfeature`: the level is the `featured` key of the package's entry. Making a package `main` makes the previous
+ * main `promoted` (there is one). No version changes. The stack cannot be featured.
  */
-export function planFeature(text: string | null, target: unknown, on: unknown): FeaturePlan {
+export function planFeature(text: string | null, target: unknown, level: unknown): FeaturePlan {
 	const file = parseVersionsFile(text);
 	if (!file) {
 		return { ok: false, reason: 'versions.json is missing or not a valid ver file' };
 	}
-	if (typeof on !== 'boolean') {
-		return { ok: false, reason: 'featuring needs a yes or no' };
+	if (level !== null && !isFeatureLevel(level)) {
+		return { ok: false, reason: 'the level must be regular, promoted or main' };
 	}
 	if (typeof target !== 'string' || target === STACK_TARGET || !has(file.packages, target)) {
 		return { ok: false, reason: 'unknown package' };
 	}
 	const raw = file.data.featured;
-	if (raw !== undefined && (!Array.isArray(raw) || !raw.every(x => typeof x === 'string'))) {
-		return { ok: false, reason: 'the "featured" key of versions.json is not a list of package paths (fix it with the ver CLI)' };
+	if (raw !== undefined && !Array.isArray(raw)) {
+		return { ok: false, reason: 'the top-level "featured" key of versions.json is not a list of package paths (fix it with the ver CLI)' };
 	}
-	const list: string[] = raw === undefined ? [] : [...(raw as string[])];
-	const at = list.indexOf(target);
-	if (on && at < 0) {
-		list.push(target);
-	} else if (!on && at >= 0) {
-		list.splice(at, 1);
-	} else {
+	const before = file.featured[target] ?? null;
+	// A second main in the file reads as promoted: compare with what the entry says, so a stray value gets fixed too.
+	const written = isFeatureLevel(file.packages[target].featured) ? file.packages[target].featured : null;
+	if (before === level && written === level) {
 		return { ok: true, text: text as string, changed: false };
 	}
-	return { ok: true, text: composeVersionsText(file.data, { featured: list }), changed: true };
+	if (level === 'main') {
+		for (const [path, other] of Object.entries(file.packages)) {
+			if (path !== target && other.featured === 'main') {
+				other.featured = 'promoted';
+			}
+		}
+	}
+	if (level === null) {
+		delete file.packages[target].featured;
+	} else {
+		file.packages[target].featured = level;
+	}
+	return { ok: true, text: composeVersionsText(file.data), changed: true };
 }
 
 /**
@@ -385,8 +433,8 @@ export interface VersionRow {
 	label: string;
 	version: string;
 	since: string;
-	/** A featured package (listed first, name in bold). */
-	featured: boolean;
+	/** The package's feature level; left out for a plain package and for the stack. Featured names are bold. */
+	level?: FeatureLevel;
 	/** The package's category (one of `VersionsState.categories`), left out for none. */
 	category?: string;
 	/** That category's color, `#rrggbb` / `#rgb`, left out when it has none. */
@@ -410,7 +458,7 @@ export interface VersionsState {
 	hint: string;
 	/**
 	 * The defined categories in file order. When there are any, the page puts a header before each group of
-	 * rows: the featured block (whatever the category), each category, then the packages with none.
+	 * rows: the promoted block (whatever the category), each category, then the packages with none.
 	 */
 	categories: VersionCategory[];
 }
@@ -460,14 +508,14 @@ export function versionsState(
 	// A package's category counts only when `categories` defines it (the CLI warns about the others).
 	const categoryOf = (entry: Entry): VersionCategory | undefined =>
 		typeof entry.category === 'string' ? file.categories.find(c => c.name === entry.category) : undefined;
-	const row = (target: string, label: string, entry: Entry, featured = false): VersionRow => {
+	const row = (target: string, label: string, entry: Entry, level?: FeatureLevel): VersionRow => {
 		const category = target === STACK_TARGET ? undefined : categoryOf(entry);
 		return {
 			target,
 			label,
 			version: entry.version,
 			since: typeof entry.since === 'string' ? entry.since : '',
-			featured,
+			...(level ? { level } : {}),
 			...(category ? { category: category.name } : {}),
 			...(category?.color ? { color: category.color } : {}),
 			tips: {
@@ -476,20 +524,21 @@ export function versionsState(
 			},
 		};
 	};
-	// Featured packages first, in the order they were featured (as the CLI lists them), whatever their category.
-	// The rest follow grouped by category in the `categories` order, alphabetically inside a group, then the
-	// ones with no category.
-	const unfeatured = Object.keys(file.packages)
-		.filter(p => !file.featured.includes(p))
-		.sort((a, b) => a.localeCompare(b));
-	const rest = [...file.categories.map(c => c.name), undefined].flatMap(name => unfeatured.filter(p => categoryOf(file.packages[p])?.name === name));
-	const labels = shortLabels([...file.featured, ...rest]);
+	// Top to bottom: the main package, the stack, the promoted packages (whatever their category), then each
+	// category in the `categories` order and the packages with none, each group listing its regular featured
+	// packages first. Alphabetical inside every block.
+	const paths = Object.keys(file.packages).sort((a, b) => a.localeCompare(b));
+	const levelOf = (p: string): FeatureLevel | undefined => file.featured[p];
+	const top = paths.filter(p => levelOf(p) === 'main');
+	const promoted = paths.filter(p => levelOf(p) === 'promoted');
+	const rest = [...file.categories.map(c => c.name), undefined].flatMap(name => {
+		const group = paths.filter(p => levelOf(p) !== 'main' && levelOf(p) !== 'promoted' && categoryOf(file.packages[p])?.name === name);
+		return [...group.filter(p => levelOf(p) === 'regular'), ...group.filter(p => levelOf(p) !== 'regular')];
+	});
+	const labels = shortLabels([...top, ...promoted, ...rest]);
+	const packageRow = (p: string) => row(p, labels.get(p) ?? p, file.packages[p], levelOf(p));
 	return {
-		rows: [
-			row(STACK_TARGET, STACK_TARGET, file.stack),
-			...file.featured.map(p => row(p, labels.get(p) ?? p, file.packages[p], true)),
-			...rest.map(p => row(p, labels.get(p) ?? p, file.packages[p])),
-		],
+		rows: [...top.map(packageRow), row(STACK_TARGET, STACK_TARGET, file.stack), ...promoted.map(packageRow), ...rest.map(packageRow)],
 		pending: options.pending ?? null,
 		canBump: options.canBump,
 		stackDone: options.stackDone,
@@ -515,11 +564,13 @@ export function parseVersionsState(raw: unknown): VersionsState {
 		)
 		.map(r => {
 			// A category name is text and a color only ever a plain hex color: the page paints with it.
-			const { category, color, ...base } = r;
+			const { category, color, level, featured, ...base } = r as VersionRow & { featured?: unknown };
 			const hex = categoryColor(color);
+			// A state saved before the levels has `featured: true`: that block is "promoted" now.
+			const shown = isFeatureLevel(level) ? level : featured === true ? 'promoted' : undefined;
 			return {
 				...base,
-				featured: r.featured === true,
+				...(shown ? { level: shown } : {}),
 				...(typeof category === 'string' && category.trim() ? { category } : {}),
 				...(typeof category === 'string' && category.trim() && hex ? { color: hex } : {}),
 			};

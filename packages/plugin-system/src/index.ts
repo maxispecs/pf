@@ -4,7 +4,7 @@ import { suiteCommand } from './commands/suite.js';
 import { switcherCommand } from './commands/switcher.js';
 import { sysCommand } from './commands/sys.js';
 
-export { BG_TONE_EXTENSION, CURSOR_FEATURE, bgToneStatus, enableFeatures, featureStatuses, installSuite, updateSuiteExtensions, type BgToneStatus } from './suite.js';
+export { BG_TONE_EXTENSION, CURSOR_FEATURE, bgToneStatus, enableFeatures, featureStatuses, installSuite, updateSuiteExtensions, updateSuiteFeatures, type BgToneStatus } from './suite.js';
 
 export { systemVersions, type SystemVersions } from './versions.js';
 

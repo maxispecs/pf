@@ -7,7 +7,7 @@ import { APPS, findApp } from '../apps/index.js';
 import { capturePreset, describePlan, isEmptyPlan } from '../plan.js';
 import { detectObsidian } from '../obsidian/vaults.js';
 import { cachedPresets, searchPresets } from '../presets.js';
-import { installSuite, updateSuiteExtensions } from '../suite.js';
+import { installSuite, updateSuiteFeatures } from '../suite.js';
 
 const USAGE = `Usage:
   pf sys                                 list presets, with what this machine has
@@ -16,7 +16,7 @@ const USAGE = `Usage:
                                          fetch the latest preset and apply it (additive)
   pf sys apply suite                     same as pf suite enable: the default features of the suite (the Cursor setup)
   pf sys update [--check] [--dry-run] [--offline]
-                                         update the suite extensions that are already installed
+                                         update the suite extensions and features (window switcher) that are already installed
   pf sys capture <app> [--setting <key>]...
                                          print a preset.json built from this machine`;
 
@@ -129,7 +129,7 @@ export const sysCommand: Command = {
       }
       return applyPreset(target, { yes, dryRun });
     }
-    if (sub === 'update') return updateSuiteExtensions({ check: check, dryRun, offline });
+    if (sub === 'update') return updateSuiteFeatures({ check: check, dryRun, offline });
     if (sub === 'capture') {
       const app = rest[0];
       if (!app) {

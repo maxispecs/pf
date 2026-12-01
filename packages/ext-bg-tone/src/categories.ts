@@ -3,7 +3,7 @@
  * and add, recolor, rename, move or remove a category. The same file format as the ver CLI's `category` and
  * `categorize` (see `skill-version`). Nothing here changes a version, so no `pf ver sync` follows. No `vscode`.
  */
-import { categoryColor, composeVersionsText, parseVersionsFile } from './versions.ts';
+import { categoryColor, composeVersionsText, parseVersionsFile, shortLabels } from './versions.ts';
 import type { VersionsFile } from './versions.ts';
 
 /** Colors offered when a category gets one; any `#rgb` / `#rrggbb` is also accepted. */
@@ -199,6 +199,63 @@ export function planCategoryEdit(text: string | null, edit: CategoryEdit): Categ
 		}
 		default:
 			return { ok: false, reason: 'unknown edit' };
+	}
+}
+
+/** What the Versions tab of Repo Settings draws: the categories with their package counts, and every package with its category. */
+export interface CategoriesPage {
+	categories: { name: string; color?: string; count: number }[];
+	packages: { target: string; label: string; category?: string }[];
+}
+
+/** The page's view of the file (undefined without a valid one). A package whose category the file does not define counts as having none. */
+export function categoriesPage(file: VersionsFile | undefined): CategoriesPage | undefined {
+	if (!file) {
+		return undefined;
+	}
+	const counts = categoryCounts(file);
+	const paths = Object.keys(file.packages).sort((a, b) => a.localeCompare(b));
+	const labels = shortLabels(paths);
+	return {
+		categories: file.categories.map(c => ({ name: c.name, ...(c.color ? { color: c.color } : {}), count: counts.get(c.name) ?? 0 })),
+		packages: paths.map(target => {
+			const category = file.packages[target].category;
+			return {
+				target,
+				label: labels.get(target) ?? target,
+				...(typeof category === 'string' && counts.has(category) ? { category } : {}),
+			};
+		}),
+	};
+}
+
+/**
+ * A category edit from a page message, or undefined when it is not well formed. Only the shape is checked here
+ * (the planner checks names, colors and the file); nothing but the known fields is passed on.
+ */
+export function categoryEditFromMessage(raw: unknown): CategoryEdit | undefined {
+	if (!raw || typeof raw !== 'object') {
+		return undefined;
+	}
+	const e = raw as Record<string, unknown>;
+	if (typeof e.name !== 'string') {
+		return undefined;
+	}
+	switch (e.kind) {
+		case 'add':
+			return e.color === undefined || e.color === null || e.color === ''
+				? { kind: 'add', name: e.name }
+				: typeof e.color === 'string' ? { kind: 'add', name: e.name, color: e.color } : undefined;
+		case 'color':
+			return e.color === null || typeof e.color === 'string' ? { kind: 'color', name: e.name, color: e.color } : undefined;
+		case 'rename':
+			return typeof e.to === 'string' ? { kind: 'rename', name: e.name, to: e.to } : undefined;
+		case 'move':
+			return e.by === -1 || e.by === 1 ? { kind: 'move', name: e.name, by: e.by } : undefined;
+		case 'remove':
+			return { kind: 'remove', name: e.name };
+		default:
+			return undefined;
 	}
 }
 

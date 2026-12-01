@@ -42,8 +42,12 @@ struct WindowItem: Decodable {
     let color: String
     let logo: String?
     let active: Bool
-    // added later in schema 1: an older pf leaves it out
+    // added later in schema 1: an older pf leaves them out
     let agents: AgentsInfo?
+    /// false: only in Cursor's history, choosing it opens a new window
+    let open: Bool?
+
+    var isOpen: Bool { open ?? true }
 }
 
 struct WindowList: Decodable {
@@ -184,6 +188,7 @@ final class RowCell: NSView {
         icon.wantsLayer = true
         icon.layer?.cornerRadius = 8
         icon.layer?.masksToBounds = true
+        icon.alphaValue = item.isOpen ? 1 : 0.7
         icon.translatesAutoresizingMaskIntoConstraints = false
 
         // line 1: the project, then its folder in a lighter weight
@@ -202,7 +207,8 @@ final class RowCell: NSView {
         sub.lineBreakMode = .byTruncatingTail
         sub.translatesAutoresizingMaskIntoConstraints = false
 
-        let key = NSTextField(labelWithString: index < 9 ? "\u{2318}\(index + 1)" : "")
+        // an open window shows its jump key, a folder from the history says what choosing it does
+        let key = NSTextField(labelWithString: item.isOpen ? (index < 9 ? "\u{2318}\(index + 1)" : "") : "new window")
         key.font = NSFont.systemFont(ofSize: 11)
         key.textColor = .tertiaryLabelColor
         key.alignment = .right
@@ -216,7 +222,7 @@ final class RowCell: NSView {
             icon.heightAnchor.constraint(equalToConstant: 32),
             key.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             key.centerYAnchor.constraint(equalTo: centerYAnchor),
-            key.widthAnchor.constraint(equalToConstant: 34),
+            key.widthAnchor.constraint(equalToConstant: 72),
             name.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
             name.trailingAnchor.constraint(equalTo: key.leadingAnchor, constant: -8),
             name.bottomAnchor.constraint(equalTo: centerYAnchor, constant: 1),
@@ -258,6 +264,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     var all: [WindowItem] = []
     var shown: [WindowItem] = []
     var message = "Loading Cursor windows..."
+    var query = ""
     var loading = false
     var openedFromCursor = false
 
@@ -303,7 +310,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = NSFont.systemFont(ofSize: 21, weight: .light)
-        field.placeholderString = "Switch Cursor window..."
+        field.placeholderString = "Switch Cursor window or open a recent folder..."
         field.delegate = self
         field.translatesAutoresizingMaskIntoConstraints = false
 
@@ -434,10 +441,12 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     }
 
     func applyFilter() {
-        let query = field.stringValue.trimmingCharacters(in: .whitespaces)
-        shown = all.filter { matches($0, query) }
+        query = field.stringValue.trimmingCharacters(in: .whitespaces)
+        // with nothing typed: the open windows. Typing also searches the folders from Cursor's history,
+        // open windows first, so one that is not open yet can be opened in a new window
+        shown = query.isEmpty ? all.filter { $0.isOpen } : all.filter { matches($0, query) }
         table.reloadData()
-        status.stringValue = shown.isEmpty ? (all.isEmpty ? message : "No window matches") : ""
+        status.stringValue = shown.isEmpty ? (all.isEmpty ? message : (query.isEmpty ? "No Cursor windows are open" : "No window or recent folder matches")) : ""
         status.isHidden = !shown.isEmpty
         resize()
         if !shown.isEmpty {
@@ -472,7 +481,13 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         // only an absolute path that pf printed; never an option
         guard item.path.hasPrefix("/") else { return }
         panel.orderOut(nil)
-        let argv: [String] = config.cursor.map { [$0, item.path] } ?? ["/usr/bin/open", "-a", "Cursor", item.path]
+        // an open window is focused by `cursor <folder>`; a folder from the history gets a window of its own (`-n`)
+        let argv: [String]
+        if let cursor = config.cursor {
+            argv = item.isOpen ? [cursor, item.path] : [cursor, "-n", item.path]
+        } else {
+            argv = ["/usr/bin/open", "-a", "Cursor", item.path]
+        }
         let path = config.path
         DispatchQueue.global(qos: .userInitiated).async { _ = run(argv, path: path) }
     }

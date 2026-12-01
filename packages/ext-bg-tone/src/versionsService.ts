@@ -161,9 +161,9 @@ export class VersionsService {
 		return result;
 	}
 
-	/** Features or unfeatures one package (the star). Same queue and checks as a bump; no version changes, so no sync. */
-	setFeatured(target: unknown, on: unknown): Promise<boolean> {
-		const result = this.queue.then(() => this.runFeature(target, on));
+	/** Gives one package a feature level, or takes it out (`null`): the star. Same queue and checks as a bump; no version changes, so no sync. */
+	setFeatureLevel(target: unknown, level: unknown): Promise<boolean> {
+		const result = this.queue.then(() => this.runFeature(target, level));
 		this.queue = result.then(() => undefined, () => undefined);
 		return result;
 	}
@@ -216,7 +216,7 @@ export class VersionsService {
 		return true;
 	}
 
-	private async runFeature(target: unknown, on: unknown): Promise<boolean> {
+	private async runFeature(target: unknown, level: unknown): Promise<boolean> {
 		const folder = localFolder();
 		if (!folder) {
 			return false;
@@ -225,9 +225,9 @@ export class VersionsService {
 			void vscode.window.showWarningMessage('Background Tone: trust this workspace to feature packages.');
 			return false;
 		}
-		const plan = planFeature(readVersionsText(), target, on);
+		const plan = planFeature(readVersionsText(), target, level);
 		if (!plan.ok) {
-			void vscode.window.showErrorMessage(`Background Tone: cannot ${on === false ? 'unfeature' : 'feature'}: ${plan.reason}.`);
+			void vscode.window.showErrorMessage(`Background Tone: cannot ${level === null ? 'unfeature' : 'feature'}: ${plan.reason}.`);
 			return false;
 		}
 		if (!plan.changed) {

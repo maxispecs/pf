@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadRepoConfig } from '@pulpfixer/kit/config';
+import { capture } from '@pulpfixer/kit/exec';
 import { normalizeLogoPath } from '@pulpfixer/kit/detect/logo';
 import { NO_AGENTS, agentsFromChats, readAgentChats, readChatStates, chatsToLookUp, type AgentsInfo } from './agents.js';
 
@@ -45,6 +46,8 @@ export interface SwitcherWindow {
   active: boolean;
   /** Agents of this project: how many run now and the one added last (additive field of schema 1). */
   agents: AgentsInfo;
+  /** A Cursor window has it open now. false: it is only in Cursor's history, choosing it opens a new window (additive field of schema 1). */
+  open: boolean;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -95,6 +98,44 @@ export function parseOpenFolders(text: string | null): OpenFolder[] | null {
   // the last active window leads, the others keep Cursor's order
   out.sort((a, b) => Number(b.active) - Number(a.active));
   return out;
+}
+
+/** Most folders taken from Cursor's history (it keeps up to a hundred or so). */
+export const MAX_RECENT = 100;
+
+/**
+ * The folders and workspace files of Cursor's `history.recentlyOpenedPathsList` (the "Open Recent" list, most recent
+ * first), as local paths. Files, remote entries and anything that is not a `file:` URI are left out.
+ */
+export function parseRecentPaths(text: string | null): string[] {
+  if (!text) return [];
+  let root: unknown;
+  try {
+    root = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  const entries = isObject(root) && Array.isArray(root.entries) ? root.entries : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const e of entries) {
+    if (!isObject(e)) continue;
+    const ws = isObject(e.workspace) ? e.workspace.configPath : undefined;
+    const p = typeof e.folderUri === 'string' ? localPath(e.folderUri) : localPath(ws);
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    out.push(p);
+    if (out.length >= MAX_RECENT) break;
+  }
+  return out;
+}
+
+/** Cursor's Open Recent list out of its state database (read only, by exact key, through the system `sqlite3`). Empty when unavailable. */
+export function readRecentPaths(dbPath: string): string[] {
+  if (!fs.existsSync(dbPath)) return [];
+  const bin = fs.existsSync('/usr/bin/sqlite3') ? '/usr/bin/sqlite3' : 'sqlite3';
+  const r = capture([bin, '-readonly', dbPath, "select value from ItemTable where key = 'history.recentlyOpenedPathsList';"], { timeout: 3000 });
+  return r.ok ? parseRecentPaths(r.stdout.trim()) : [];
 }
 
 /** `#rgb` or `#rrggbb` -> lowercase `#rrggbb`; anything else null. */
@@ -180,7 +221,7 @@ export function cursorStoragePath(home: string = os.homedir(), env: NodeJS.Proce
 }
 
 /** Name, color and logo of one open folder, from its `pulpfixer.json`. A folder with no config still gets a name and a neutral color. */
-export function describeFolder(open: OpenFolder, files: FileSystem = nodeFs): SwitcherWindow {
+export function describeFolder(open: OpenFolder, files: FileSystem = nodeFs, isOpen = true): SwitcherWindow {
   const isWorkspaceFile = open.path.endsWith('.code-workspace');
   const dir = isWorkspaceFile ? path.dirname(open.path) : open.path;
   // loadRepoConfig reads from disk; a folder that is gone simply has no config
@@ -193,13 +234,18 @@ export function describeFolder(open: OpenFolder, files: FileSystem = nodeFs): Sw
     logo: files.isDir(dir) ? resolveLogo(dir, tone.logo, files) : null,
     active: open.active,
     agents: NO_AGENTS,
+    open: isOpen,
   };
 }
 
 export type WindowsResult = { windows: SwitcherWindow[] } | { error: string; hint?: string };
 
 /** The open Cursor windows with their tone and logo. */
-export function listWindows(storageFile: string = cursorStoragePath(), files: FileSystem = nodeFs, opts: { agents?: boolean; home?: string } = {}): WindowsResult {
+export function listWindows(
+  storageFile: string = cursorStoragePath(),
+  files: FileSystem = nodeFs,
+  opts: { agents?: boolean; home?: string; recent?: boolean } = {},
+): WindowsResult {
   const text = files.readText(storageFile);
   if (text === null) return { error: `Cursor's window list was not found (${storageFile})`, hint: 'Cursor writes it once it has been started and quit or run for a while' };
   const open = parseOpenFolders(text);
@@ -207,7 +253,17 @@ export function listWindows(storageFile: string = cursorStoragePath(), files: Fi
   // a folder that was deleted since is not worth a row
   const present = open.filter((o) => files.isDir(o.path) || (o.path.endsWith('.code-workspace') && files.fileSize(o.path) !== null));
   const windows = present.map((o) => describeFolder(o, files));
-  if (opts.agents !== false) addAgents(windows, path.join(path.dirname(storageFile), 'state.vscdb'), opts.home);
+  const dbPath = path.join(path.dirname(storageFile), 'state.vscdb');
+  if (opts.recent !== false) {
+    // folders Cursor remembers but has no window for: the helper offers them when searching, to open in a new window
+    const open = new Set(windows.map((w) => w.path));
+    for (const p of readRecentPaths(dbPath)) {
+      if (open.has(p) || !(files.isDir(p) || (p.endsWith('.code-workspace') && files.fileSize(p) !== null))) continue;
+      open.add(p);
+      windows.push(describeFolder({ path: p, active: false }, files, false));
+    }
+  }
+  if (opts.agents !== false) addAgents(windows, dbPath, opts.home);
   return { windows };
 }
 

@@ -99,7 +99,7 @@ test('a malformed categories key or package category stops the CLI', () => {
   assert.equal(ver(root, 'list').code, 1);
 });
 
-test('list groups by category after the featured block, and --json carries the categories', () => {
+test('list groups by category after the promoted block (a legacy featured array counts as promoted), and --json carries the categories', () => {
   const root = repo({ featured: ['packages/web'], categories: { core: { color: '#4aa3ff' }, plugins: {} } });
   const doc = read(root);
   doc.packages['packages/kit'].category = 'core';
@@ -142,8 +142,9 @@ test('a bump keeps categories and the package category', () => {
   assert.equal(doc.packages['packages/kit'].category, 'core');
   assert.deepEqual(doc.categories, { core: { color: '#4aa3ff' } });
   assert.equal(ver(root, 'feature', 'aws').code, 0);
-  assert.deepEqual(Object.keys(read(root)), ['stack', 'featured', 'categories', 'packages']);
-  assert.equal(ver(root, '--cli-version').out.trim(), '9');
+  assert.deepEqual(Object.keys(read(root)), ['stack', 'categories', 'packages']);
+  assert.equal(read(root).packages['packages/aws'].featured, 'regular');
+  assert.equal(ver(root, '--cli-version').out.trim(), '10');
 });
 
 test('the colors in list follow the terminal: 24-bit when it says so, plain without color', () => {

@@ -110,12 +110,12 @@ export function activate(context: vscode.ExtensionContext): void {
 		vscode.window.registerTreeDataProvider(IDENTITY_ITEM_VIEW, item),
 		vscode.window.registerWebviewPanelSerializer(SETTINGS_PANEL_TYPE, {
 			async deserializeWebviewPanel(panel) {
-				SettingsPanel.restore(panel, context, logos, actions);
+				SettingsPanel.restore(panel, context, logos, actions, versions);
 			},
 		}),
 
 		vscode.commands.registerCommand('bgTone.setColor', () => setColor(context)),
-		vscode.commands.registerCommand('bgTone.openSettings', (tab?: unknown) => openSettings(context, logos, actions, tab === 'actions' ? 'actions' : undefined)),
+		vscode.commands.registerCommand('bgTone.openSettings', (tab?: unknown) => openSettings(context, logos, actions, versions, tab === 'actions' || tab === 'versions' ? tab : undefined)),
 		vscode.commands.registerCommand('bgTone.pickLogo', () => pickLogo(context)),
 		vscode.commands.registerCommand('bgTone.clearLogo', () => clearLogo(context)),
 		vscode.commands.registerCommand('bgTone.randomize', () => randomize(context)),
@@ -146,8 +146,8 @@ function ensureWorkspace(): boolean {
 	return true;
 }
 
-function openSettings(context: vscode.ExtensionContext, logos: LogoService, actions: ActionsService, tab?: SettingsTab): void {
-	SettingsPanel.show(context, logos, actions, tab);
+function openSettings(context: vscode.ExtensionContext, logos: LogoService, actions: ActionsService, versions: VersionsService, tab?: SettingsTab): void {
+	SettingsPanel.show(context, logos, actions, versions, tab);
 }
 
 async function writeColor(context: vscode.ExtensionContext, color: string | undefined): Promise<void> {

@@ -29,17 +29,33 @@
 		return button;
 	}
 
-	/** The star: filled for a featured package, click to feature or unfeature it (the stack has none). */
+	// How each feature level looks: the shape differs (half star, full star, badge), not only the color.
+	const LEVELS = {
+		regular: { icon: 'star-half', name: 'featured', hint: 'listed first in its category' },
+		promoted: { icon: 'star-full', name: 'promoted', hint: 'listed under the stack' },
+		main: { icon: 'verified-filled', name: 'main', hint: 'on top of the list, its version leads the card' },
+	};
+
+	/** The row's feature level when it is one of the three (the page never trusts a saved value), else undefined. */
+	function levelOf(row) {
+		return typeof row.level === 'string' && Object.prototype.hasOwnProperty.call(LEVELS, row.level) ? row.level : undefined;
+	}
+
+	/** The star: one shape per feature level; click opens a picker for the level (the stack has none). */
 	function star(row, canEdit, post) {
-		const label = row.featured ? 'Unfeature ' + row.label + ' (stop listing it first)' : 'Feature ' + row.label + ' (list it first, in bold)';
-		const button = h('button', 'ver-star' + (row.featured ? ' ver-star-on' : ''));
+		const kind = levelOf(row);
+		const level = kind ? LEVELS[kind] : undefined;
+		const label = level
+			? 'Feature level of ' + row.label + ': ' + level.name + ' (' + level.hint + '). Click to change'
+			: 'Feature ' + row.label + ' (featured, promoted or main)';
+		const button = h('button', 'ver-star' + (level ? ' ver-star-on ver-star-' + kind : ''));
 		button.type = 'button';
 		button.title = canEdit ? label : label + ' (trust this workspace to edit versions)';
 		button.setAttribute('aria-label', label);
-		button.setAttribute('aria-pressed', row.featured ? 'true' : 'false');
 		button.disabled = !canEdit;
-		button.append(h('span', 'codicon codicon-star-' + (row.featured ? 'full' : 'empty')));
-		button.addEventListener('click', () => post({ type: 'feature', target: row.target, on: !row.featured }));
+		button.append(h('span', 'codicon codicon-' + (level ? level.icon : 'star-empty')));
+		// Only the package path leaves the page; the extension opens the picker and checks everything it writes.
+		button.addEventListener('click', () => post({ type: 'feature', target: row.target }));
 		return button;
 	}
 
@@ -125,20 +141,23 @@
 		}
 		const list = h('div', 'versions-list');
 		list.setAttribute('role', 'list');
-		// With categories, a header starts each group of rows: the featured block (whatever the category), each
-		// category, then the packages with none. Rows come in that order already (see versionsState).
+		// With categories, a header starts each group of rows: the promoted block (whatever the category), each
+		// category, then the packages with none. Rows come in that order already (see versionsState): the main
+		// package and the stack come first without a header, a category lists its regular featured rows first.
 		const grouped = Array.isArray(v.categories) && v.categories.length > 0;
 		let group;
 		for (const row of v.rows) {
-			if (grouped && row.target !== 'stack') {
-				const key = row.featured ? '\0featured' : row.category || '\0other';
+			const kind = levelOf(row);
+			if (grouped && row.target !== 'stack' && kind !== 'main') {
+				const promoted = kind === 'promoted';
+				const key = promoted ? '\0promoted' : row.category || '\0other';
 				if (key !== group) {
 					group = key;
-					list.append(groupHeader(row.featured ? 'Featured' : row.category || 'Other', row.featured ? undefined : row.color));
+					list.append(groupHeader(promoted ? 'Promoted' : row.category || 'Other', promoted ? undefined : row.color));
 				}
 			}
 			const tint = tintOf(row.color);
-			const el = h('div', 'ver-row' + (row.target === 'stack' ? ' ver-stack' : '') + (row.featured ? ' ver-featured' : '') + (tint ? ' ver-tinted' : ''));
+			const el = h('div', 'ver-row' + (row.target === 'stack' ? ' ver-stack' : '') + (kind ? ' ver-featured ver-level-' + kind : '') + (tint ? ' ver-tinted' : ''));
 			el.setAttribute('role', 'listitem');
 			if (tint) {
 				el.style.setProperty('--ver-cat', tint);
@@ -146,7 +165,7 @@
 			// Left-aligned and cut from the left (see .ver-name): the end of a path is the name that matters.
 			const name = h('span', 'ver-name');
 			name.append(h('bdi', undefined, row.label));
-			name.title = row.target + (row.featured ? ' (featured)' : '') + (row.category ? ' (' + row.category + ')' : '') + (row.since ? ' (since ' + row.since + ')' : '');
+			name.title = row.target + (kind ? ' (' + LEVELS[kind].name + ')' : '') + (row.category ? ' (' + row.category + ')' : '') + (row.since ? ' (since ' + row.since + ')' : '');
 			const control = h('span', 'ver-control');
 			control.append(plus(row, 'major', v.canBump, post), h('span', 'ver-version', row.version), plus(row, 'minor', v.canBump, post));
 			// The stack cannot be featured: an empty slot keeps the rows lined up.

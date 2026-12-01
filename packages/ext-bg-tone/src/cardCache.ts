@@ -1,5 +1,5 @@
 import { LogoAlign, LogoFit, normalizeLogoAlign, normalizeLogoFit } from './logo.ts';
-import { NO_VERSIONS, VersionsState, parseVersionsState } from './versions.ts';
+import { MainPackage, NO_VERSIONS, VersionsState, parseVersionsState } from './versions.ts';
 
 /** workspaceState key of the last Repo Identity card the extension drew in this workspace. */
 export const CARD_SNAPSHOT_KEY = 'bgTone.cardSnapshot';
@@ -38,6 +38,11 @@ export interface CardSnapshot {
 	name: string;
 	/** The repo's stack version (`versions.json`), shown small beside the name; empty when the repo has none. */
 	version: string;
+	/**
+	 * The main package (`versions.json`, the `main` feature level), or null. With one, the card leads with its
+	 * version and shows the stack version (`version`) in a badge beside it.
+	 */
+	main: MainPackage | null;
 	/** Files with uncommitted changes (`git status`), shown beside the version; null when unknown (no git, no repo). */
 	changes: number | null;
 	color: string;
@@ -54,6 +59,7 @@ export interface CardSnapshot {
 export interface FreshCard {
 	name: string;
 	version: string;
+	main: MainPackage | null;
 	changes: number | null | undefined;
 	color: string;
 	logo: CardLogo | null | undefined;
@@ -69,6 +75,7 @@ export function composeSnapshot(fresh: FreshCard, cached: CardSnapshot | undefin
 	return {
 		name: fresh.name,
 		version: fresh.version,
+		main: fresh.main,
 		changes: fresh.changes !== undefined ? fresh.changes : cached?.changes ?? null,
 		color: fresh.color,
 		logo: fresh.logo !== undefined ? fresh.logo : cached?.logo ?? null,
@@ -96,7 +103,9 @@ export function parseSnapshot(raw: unknown): CardSnapshot | undefined {
 	const version = typeof s.version === 'string' ? s.version : '';
 	const changes = typeof s.changes === 'number' && Number.isInteger(s.changes) && s.changes >= 0 ? s.changes : null;
 	const commits = Array.isArray(s.commits) ? s.commits : [];
-	return { name: s.name, version, changes, color: s.color, logo, agents: s.agents, commits, actions: s.actions, versions: parseVersionsState(s.versions) };
+	// A snapshot from before the main package existed has none.
+	const main = s.main && typeof s.main.label === 'string' && s.main.label && typeof s.main.version === 'string' && s.main.version ? { label: s.main.label, version: s.main.version } : null;
+	return { name: s.name, version, main, changes, color: s.color, logo, agents: s.agents, commits, actions: s.actions, versions: parseVersionsState(s.versions) };
 }
 
 /** Escapes a value for a double-quoted HTML attribute. */

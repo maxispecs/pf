@@ -6,7 +6,10 @@ import { LogoService, pickLogoPath, webviewLogoSrc } from './logoService.ts';
 import { readConfig, repoName, resetBgTone, updateBgTone } from './settings.ts';
 import { statusNotice } from './actions.ts';
 import type { ActionsService } from './actionsService.ts';
-import { configFilePath, onDidChangeRepoConfig } from './store.ts';
+import { configFilePath, onDidChangeRepoConfig, primaryFolder } from './store.ts';
+import { CATEGORY_PALETTE, categoriesPage, categoryEditFromMessage } from './categories.ts';
+import { VERSIONS_FILE } from './stackVersion.ts';
+import type { VersionsService } from './versionsService.ts';
 import { SURFACE_LABELS, computePreview, isWritableKey, sanitizeSetting } from './settingsModel.ts';
 import type { PreviewInput } from './settingsModel.ts';
 
@@ -25,9 +28,11 @@ type InboundMessage =
 	| { type: 'reset' }
 	| { type: 'setFeatured'; id: unknown; featured: unknown }
 	| { type: 'refreshActions' }
+	| { type: 'categoryEdit'; edit: unknown }
+	| { type: 'setCategory'; target: unknown; category: unknown }
 	| { type: 'openSettingsJson' };
 
-export type SettingsTab = 'tone' | 'logo' | 'actions';
+export type SettingsTab = 'tone' | 'logo' | 'actions' | 'versions';
 
 function nonce(): string {
 	const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -47,7 +52,7 @@ export class SettingsPanel implements vscode.Disposable {
 	private requestedTab: SettingsTab | undefined;
 	private ready = false;
 
-	static show(context: vscode.ExtensionContext, logos: LogoService, actions: ActionsService, tab?: SettingsTab): void {
+	static show(context: vscode.ExtensionContext, logos: LogoService, actions: ActionsService, versions: VersionsService, tab?: SettingsTab): void {
 		if (SettingsPanel.instance) {
 			SettingsPanel.instance.panel.reveal(undefined, false);
 			if (tab) {
@@ -61,19 +66,19 @@ export class SettingsPanel implements vscode.Disposable {
 			vscode.ViewColumn.Active,
 			SettingsPanel.options(context),
 		);
-		SettingsPanel.instance = new SettingsPanel(panel, context, logos, actions);
+		SettingsPanel.instance = new SettingsPanel(panel, context, logos, actions, versions);
 		if (tab) {
 			SettingsPanel.instance.showTab(tab);
 		}
 	}
 
 	/** Re-attaches a panel restored by VS Code after a reload. */
-	static restore(panel: vscode.WebviewPanel, context: vscode.ExtensionContext, logos: LogoService, actions: ActionsService): void {
+	static restore(panel: vscode.WebviewPanel, context: vscode.ExtensionContext, logos: LogoService, actions: ActionsService, versions: VersionsService): void {
 		if (SettingsPanel.instance) {
 			panel.dispose();
 			return;
 		}
-		SettingsPanel.instance = new SettingsPanel(panel, context, logos, actions);
+		SettingsPanel.instance = new SettingsPanel(panel, context, logos, actions, versions);
 	}
 
 	private static options(context: vscode.ExtensionContext): vscode.WebviewPanelOptions & vscode.WebviewOptions {
@@ -91,11 +96,13 @@ export class SettingsPanel implements vscode.Disposable {
 		private readonly context: vscode.ExtensionContext,
 		private readonly logos: LogoService,
 		private readonly actions: ActionsService,
+		private readonly versions: VersionsService,
 	) {
 		panel.webview.options = SettingsPanel.options(context);
 		panel.webview.html = this.html();
 		this.updateChrome();
 
+		this.disposables.push(...this.watchVersions());
 		this.disposables.push(
 			panel.onDidDispose(() => this.dispose()),
 			panel.webview.onDidReceiveMessage((m: InboundMessage) => {
@@ -112,6 +119,17 @@ export class SettingsPanel implements vscode.Disposable {
 				this.postState();
 			}),
 		);
+	}
+
+	/** The Versions tab follows `versions.json`: a bump, a terminal edit or the other category pickers all redraw it. */
+	private watchVersions(): vscode.Disposable[] {
+		const folder = primaryFolder();
+		if (!folder) {
+			return [];
+		}
+		const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, VERSIONS_FILE));
+		const post = () => this.postState();
+		return [watcher, watcher.onDidChange(post), watcher.onDidCreate(post), watcher.onDidDelete(post)];
 	}
 
 	private html(): string {
@@ -176,6 +194,11 @@ export class SettingsPanel implements vscode.Disposable {
 			surfaceMeta: ALL_SURFACES.map(id => ({ id, ...SURFACE_LABELS[id], defaultBase: defaultBaseFor(kind, id) ?? '#808080' })),
 			logo,
 			preview: computePreview(config, kind),
+			versions: {
+				page: categoriesPage(this.versions.current()) ?? null,
+				canEdit: vscode.workspace.isTrusted,
+				palette: CATEGORY_PALETTE,
+			},
 			actions: {
 				status: this.actions.status.type,
 				notice: statusNotice(this.actions.status),
@@ -281,6 +304,32 @@ export class SettingsPanel implements vscode.Disposable {
 			}
 			case 'refreshActions':
 				await this.actions.refresh();
+				return;
+			case 'categoryEdit': {
+				// Only the shape is taken from the page; the planner checks the names and the file just read.
+				const edit = categoryEditFromMessage(message.edit);
+				if (!edit) {
+					this.postState();
+					return;
+				}
+				if (edit.kind === 'remove') {
+					const count = categoriesPage(this.versions.current())?.categories.find(c => c.name === edit.name)?.count ?? 0;
+					const answer = await vscode.window.showWarningMessage(
+						`Remove the category "${edit.name}"? Its ${count} package${count === 1 ? '' : 's'} stay in the list without a category.`,
+						{ modal: true },
+						'Remove',
+					);
+					if (answer !== 'Remove') {
+						return;
+					}
+				}
+				await this.versions.editCategories(edit);
+				this.postState(); // also snaps a refused input back to the stored value
+				return;
+			}
+			case 'setCategory':
+				await this.versions.setCategory(message.target, message.category === '' ? null : message.category);
+				this.postState();
 				return;
 			case 'randomize':
 				await updateBgTone(this.context, 'color', colorFromName(repoName()));

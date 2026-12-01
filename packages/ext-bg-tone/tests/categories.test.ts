@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
 	CATEGORY_PALETTE,
+	categoriesPage,
 	categoryCounts,
+	categoryEditFromMessage,
 	categoryNameProblem,
 	planCategorize,
 	planCategoryEdit,
@@ -130,7 +132,9 @@ test('the file written by an edit is read back the same way, in the CLI order', 
 	const plan = planCategoryEdit(doc({ featured: ['packages/c'] }), { kind: 'add', name: 'infra', color: '#2bb8a6' });
 	const file = parseVersionsFile((plan as { text: string }).text)!;
 	assert.deepEqual(file.categories.map(c => [c.name, c.color]), [['core', '#4aa3ff'], ['data', undefined], ['ui', '#b180d7'], ['infra', '#2bb8a6']]);
-	assert.deepEqual(Object.keys(parse(plan)), ['stack', 'featured', 'categories', 'hooks', 'packages']);
+	// A legacy featured array is migrated into the entries and not written back.
+	assert.deepEqual(Object.keys(parse(plan)), ['stack', 'categories', 'hooks', 'packages']);
+	assert.equal(parse(plan).packages['packages/c'].featured, 'promoted');
 	assert.deepEqual([...categoryCounts(file)], [['core', 2], ['data', 0], ['ui', 0], ['infra', 0]]);
 });
 
@@ -146,4 +150,40 @@ test('names and colors typed in the pickers are checked like the CLI checks them
 	assert.equal(validateCategoryColor(' #abc '), undefined);
 	assert.ok(validateCategoryColor('blue'));
 	assert.ok(CATEGORY_PALETTE.every(p => categoryColor(p.color) === p.color));
+});
+
+test('categoriesPage lists the categories with counts and every package with its category', () => {
+	const page = categoriesPage(parseVersionsFile(doc()));
+	assert.deepEqual(page?.categories, [
+		{ name: 'core', color: '#4aa3ff', count: 2 },
+		{ name: 'data', count: 0 },
+		{ name: 'ui', color: '#b180d7', count: 0 },
+	]);
+	assert.deepEqual(page?.packages, [
+		{ target: 'packages/a', label: 'a', category: 'core' },
+		{ target: 'packages/b', label: 'b', category: 'core' },
+		{ target: 'packages/c', label: 'c' },
+	]);
+});
+
+test('categoriesPage treats a category the file does not define as none, and has no page without a file', () => {
+	const text = JSON.stringify({ stack: { version: '1.0' }, categories: { core: {} }, packages: { 'p/x': { version: '1.0', category: 'ghost' } } });
+	assert.deepEqual(categoriesPage(parseVersionsFile(text))?.packages, [{ target: 'p/x', label: 'x' }]);
+	assert.equal(categoriesPage(undefined), undefined);
+	assert.deepEqual(categoriesPage(parseVersionsFile(JSON.stringify({ stack: { version: '1.0' } }))), { categories: [], packages: [] });
+});
+
+test('categoryEditFromMessage keeps only well-formed edits and only their known fields', () => {
+	assert.deepEqual(categoryEditFromMessage({ kind: 'add', name: 'x' }), { kind: 'add', name: 'x' });
+	assert.deepEqual(categoryEditFromMessage({ kind: 'add', name: 'x', color: '' }), { kind: 'add', name: 'x' });
+	assert.deepEqual(categoryEditFromMessage({ kind: 'add', name: 'x', color: '#fff', extra: 1 }), { kind: 'add', name: 'x', color: '#fff' });
+	assert.deepEqual(categoryEditFromMessage({ kind: 'color', name: 'x', color: null }), { kind: 'color', name: 'x', color: null });
+	assert.deepEqual(categoryEditFromMessage({ kind: 'rename', name: 'x', to: 'y' }), { kind: 'rename', name: 'x', to: 'y' });
+	assert.deepEqual(categoryEditFromMessage({ kind: 'move', name: 'x', by: -1 }), { kind: 'move', name: 'x', by: -1 });
+	assert.deepEqual(categoryEditFromMessage({ kind: 'remove', name: 'x' }), { kind: 'remove', name: 'x' });
+
+	for (const bad of [null, 'x', {}, { kind: 'add' }, { kind: 'add', name: 1 }, { kind: 'add', name: 'x', color: 5 }, { kind: 'color', name: 'x' },
+		{ kind: 'rename', name: 'x' }, { kind: 'move', name: 'x', by: 2 }, { kind: 'drop', name: 'x' }]) {
+		assert.equal(categoryEditFromMessage(bad), undefined, JSON.stringify(bad));
+	}
 });

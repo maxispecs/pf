@@ -40,7 +40,7 @@ pf sys apply              # install pulpfixer suite
 
 Needs Node >= 18 and npm, no token: pf and its packages are public on the cellars registry. The first part only runs when npm's global directory is not writable (Homebrew Node: `EACCES`): it switches npm to a user-owned prefix, `~/.npm-global`, so no `sudo` is needed. `--registry` applies to this install only. Then run `pf` in any repo; `pf update` keeps it current. More options (from source, plugins, dry run) are in [Getting started](packages/docs/content/getting-started.mdx).
 
-Afterwards, `pf doctor` checks the machine and `pf rp` (in a repo) hooks pf's helpers in. `pf update` keeps pf, its plugins, skills and installed suite extensions current. Details are in [After installing](packages/docs/content/getting-started.mdx#after-installing).
+Afterwards, `pf doctor` checks the machine and `pf rp` (in a repo) hooks pf's helpers in. `pf update` keeps pf, its plugins, skills and installed suite extensions and features (the window switcher) current. Details are in [After installing](packages/docs/content/getting-started.mdx#after-installing).
 
 ## This repo
 

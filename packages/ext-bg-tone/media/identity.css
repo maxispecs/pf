@@ -51,6 +51,15 @@ body.logo-drop .logo { outline: 2px dashed var(--vscode-focusBorder); outline-of
 	white-space: nowrap;
 }
 .version { overflow: hidden; text-overflow: ellipsis; }
+.stack-badge {
+	flex: none;
+	padding: 0 6px;
+	border-radius: 8px;
+	font-size: 0.85em;
+	line-height: 1.5;
+	color: var(--vscode-badge-foreground);
+	background: var(--vscode-badge-background);
+}
 .changes {
 	display: inline-flex;
 	align-items: center;

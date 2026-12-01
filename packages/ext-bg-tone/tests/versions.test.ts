@@ -10,6 +10,7 @@ import {
 	parseVersionsState,
 	pendingChanges,
 	planBump,
+	mainPackage,
 	planFeature,
 	previewBump,
 	shortLabels,
@@ -151,45 +152,78 @@ test('versionsState lists the stack first and drops the storage folder from the 
 	assert.deepEqual(versionsState(undefined, { stackDone: false, canBump: true }).rows, []);
 });
 
-test('featured packages are listed right after the stack, in featured order, and flagged', () => {
+test('feature levels order the rows: main, stack, promoted, then each category with its regular packages first', () => {
+	const text = JSON.stringify({
+		stack: { version: '1.0' },
+		categories: { core: { color: '#4aa3ff' }, extra: {} },
+		packages: {
+			'packages/aws': { version: '2.0', type: 'node', category: 'core' },
+			'packages/db': { version: '1.0', type: 'node' },
+			'packages/kit': { version: '1.4', type: 'node', category: 'core', featured: 'regular' },
+			'packages/web': { version: '1.0', type: 'node', category: 'extra', featured: 'promoted' },
+			'packages/zed': { version: '3.1', type: 'node', featured: 'main' },
+			'packages/api': { version: '1.0', type: 'node', category: 'extra', featured: 'promoted' },
+		},
+	});
+	const file = parseVersionsFile(text)!;
+	assert.deepEqual(file.featured, { 'packages/api': 'promoted', 'packages/kit': 'regular', 'packages/web': 'promoted', 'packages/zed': 'main' });
+	const state = versionsState(file, { stackDone: false, canBump: true });
+	assert.deepEqual(state.rows.map(r => [r.label, r.level]), [
+		['zed', 'main'],
+		['stack', undefined],
+		['api', 'promoted'],
+		['web', 'promoted'],
+		['kit', 'regular'], // first in core
+		['aws', undefined],
+		['db', undefined],
+	]);
+	assert.deepEqual(mainPackage(file), { label: 'zed', version: '3.1' });
+	assert.equal(mainPackage(parseVersionsFile(FILE)), undefined);
+	assert.equal(mainPackage(undefined), undefined);
+	// Without categories the regular packages still come first among the rest.
+	const plain = parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"a":{"version":"1.0"},"b":{"version":"1.0","featured":"regular"}}}')!;
+	assert.deepEqual(versionsState(plain, { stackDone: false, canBump: true }).rows.map(r => r.label), ['stack', 'b', 'a']);
+});
+
+test('a legacy featured array is read as promoted and a write drops it; odd values are ignored', () => {
 	const text = JSON.stringify({
 		stack: { version: '1.0' },
 		featured: ['packages/kit', 'packages/gone', 'packages/aws'],
 		packages: {
 			'packages/aws': { version: '2.0', type: 'node' },
 			'packages/db': { version: '1.0', type: 'node' },
-			'packages/kit': { version: '1.4', type: 'node' },
+			'packages/kit': { version: '1.4', type: 'node', featured: 'main' },
 		},
 	});
 	const file = parseVersionsFile(text)!;
-	assert.deepEqual(file.featured, ['packages/kit', 'packages/aws']);
-	const state = versionsState(file, { stackDone: false, canBump: true });
-	assert.deepEqual(state.rows.map(r => [r.label, r.featured]), [
-		['stack', false],
-		['kit', true],
-		['aws', true],
-		['db', false],
-	]);
-	// A bump keeps the featured list where it is.
+	// An own level wins over the array; unknown paths are skipped.
+	assert.deepEqual(file.featured, { 'packages/aws': 'promoted', 'packages/kit': 'main' });
+	// A bump writes the levels on the entries and not the array.
 	const plan = planBump(text, 'packages/db', 'minor', { stackDone: true, today: TODAY });
-	assert.equal(plan.ok && JSON.parse(plan.text).featured.join(), 'packages/kit,packages/gone,packages/aws');
-	assert.deepEqual(Object.keys(plan.ok ? JSON.parse(plan.text) : {}), ['stack', 'featured', 'packages']);
-	// A malformed featured list means nothing is featured.
-	assert.deepEqual(parseVersionsFile('{"stack":{"version":"1.0"},"featured":"kit"}')?.featured, []);
-	assert.deepEqual(parseVersionsFile('{"stack":{"version":"1.0"},"featured":[1]}')?.featured, []);
+	const written = plan.ok ? JSON.parse(plan.text) : {};
+	assert.equal('featured' in written, false);
+	assert.deepEqual(Object.keys(written), ['stack', 'packages']);
+	assert.equal(written.packages['packages/aws'].featured, 'promoted');
+	assert.equal(written.packages['packages/kit'].featured, 'main');
+	// A malformed top-level featured means nothing is featured, and an unknown level is ignored.
+	assert.deepEqual(parseVersionsFile('{"stack":{"version":"1.0"},"featured":"kit"}')?.featured, {});
+	assert.deepEqual(parseVersionsFile('{"stack":{"version":"1.0"},"featured":[1]}')?.featured, {});
+	assert.deepEqual(parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"a":{"version":"1.0","featured":"huge"}}}')?.featured, {});
+	// A second main (the CLI refuses it) reads as promoted.
+	const two = parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"a":{"version":"1.0","featured":"main"},"b":{"version":"1.0","featured":"main"}}}')!;
+	assert.deepEqual(two.featured, { a: 'main', b: 'promoted' });
 });
 
-test('categories group the rows in file order, with the featured block still first', () => {
+test('categories group the rows in file order, with the promoted block still first', () => {
 	const text = JSON.stringify({
 		stack: { version: '1.0' },
-		featured: ['packages/web'],
 		categories: { core: { color: '#4AA3FF' }, plain: {}, bad: { color: 'red' }, ' pad': { color: '#fff' }, empty: null },
 		packages: {
 			'packages/aws': { version: '2.0', type: 'node', category: 'plain' },
 			'packages/db': { version: '1.0', type: 'node' },
 			'packages/gone': { version: '1.0', type: 'node', category: 'nowhere' },
 			'packages/kit': { version: '1.4', type: 'node', category: 'core' },
-			'packages/web': { version: '1.0', type: 'node', category: 'core' },
+			'packages/web': { version: '1.0', type: 'node', category: 'core', featured: 'promoted' },
 			'packages/zed': { version: '1.0', type: 'node', category: 'core' },
 		},
 	});
@@ -197,14 +231,14 @@ test('categories group the rows in file order, with the featured block still fir
 	// A bad color keeps the category without one, a non-object value too; a padded name is dropped.
 	assert.deepEqual(file.categories, [{ name: 'core', color: '#4aa3ff' }, { name: 'plain' }, { name: 'bad' }, { name: 'empty' }]);
 	const state = versionsState(file, { stackDone: false, canBump: true });
-	assert.deepEqual(state.rows.map(r => [r.label, r.featured, r.category, r.color]), [
-		['stack', false, undefined, undefined],
-		['web', true, 'core', '#4aa3ff'], // featured block first, keeps its category color
-		['kit', false, 'core', '#4aa3ff'],
-		['zed', false, 'core', '#4aa3ff'],
-		['aws', false, 'plain', undefined],
-		['db', false, undefined, undefined], // no category
-		['gone', false, undefined, undefined], // a category that is not defined counts as none
+	assert.deepEqual(state.rows.map(r => [r.label, r.level, r.category, r.color]), [
+		['stack', undefined, undefined, undefined],
+		['web', 'promoted', 'core', '#4aa3ff'], // promoted block first, keeps its category color
+		['kit', undefined, 'core', '#4aa3ff'],
+		['zed', undefined, 'core', '#4aa3ff'],
+		['aws', undefined, 'plain', undefined],
+		['db', undefined, undefined, undefined], // no category
+		['gone', undefined, undefined, undefined], // a category that is not defined counts as none
 	]);
 	assert.deepEqual(state.categories, file.categories);
 	// Without categories the order is the old one.
@@ -226,11 +260,12 @@ test('bumping or featuring keeps categories and each package category', () => {
 	assert.deepEqual(bumped.categories, doc.categories);
 	assert.equal(bumped.packages['packages/a'].category, 'core');
 	assert.equal(bumped.packages['packages/a'].version, '1.1');
-	const feature = planFeature(text, 'packages/b', true);
+	const feature = planFeature(text, 'packages/b', 'promoted');
 	const featured = feature.ok ? JSON.parse(feature.text) : {};
 	assert.deepEqual(featured.categories, doc.categories);
 	assert.equal(featured.packages['packages/a'].category, 'core');
-	assert.deepEqual(Object.keys(featured), ['stack', 'featured', 'categories', 'hooks', 'packages']);
+	assert.equal(featured.packages['packages/b'].featured, 'promoted');
+	assert.deepEqual(Object.keys(featured), ['stack', 'categories', 'hooks', 'packages']);
 });
 
 test('parseVersionsState accepts only hex colors for categories and rows', () => {
@@ -252,6 +287,14 @@ test('parseVersionsState accepts only hex colors for categories and rows', () =>
 	const old = JSON.parse(JSON.stringify(state));
 	delete old.categories;
 	assert.deepEqual(parseVersionsState(old).categories, []);
+});
+
+test('parseVersionsState keeps feature levels, reads an old featured flag as promoted and drops unknown levels', () => {
+	const row = (extra: Record<string, unknown>) => ({ target: 'packages/a', label: 'a', version: '1.0', since: '', tips: { major: '', minor: '' }, ...extra });
+	const base = { pending: null, canBump: true, stackDone: false, hint: '', categories: [] };
+	const parsed = parseVersionsState({ ...base, rows: [row({ level: 'main' }), row({ featured: true }), row({ featured: false }), row({ level: 'huge' }), row({ level: '__proto__' })] });
+	assert.deepEqual(parsed.rows.map(r => r.level), ['main', 'promoted', undefined, undefined, undefined]);
+	assert.equal(parsed.rows.every(r => !('featured' in r)), true);
 });
 
 test('parseVersionsState keeps only well-formed rows', () => {
@@ -312,46 +355,80 @@ test('localDate is the local calendar day', () => {
 	assert.equal(localDate(new Date(2026, 0, 5)), '2026-01-05');
 });
 
-test('planFeature adds to and removes from the featured list, like the CLI', () => {
-	const doc = (featured?: string[]) =>
+test('planFeature sets, changes and clears the level on the entry, like the CLI', () => {
+	const doc = (levels: Record<string, string> = {}, extra: Record<string, unknown> = {}) =>
 		JSON.stringify({
 			stack: { version: '1.0' },
-			...(featured ? { featured } : {}),
 			hooks: { postSync: 'x' },
-			packages: { 'packages/b': { version: '1.0', type: 'node' }, 'packages/a': { version: '1.0', type: 'node' } },
+			...extra,
+			packages: {
+				'packages/b': { version: '1.0', type: 'node', ...(levels.b ? { featured: levels.b } : {}) },
+				'packages/a': { version: '1.0', type: 'node', ...(levels.a ? { featured: levels.a } : {}) },
+			},
 		});
-	const on = planFeature(doc(), 'packages/b', true);
+	const on = planFeature(doc(), 'packages/b', 'regular');
 	assert.ok(on.ok && on.changed);
 	const next = on.ok ? JSON.parse(on.text) : {};
-	assert.deepEqual(next.featured, ['packages/b']);
-	assert.deepEqual(Object.keys(next), ['stack', 'featured', 'hooks', 'packages']);
+	assert.deepEqual(Object.keys(next), ['stack', 'hooks', 'packages']);
 	assert.deepEqual(Object.keys(next.packages), ['packages/a', 'packages/b']);
+	assert.equal(next.packages['packages/b'].featured, 'regular');
 	assert.equal(next.packages['packages/b'].version, '1.0');
 	assert.equal(next.stack.version, '1.0');
 
-	// Appended last, stale entries kept.
-	const more = planFeature(doc(['packages/gone']), 'packages/a', true);
-	assert.deepEqual(more.ok ? JSON.parse(more.text).featured : null, ['packages/gone', 'packages/a']);
+	// A level change.
+	const up = planFeature(doc({ b: 'regular' }), 'packages/b', 'promoted');
+	assert.equal(up.ok ? JSON.parse(up.text).packages['packages/b'].featured : null, 'promoted');
 
-	// Removing the last one drops the key.
-	const off = planFeature(doc(['packages/a']), 'packages/a', false);
+	// Removing the level drops the key.
+	const off = planFeature(doc({ a: 'promoted' }), 'packages/a', null);
 	assert.ok(off.ok && off.changed);
-	assert.equal(off.ok && 'featured' in JSON.parse(off.text), false);
+	assert.equal(off.ok && 'featured' in JSON.parse(off.text).packages['packages/a'], false);
 
 	// Nothing to do leaves the text alone.
-	const same = planFeature(doc(['packages/a']), 'packages/a', true);
-	assert.ok(same.ok && !same.changed && same.text === doc(['packages/a']));
-	assert.ok(planFeature(doc(), 'packages/a', false).ok);
+	const same = planFeature(doc({ a: 'promoted' }), 'packages/a', 'promoted');
+	assert.ok(same.ok && !same.changed && same.text === doc({ a: 'promoted' }));
+	assert.ok(planFeature(doc(), 'packages/a', null).ok);
+	assert.equal(planFeature(doc(), 'packages/a', null).ok && (planFeature(doc(), 'packages/a', null) as { changed: boolean }).changed, false);
+});
+
+test('planFeature: a new main demotes the old one to promoted', () => {
+	const text = JSON.stringify({
+		stack: { version: '1.0' },
+		packages: {
+			'packages/a': { version: '1.0', type: 'node', featured: 'main' },
+			'packages/b': { version: '1.0', type: 'node' },
+		},
+	});
+	const plan = planFeature(text, 'packages/b', 'main');
+	const next = plan.ok ? JSON.parse(plan.text) : {};
+	assert.equal(next.packages['packages/b'].featured, 'main');
+	assert.equal(next.packages['packages/a'].featured, 'promoted');
+	assert.equal(planFeature(plan.ok ? plan.text : '', 'packages/b', 'main').ok && (planFeature(plan.ok ? plan.text : '', 'packages/b', 'main') as { changed: boolean }).changed, false);
+});
+
+test('a legacy array moves into the entries on the next feature write', () => {
+	const text = JSON.stringify({
+		stack: { version: '1.0' },
+		featured: ['packages/a'],
+		packages: { 'packages/a': { version: '1.0', type: 'node' }, 'packages/b': { version: '1.0', type: 'node' } },
+	});
+	const plan = planFeature(text, 'packages/b', 'regular');
+	const next = plan.ok ? JSON.parse(plan.text) : {};
+	assert.equal('featured' in next, false);
+	assert.equal(next.packages['packages/a'].featured, 'promoted');
+	assert.equal(next.packages['packages/b'].featured, 'regular');
 });
 
 test('planFeature refuses the stack, unknown targets, odd input and a malformed list', () => {
 	const text = '{"stack":{"version":"1.0"},"packages":{"packages/a":{"version":"1.0"}}}';
-	assert.equal(planFeature(text, 'stack', true).ok, false);
-	assert.equal(planFeature(text, 'packages/none', true).ok, false);
-	assert.equal(planFeature(text, '__proto__', true).ok, false);
+	assert.equal(planFeature(text, 'stack', 'main').ok, false);
+	assert.equal(planFeature(text, 'packages/none', 'regular').ok, false);
+	assert.equal(planFeature(text, '__proto__', 'regular').ok, false);
 	assert.equal(planFeature(text, 'packages/a', 'yes').ok, false);
-	assert.equal(planFeature(null, 'packages/a', true).ok, false);
-	assert.equal(planFeature('{"stack":{"version":"1.0"},"featured":"a","packages":{"a":{"version":"1.0"}}}', 'a', true).ok, false);
+	assert.equal(planFeature(text, 'packages/a', true).ok, false);
+	assert.equal(planFeature(text, 'packages/a', undefined).ok, false);
+	assert.equal(planFeature(null, 'packages/a', 'regular').ok, false);
+	assert.equal(planFeature('{"stack":{"version":"1.0"},"featured":"a","packages":{"a":{"version":"1.0"}}}', 'a', 'regular').ok, false);
 });
 
 test('shortLabels drops the storage folder and keeps segments only to tell packages apart', () => {

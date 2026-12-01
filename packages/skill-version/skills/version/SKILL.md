@@ -202,8 +202,8 @@ Suggestion: add a "Versioning" rule to AGENTS.md so agents bump the minor versio
 | Bump a package | `node scripts/version.mjs bump <path-or-name> <major\|minor>` |
 | Bump several packages (stack minor +1 once) | `node scripts/version.mjs bump <path> <part> [<path> <part> ...]` |
 | Bump the stack only | `node scripts/version.mjs bump stack <major\|minor>` |
-| Feature packages (list them first, after the stack) | `node scripts/version.mjs feature <path-or-name> [<path-or-name> ...]` |
-| Remove packages from the featured list | `node scripts/version.mjs unfeature <path-or-name> [...]` |
+| Feature packages (a level each: `regular`, `promoted`, `main`) | `node scripts/version.mjs feature [--level regular\|promoted\|main] <path-or-name> [<path-or-name> ...]` |
+| Take packages out of the featured levels | `node scripts/version.mjs unfeature <path-or-name> [...]` |
 | List, create, recolor or remove categories | `node scripts/version.mjs category [<name>] [--color <#hex\|none>] [--remove]` |
 | Put packages in a category (or take them out) | `node scripts/version.mjs categorize <category> <path-or-name> [...]` / `categorize --none <path-or-name> [...]` |
 | Preview any bump, feature, unfeature, category or categorize | add `--dry-run` |
@@ -222,7 +222,7 @@ Never edit versions in `package.json` or `pyproject.toml` by hand. Edit `version
 
 ### Featured packages
 
-In a repo with many packages the list gets long. `feature` puts the packages that matter on top: they are listed right after the stack row, in the order they were featured, marked with `★`, in the table, the bump commands and the interactive list. Everything else follows alphabetically. The order is stored in the top-level `featured` array of `versions.json`. Featuring changes no version: no `since`, no stack minor, no sync. Only feature packages when the user asks (or after setup, as a suggestion when there are more than about 8 packages); never choose them for the user. To reorder, `unfeature` then `feature` again. `list --json` has `featured: true|false` on each package. Needs CLI revision 8 or newer.
+In a repo with many packages the list gets long. `feature` marks the packages that matter, at one of three levels (`--level`, default `regular`): **regular** lists the package first inside its own category group (`☆`), **promoted** lists it in the block right after the stack row (`★`), and **main** puts it on top of the list, above the stack row (`◆`). There is at most one main: featuring another package as main makes the old one promoted. Everything else follows alphabetically. The level is stored as `"featured"` on each package in `versions.json`; a top-level `featured` array from CLI revision 9 or older is read as "promoted" and dropped the next time the file is written. Featuring changes no version: no `since`, no stack minor, no sync. Only feature packages when the user asks (or after setup, as a suggestion when there are more than about 8 packages); never choose them for the user. `list --json` has `featured: true|false` and `level: "regular"|"promoted"|"main"|null` on each package, and a top-level `main` (the main package's path or null). Needs CLI revision 10 or newer.
 
 ### Categories
 

@@ -9,7 +9,8 @@ import { identityVisible } from './repoConfig.ts';
 import { isPfRepo } from './store.ts';
 import { VERSIONS_FILE, parseStackVersion } from './stackVersion.ts';
 import { manageCategories, pickCategory } from './categoriesUi.ts';
-import { NO_VERSIONS, VersionsState } from './versions.ts';
+import { pickFeatureLevel } from './featuredUi.ts';
+import { MainPackage, NO_VERSIONS, VersionsState, mainPackage, parseVersionsFile } from './versions.ts';
 import { VersionsService, hasVersionsFile } from './versionsService.ts';
 import * as fs from 'node:fs';
 import { runGit } from './git.ts';
@@ -77,6 +78,19 @@ function stackVersion(): string {
 		return parseStackVersion(fs.readFileSync(path.join(folder.uri.fsPath, VERSIONS_FILE), 'utf8')) ?? '';
 	} catch {
 		return '';
+	}
+}
+
+/** The main package from the repo's versions.json (read fresh, like the stack version); null without one. */
+function mainVersion(): MainPackage | null {
+	const folder = primaryFolder();
+	if (folder?.uri.scheme !== 'file') {
+		return null;
+	}
+	try {
+		return mainPackage(parseVersionsFile(fs.readFileSync(path.join(folder.uri.fsPath, VERSIONS_FILE), 'utf8'))) ?? null;
+	} catch {
+		return null;
 	}
 }
 
@@ -231,7 +245,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 				this.stopPolling();
 			}
 		}, null, this.disposables);
-		view.webview.onDidReceiveMessage((m: { type?: string; id?: unknown; target?: unknown; part?: unknown; on?: unknown; items?: unknown }) => {
+		view.webview.onDidReceiveMessage((m: { type?: string; id?: unknown; target?: unknown; part?: unknown; items?: unknown }) => {
 			if (m?.type === 'ready') {
 				this.refresh();
 				void this.actions.refresh();
@@ -246,8 +260,8 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 				const { target, part } = m as { target?: unknown; part?: unknown };
 				void this.versions.bump(target, part).then(() => this.refresh());
 			} else if (m?.type === 'feature') {
-				// A package path and a yes or no; both are checked against versions.json.
-				void this.versions.setFeatured(m.target, m.on).then(() => this.refresh());
+				// Only a package path comes from the page; the picker and the levels are the extension's own.
+				void pickFeatureLevel(this.versions, m.target).then(() => this.refresh());
 			} else if (m?.type === 'categorize') {
 				// Only a package path comes from the page; the picker and the categories are the extension's own.
 				void pickCategory(this.versions, m.target).then(() => this.refresh());
@@ -324,6 +338,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 			{
 				name: repoName(),
 				version: stackVersion(),
+				main: mainVersion(),
 				changes,
 				color: config.enabled && /^#[0-9a-f]{6}$/i.test(config.color) ? config.color : '',
 				logo: this.logos.loaded ? (logo ? { uri: logo.uri.toString(), mtime: logo.mtime, fit: config.logoFit, align: config.logoAlign } : null) : undefined,
@@ -519,14 +534,14 @@ export class VersionsViewProvider implements vscode.WebviewViewProvider, vscode.
 				this.stopPolling();
 			}
 		}, null, this.disposables);
-		view.webview.onDidReceiveMessage((m: { type?: string; target?: unknown; part?: unknown; on?: unknown }) => {
+		view.webview.onDidReceiveMessage((m: { type?: string; target?: unknown; part?: unknown }) => {
 			if (m?.type === 'ready') {
 				this.refresh();
 			} else if (m?.type === 'bump') {
 				// Only a target and a part come from the page; both are checked against versions.json.
 				void this.versions.bump(m.target, m.part).then(() => this.refresh());
 			} else if (m?.type === 'feature') {
-				void this.versions.setFeatured(m.target, m.on).then(() => this.refresh());
+				void pickFeatureLevel(this.versions, m.target).then(() => this.refresh());
 			} else if (m?.type === 'categorize') {
 				void pickCategory(this.versions, m.target).then(() => this.refresh());
 			} else if (m?.type === 'manageCategories') {

@@ -107,14 +107,22 @@
 		const info = h('div', 'info');
 		const name = h('div', 'name', state.name);
 		info.append(name);
-		// The line below the name: the stack version and, beside it, the files with uncommitted changes.
+		// The line below the name: the version and, beside it, the files with uncommitted changes. The version is the
+		// main package's when the repo has one (the stack version then sits beside it in a badge), else the stack's.
 		const hasChanges = typeof state.changes === 'number' && state.changes > 0;
-		if (state.version || hasChanges) {
+		const main = state.main && typeof state.main.version === 'string' && state.main.version ? state.main : null;
+		const headline = main ? main.version : state.version;
+		if (headline || hasChanges) {
 			const meta = h('div', 'meta');
-			if (state.version) {
-				const version = h('span', 'version', 'v' + state.version);
-				version.title = 'Stack version ' + state.version;
+			if (headline) {
+				const version = h('span', 'version', 'v' + headline);
+				version.title = main ? main.label + ' version ' + main.version : 'Stack version ' + state.version;
 				meta.append(version);
+				if (main && state.version) {
+					const badge = h('span', 'stack-badge', 'stack ' + state.version);
+					badge.title = 'Stack version ' + state.version;
+					meta.append(badge);
+				}
 			}
 			if (hasChanges) {
 				const label = state.changes + (state.changes === 1 ? ' uncommitted file' : ' uncommitted files') + ' - click to commit them';

@@ -241,5 +241,26 @@ label.check .text { display: flex; flex-direction: column; }
 .action-row .codicon { font-size: 16px; flex: none; }
 .action-row .text { flex: 1; min-width: 0; }
 
+/* Versions tab */
+select {
+	font-family: inherit;
+	font-size: inherit;
+	color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground));
+	background: var(--vscode-dropdown-background, var(--vscode-input-background));
+	border: 1px solid var(--vscode-dropdown-border, var(--vscode-input-border, transparent));
+	border-radius: 3px;
+	padding: 4px 8px;
+}
+.cat-list { display: flex; flex-direction: column; }
+.cat-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--vscode-widget-border, transparent); }
+.cat-row:first-child { border-top: none; }
+.cat-row .count { min-width: 76px; text-align: right; }
+.cat-row .text { display: flex; flex-direction: column; min-width: 0; }
+.cat-row input[type="color"].unset { opacity: 0.45; }
+.cat-row button.icon { padding: 3px 6px; line-height: 1; }
+.cat-row button.icon .codicon { font-size: 14px; }
+.cat-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.cat-dot.none { box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.6); }
+
 /* Open / reset buttons under every tab. */
 .footer { margin-top: 16px; }

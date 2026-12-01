@@ -9,7 +9,7 @@ import { confirm, reporter } from '@pulpfixer/kit/ui/prompt';
 import { compareVersions, readJson, readText, takeFlag } from '@pulpfixer/kit/util';
 import { displayVersion } from '@pulpfixer/kit/version';
 import { fetchLatest } from '../update/check.js';
-import { updateSuiteExtensions } from '@pulpfixer/plugin-system';
+import { updateSuiteFeatures } from '@pulpfixer/plugin-system';
 import { updatePlugins } from '../plugins/manage.js';
 import { retireStackSkills, updateSkills } from '../skills/manage.js';
 import { TASKS_HELPER_PATHS, findVerCopies, isTasksHelper, resolveTasksHelper } from './repo.js';
@@ -103,15 +103,20 @@ function refreshRepoTools(ctx: Context, dryRun: boolean, check = false): number 
  * pnpm skills ship with pf (pinned packages), so an old registry install of them in ~/.pf/skills is removed and
  * copies of them that the user installed elsewhere (`pf skill install`) are refreshed from pf.
  */
-async function refreshAddons(check: boolean, dryRun: boolean): Promise<number> {
+async function refreshAddons(check: boolean, dryRun: boolean, features = true): Promise<number> {
   const r = reporter(out());
   r.step('Plugins');
   const plugins = await updatePlugins([], { check, dryRun });
   r.step('Skills');
   const stack = retireStackSkills({ check, dryRun });
   const skills = updateSkills([], { check, dryRun });
-  r.step('Cursor extensions');
-  const extensions = await updateSuiteExtensions({ check, dryRun });
+  // After `npm install -g` the running code is the old pf: the suite step is then handed to the new binary (`--features-only`),
+  // because it rebuilds the window switcher from the helper source the *new* pf ships.
+  let extensions = 0;
+  if (features) {
+    r.step('Cursor extensions and suite features');
+    extensions = await updateSuiteFeatures({ check, dryRun });
+  }
   return plugins || stack || skills || extensions;
 }
 
@@ -126,10 +131,15 @@ export const updateCommand: Command = {
     const yes = takeFlag(rest, '--yes', '-y');
     const dryRun = takeFlag(rest, '--dry-run', '-n');
     const repoOnly = takeFlag(rest, '--repo-only');
+    const featuresOnly = takeFlag(rest, '--features-only');
     const c = out();
     const r = reporter(c);
 
     if (repoOnly) return refreshRepoTools(ctx, dryRun, check);
+    if (featuresOnly) {
+      r.step('Cursor extensions and suite features');
+      return updateSuiteFeatures({ check, dryRun });
+    }
 
     r.step('pf');
     const found = fetchLatest();
@@ -165,9 +175,11 @@ export const updateCommand: Command = {
       return code;
     }
     if (!dryRun) r.ok(`updated to v${displayVersion(found.version)}`);
-    const skills = await refreshAddons(false, dryRun);
-    if (dryRun) return skills;
-    // The repo refresh must use the new version's skill packages (the version CLI and pnpm helper), so hand over to the new binary.
+    const addons = await refreshAddons(false, dryRun, false);
+    if (dryRun) return addons || (await updateSuiteFeatures({ dryRun }));
+    // The suite features (the window switcher helper) and the repo refresh must use the new version's files, so hand over to the new binary.
+    const features = await runCmd({ argv: ['pf', 'update', '--features-only'], cwd: ctx.cwd }, { quiet: true });
+    const skills = addons || features;
     if (hasRepoTools(ctx)) return (await runCmd({ argv: ['pf', 'update', '--repo-only'], cwd: ctx.cwd }, { quiet: true })) || skills;
     return skills;
   },

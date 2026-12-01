@@ -11,7 +11,7 @@ import { applyObsidian } from './obsidian/apply.js';
 import { detectObsidian, listVaults, obsidianConfigDir, resolveVault } from './obsidian/vaults.js';
 import { cachedPreset, fetchPreset } from './presets.js';
 import { SUITE_PACKAGE, fetchSuite, featureOf, withBuiltins, type FetchedSuite, type Suite, type SuiteFeature } from './suitefile.js';
-import { installSwitcher, switcherStatus } from './switcher/install.js';
+import { installSwitcher, switcherStatus, updateSwitcher } from './switcher/install.js';
 import { readSuiteState, recordEnabled } from './suitestate.js';
 
 /**
@@ -265,4 +265,15 @@ export async function updateSuiteExtensions(opts: { check?: boolean; dryRun?: bo
     } else r.ok(`updated ${p.id} v${short(installed)} -> v${short(p.version)} (reload the Cursor window to use it)`);
   }
   return fails ? 1 : 0;
+}
+
+/**
+ * The suite part of `pf update`: the Cursor extensions that are installed (`updateSuiteExtensions`) and the suite
+ * features pf itself carries that are installed (the window switcher: rebuilt when this pf ships a different helper).
+ * Neither installs what is missing. Returns the exit code.
+ */
+export async function updateSuiteFeatures(opts: { check?: boolean; dryRun?: boolean; offline?: boolean } = {}): Promise<number> {
+  const extensions = await updateSuiteExtensions(opts);
+  const switcher = await updateSwitcher(opts);
+  return extensions || switcher;
 }

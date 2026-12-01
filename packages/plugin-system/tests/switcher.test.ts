@@ -8,8 +8,8 @@ import { projectSlug } from '@pulpfixer/kit/chats';
 import { parseHotkey } from '@pulpfixer/kit/hotkey';
 import { switcherCommand } from '../src/commands/switcher.js';
 import { BUILTIN_FEATURES, withBuiltins } from '../src/suitefile.js';
-import { featureStatuses } from '../src/suite.js';
-import { LABEL, helperConfig, helperSource, infoPlist, launchAgentPlist, switcherPaths } from '../src/switcher/install.js';
+import { featureStatuses, updateSuiteFeatures } from '../src/suite.js';
+import { LABEL, helperConfig, helperSource, infoPlist, launchAgentPlist, sourceStamp, switcherPaths, updateSwitcher } from '../src/switcher/install.js';
 import {
   NO_AGENTS,
   UNFINISHED_MAX_MS,
@@ -32,6 +32,7 @@ import {
   localPath,
   normalizeColor,
   parseOpenFolders,
+  parseRecentPaths,
   projectName,
   resolveLogo,
   switcherJson,
@@ -141,11 +142,11 @@ test('listWindows gives name, tone color and logo per open folder', () => {
   const file = path.join(root, 'storage.json');
   write(file, storage([a, b, gone], b));
 
-  const got = listWindows(file, undefined, { home: tmp('nohome') });
+  const got = listWindows(file, undefined, { home: tmp('nohome'), recent: false });
   assert.ok('windows' in got);
   assert.deepEqual(got.windows, [
-    { path: b, name: 'beta', color: NEUTRAL_COLOR, logo: null, active: true, agents: NO_AGENTS },
-    { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), active: false, agents: NO_AGENTS },
+    { path: b, name: 'beta', color: NEUTRAL_COLOR, logo: null, active: true, agents: NO_AGENTS, open: true },
+    { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), active: false, agents: NO_AGENTS, open: true },
   ]);
   assert.deepEqual(switcherJson(got.windows).schema, SWITCHER_SCHEMA);
 });
@@ -408,4 +409,106 @@ test('listWindows adds each window\'s agents', () => {
   const off = listWindows(file, undefined, { home, agents: false });
   assert.ok('windows' in off);
   assert.deepEqual(off.windows[0]!.agents, NO_AGENTS);
+});
+
+// ---- updating with pf ----
+
+test('sourceStamp identifies the helper and goes into helper.json', () => {
+  const stamp = sourceStamp();
+  assert.match(stamp, /^[0-9a-f]{12}$/);
+  assert.equal(sourceStamp(), stamp);
+  const parsed = parseHotkey('option+space');
+  assert.ok('hotkey' in parsed);
+  assert.equal(helperConfig(parsed.hotkey, { PATH: '/x' }).build, stamp);
+});
+
+async function withSwitcherHome<T>(fn: (dirs: { home: string; agents: string }) => Promise<T>): Promise<T> {
+  const home = tmp('upd');
+  const agents = tmp('updagents');
+  const prev = { h: process.env.PF_HOME, l: process.env.PF_LAUNCH_AGENTS_DIR };
+  process.env.PF_HOME = home;
+  process.env.PF_LAUNCH_AGENTS_DIR = agents;
+  const orig = process.stdout.write.bind(process.stdout);
+  const origErr = process.stderr.write.bind(process.stderr);
+  (process.stdout as { write: unknown }).write = () => true;
+  (process.stderr as { write: unknown }).write = () => true;
+  try {
+    return await fn({ home, agents });
+  } finally {
+    (process.stdout as { write: unknown }).write = orig;
+    (process.stderr as { write: unknown }).write = origErr;
+    if (prev.h === undefined) delete process.env.PF_HOME;
+    else process.env.PF_HOME = prev.h;
+    if (prev.l === undefined) delete process.env.PF_LAUNCH_AGENTS_DIR;
+    else process.env.PF_LAUNCH_AGENTS_DIR = prev.l;
+  }
+}
+
+test('pf update leaves a switcher that is not installed alone', async () => {
+  await withSwitcherHome(async ({ home, agents }) => {
+    assert.equal(await updateSwitcher(), 0);
+    assert.equal(await updateSwitcher({ dryRun: true }), 0);
+    assert.deepEqual(fs.readdirSync(home), []);
+    assert.deepEqual(fs.readdirSync(agents), []);
+  });
+});
+
+test('pf update --check and --dry-run on an installed but outdated switcher change nothing', { skip: process.platform !== 'darwin' }, async () => {
+  await withSwitcherHome(async () => {
+    const p = switcherPaths();
+    write(p.binary, 'old binary');
+    write(p.launchAgent, launchAgentPlist(p.binary, p.log));
+    write(p.helperJson, JSON.stringify({ build: 'old-build' }));
+    assert.equal(await updateSwitcher({ check: true }), 0);
+    assert.equal(await updateSwitcher({ dryRun: true }), 0);
+    assert.equal(await updateSuiteFeatures({ check: true, offline: true }), 0);
+    assert.equal(fs.readFileSync(p.binary, 'utf8'), 'old binary');
+    assert.equal(JSON.parse(fs.readFileSync(p.helperJson, 'utf8')).build, 'old-build');
+  });
+});
+
+// ---- folders from Cursor's history ----
+
+test("parseRecentPaths reads Cursor's Open Recent list, local folders and workspaces only", () => {
+  const text = JSON.stringify({
+    entries: [
+      { folderUri: 'file:///w/one' },
+      { fileUri: 'file:///w/a-file.txt' },
+      { folderUri: 'vscode-remote://ssh-remote+box/home/x' },
+      { workspace: { id: '1', configPath: 'file:///w/multi.code-workspace' } },
+      { folderUri: 'file:///w/one' },
+      { folderUri: 'file:///w/two' },
+    ],
+  });
+  assert.deepEqual(parseRecentPaths(text), ['/w/one', '/w/multi.code-workspace', '/w/two']);
+  assert.deepEqual(parseRecentPaths(null), []);
+  assert.deepEqual(parseRecentPaths('{nope'), []);
+  assert.deepEqual(parseRecentPaths('{}'), []);
+});
+
+const hasSqlite = fs.existsSync('/usr/bin/sqlite3');
+
+test('listWindows adds folders from the history that have no window, open ones first', { skip: !hasSqlite }, async () => {
+  const { spawnSync } = await import('node:child_process');
+  const root = tmp('recent');
+  const open = path.join(root, 'open');
+  const closed = path.join(root, 'closed');
+  const gone = path.join(root, 'gone');
+  fs.mkdirSync(open);
+  write(path.join(closed, 'pulpfixer.json'), JSON.stringify({ id: 'closed-repo-0123abcd', bgTone: { color: '#112233' } }));
+  const history = JSON.stringify({ entries: [{ folderUri: uri(gone) }, { folderUri: uri(open) }, { folderUri: uri(closed) }] });
+  const file = path.join(root, 'storage.json');
+  write(file, storage([open]));
+  const db = path.join(root, 'state.vscdb');
+  const made = spawnSync('/usr/bin/sqlite3', [db, `create table ItemTable (key text unique, value blob); insert into ItemTable values ('history.recentlyOpenedPathsList', '${history}');`]);
+  assert.equal(made.status, 0, String(made.stderr));
+
+  const got = listWindows(file, undefined, { home: tmp('nohome') });
+  assert.ok('windows' in got);
+  assert.deepEqual(got.windows.map((w) => [w.name, w.open]), [['open', true], ['closed-repo', false]]);
+  assert.equal(got.windows[1]!.color, '#112233');
+
+  const openOnly = listWindows(file, undefined, { home: tmp('nohome'), recent: false });
+  assert.ok('windows' in openOnly);
+  assert.deepEqual(openOnly.windows.map((w) => w.name), ['open']);
 });

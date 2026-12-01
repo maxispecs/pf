@@ -10,7 +10,9 @@ import { cursorStoragePath, listWindows, switcherJson } from '../switcher/window
 
 const USAGE = `Usage:
   pf switcher [status]                   is the hotkey helper installed and running
-  pf switcher list [--json]              the open Cursor windows with their tone color and logo (what the helper shows)
+  pf switcher list [--json] [--open-only]
+                                         the open Cursor windows, then the folders in Cursor's history (the helper searches those
+                                         too and opens them in a new window), with tone color and logo
   pf switcher install [--yes] [--dry-run]
                                          compile the hotkey helper (needs the Xcode command line tools) and start it at login
   pf switcher uninstall [--yes] [--dry-run]
@@ -29,8 +31,8 @@ function agentLine(a: AgentsInfo, c: ReturnType<typeof out>): string {
   return a.running > 0 ? `${c.green('●')} ${a.running} running  ${latest}` : `${c.dim('○')} ${latest}`;
 }
 
-function runList(json: boolean): number {
-  const got = listWindows();
+function runList(json: boolean, openOnly: boolean): number {
+  const got = listWindows(undefined, undefined, { recent: !openOnly });
   if ('error' in got) return problem(got.error, 1, got.hint);
   if (json) {
     process.stdout.write(JSON.stringify(switcherJson(got.windows), null, 2) + '\n');
@@ -43,9 +45,10 @@ function runList(json: boolean): number {
   }
   process.stdout.write(
     table(
-      ['project', 'agents', 'tone', 'logo', 'folder'],
+      ['project', 'state', 'agents', 'tone', 'logo', 'folder'],
       got.windows.map((w) => [
         w.active ? c.bold(`${w.name} *`) : w.name,
+        w.open ? c.green('open') : c.dim('history'),
         agentLine(w.agents, c),
         w.color,
         w.logo ? shortHome(w.logo) : c.dim('none'),
@@ -109,12 +112,13 @@ export const switcherCommand: Command = {
   name: 'switcher',
   summary: 'Hotkey window switcher for Cursor, with each project\'s logo and tone color (macOS)',
   group: 'Tools',
-  usage: 'pf switcher [status | list [--json] | install [--yes] [--dry-run] | uninstall [--yes] [--dry-run] | config [set <hotkey> | unset]]',
+  usage: 'pf switcher [status | list [--json] [--open-only] | install [--yes] [--dry-run] | uninstall [--yes] [--dry-run] | config [set <hotkey> | unset]]',
   async run(_ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
     const yes = takeFlag(rest, '--yes', '-y');
     const dryRun = takeFlag(rest, '--dry-run', '-n');
+    const openOnly = takeFlag(rest, '--open-only');
     const sub = rest.shift() ?? 'status';
     const known = ['status', 'list', 'ls', 'install', 'uninstall', 'config'];
     if (!known.includes(sub)) return problem(`unknown subcommand "${sub}"\n${USAGE}`, 2);
@@ -127,7 +131,7 @@ export const switcherCommand: Command = {
         return runStatus(json);
       case 'list':
       case 'ls':
-        return runList(json);
+        return runList(json, openOnly);
       case 'install':
         return installSwitcher({ yes, dryRun });
       case 'uninstall':

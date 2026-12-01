@@ -1,14 +1,8 @@
 {
   "stack": {
-    "version": "3.82",
+    "version": "3.86",
     "since": "2026-11-30"
   },
-  "featured": [
-    "packages/pulpfixer",
-    "packages/ext-bg-tone",
-    "packages/docs",
-    "packages/suite"
-  ],
   "categories": {
     "plugins": {
       "color": "#5cb85c"
@@ -49,15 +43,17 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.37",
+      "version": "2.40",
       "since": "2026-11-30",
-      "type": "node"
+      "type": "node",
+      "featured": "promoted"
     },
     "packages/ext-bg-tone": {
-      "version": "2.14",
-      "since": "2026-11-28",
+      "version": "2.16",
+      "since": "2026-11-30",
       "type": "node",
-      "category": "cursor"
+      "category": "cursor",
+      "featured": "promoted"
     },
     "packages/kit": {
       "version": "6.20",
@@ -101,7 +97,7 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.8",
+      "version": "1.10",
       "since": "2026-11-30",
       "type": "node",
       "category": "system"
@@ -125,9 +121,10 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "7.27",
+      "version": "7.30",
       "since": "2026-11-30",
-      "type": "node"
+      "type": "node",
+      "featured": "main"
     },
     "packages/skill-repo": {
       "version": "1.0",
@@ -136,8 +133,8 @@
       "category": "skills"
     },
     "packages/skill-version": {
-      "version": "1.1",
-      "since": "2026-11-25",
+      "version": "1.2",
+      "since": "2026-11-30",
       "type": "node",
       "category": "skills"
     },
@@ -145,7 +142,8 @@
       "version": "2.0",
       "since": "2026-11-20",
       "type": "node",
-      "category": "system"
+      "category": "system",
+      "featured": "promoted"
     },
     "packages/template-io-adapter": {
       "version": "1.0",

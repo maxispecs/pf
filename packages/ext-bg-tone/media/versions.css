@@ -40,9 +40,10 @@ body:has(.versions:not(.versions-card)) {
 	background: color-mix(in srgb, var(--ver-cat) 13%, transparent);
 }
 .ver-row.ver-tinted:hover { background: color-mix(in srgb, var(--ver-cat) 24%, transparent); }
-/* A featured package shows only its category's left edge: no background tint (the plain hover stays). */
-.ver-row.ver-tinted.ver-featured { background: transparent; }
-.ver-row.ver-tinted.ver-featured:hover { background: var(--vscode-list-hoverBackground); }
+/* A promoted or main package stands outside its category block: only the category's left edge, no background tint
+   (the plain hover stays). A regular featured package sits inside its block and keeps the tint. */
+.ver-row.ver-tinted.ver-level-promoted, .ver-row.ver-tinted.ver-level-main { background: transparent; }
+.ver-row.ver-tinted.ver-level-promoted:hover, .ver-row.ver-tinted.ver-level-main:hover { background: var(--vscode-list-hoverBackground); }
 /* The line that starts a group (a category, the featured block, or the rest). */
 .ver-group {
 	display: flex;
@@ -75,11 +76,14 @@ body:has(.versions:not(.versions-card)) {
 	text-align: left;
 	color: var(--vscode-descriptionForeground);
 }
-/* The stack and the featured packages (listed right after it) have bold names. */
+/* The stack and the featured packages (any level) have bold names. */
 .ver-stack .ver-name, .ver-featured .ver-name { color: var(--vscode-foreground); font-weight: 600; }
 /* A little air around them, so the stack and the featured packages stand apart from the plain rows. */
 .ver-stack, .ver-featured { padding-top: 2px; padding-bottom: 2px; }
 .ver-stack { margin-bottom: 2px; }
+/* The main package tops the list: a stronger name, and a line under it that sets it apart from the stack row. */
+.ver-level-main { margin-bottom: 2px; border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 3px 3px 0 0; }
+.ver-level-main .ver-name { font-size: 1.05em; }
 .ver-control { flex: none; display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
 .ver-version { min-width: 3.5em; text-align: center; font-weight: 600; }
 
@@ -167,7 +171,8 @@ body:has(.versions:not(.versions-card)) {
 .ver-manage:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .ver-manage:disabled { opacity: 0.4; cursor: default; }
 
-/* Featured: the star is always filled; an unfeatured package shows a faint star that fills in on row hover. */
+/* The star: one shape per feature level (half star = featured, full star = promoted, badge = main), always shown;
+   a plain package shows a faint empty star on row hover. Click opens the level picker. */
 .ver-star, .ver-star-slot { flex: none; width: 18px; height: 18px; }
 .ver-star {
 	padding: 0;
@@ -183,7 +188,10 @@ body:has(.versions:not(.versions-card)) {
 }
 .ver-star .codicon { font-size: 14px; }
 .ver-row:hover .ver-star, .ver-star:focus-visible { opacity: 0.55; }
-.ver-star-on { opacity: 1; color: var(--vscode-charts-yellow, #cca700); }
+.ver-star-on { opacity: 1; }
+.ver-star-regular { color: var(--vscode-charts-yellow, #cca700); opacity: 0.75; }
+.ver-star-promoted { color: var(--vscode-charts-yellow, #cca700); }
+.ver-star-main { color: var(--vscode-charts-orange, #d18616); }
 .ver-star:hover:not(:disabled) { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
 .ver-star:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .ver-star:disabled { cursor: default; }

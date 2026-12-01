@@ -83,6 +83,22 @@
 		buildTabs();
 		ui.actionsNotice = h('p', { class: 'banner hidden' });
 		ui.actionsList = h('div', { class: 'actions-list' });
+		ui.versionsNotice = h('p', { class: 'banner hidden' });
+		ui.categoriesList = h('div', { class: 'cat-list' });
+		ui.packagesList = h('div', { class: 'cat-list' });
+		ui.newCategoryName = h('input', {
+			type: 'text',
+			class: 'grow',
+			placeholder: 'New category name',
+			'aria-label': 'New category name',
+			onkeydown: e => {
+				if (e.key === 'Enter') {
+					addCategory();
+				}
+			},
+		});
+		ui.newCategoryColor = h('select', { 'aria-label': 'Color of the new category', onchange: () => { ui.colorChosen = true; } });
+		ui.addCategory = h('button', { class: 'primary', text: 'Add category', onclick: addCategory });
 		ui.logoBox = h('div', { class: 'logo-box' });
 		ui.repoTitle = h('h1');
 		ui.enabled = h('input', { type: 'checkbox', onchange: e => setSetting('enabled', e.target.checked) });
@@ -229,6 +245,21 @@
 					h('div', { class: 'row' },
 						h('button', { text: 'Refresh', title: 'Ask pf for the list again', onclick: () => post({ type: 'refreshActions' }) })))),
 
+			h('div', { class: 'tab-panel', role: 'tabpanel', 'data-tab': 'versions' },
+				ui.versionsNotice,
+				h('section', { class: 'card' },
+					h('h2', { text: 'Version categories' }),
+					h('p', { class: 'hint muted small' },
+						'Categories group the packages in the Versions list, in the order shown here, and a category\u2019s color tints its rows. ',
+						'They are saved in the ', h('code', { text: 'categories' }), ' object of ', h('code', { text: 'versions.json' }),
+						' (the same one the ver CLI\u2019s ', h('code', { text: 'category' }), ' command writes).'),
+					ui.categoriesList,
+					h('div', { class: 'row' }, ui.newCategoryName, ui.newCategoryColor, ui.addCategory)),
+				h('section', { class: 'card' },
+					h('h2', { text: 'Package categories' }),
+					h('p', { class: 'hint muted small', text: 'Pick the category of each package. A package can be in one category.' }),
+					ui.packagesList)),
+
 			h('div', { class: 'row footer' },
 				h('button', { text: 'Open pulpfixer.json', onclick: () => post({ type: 'openSettingsJson' }) }),
 				h('button', { class: 'danger', text: 'Reset all for this repo', onclick: () => post({ type: 'reset' }) })),
@@ -242,6 +273,7 @@
 		['tone', 'Color'],
 		['logo', 'Logo'],
 		['actions', 'Actions'],
+		['versions', 'Versions'],
 	];
 
 	function showTab(tab, remember) {
@@ -341,6 +373,132 @@
 				again.focus();
 			}
 		}
+	}
+
+	// ---------- versions tab ----------
+
+	let versionsKey = null;
+
+	function editCategory(edit) {
+		versionsKey = null; // a refused edit re-renders from the stored file
+		post({ type: 'categoryEdit', edit });
+	}
+
+	function addCategory() {
+		const name = ui.newCategoryName.value;
+		if (!name.trim()) {
+			ui.newCategoryName.focus();
+			return;
+		}
+		const color = ui.newCategoryColor.value;
+		editCategory({ kind: 'add', name, ...(color ? { color } : {}) });
+		ui.newCategoryName.value = '';
+	}
+
+	function categoryRow(c, index, total, canEdit) {
+		const color = h('input', {
+			type: 'color',
+			title: 'Color of ' + c.name,
+			'aria-label': 'Color of ' + c.name,
+			disabled: !canEdit,
+			onchange: e => editCategory({ kind: 'color', name: c.name, color: e.target.value }),
+		});
+		color.value = c.color && isHex(c.color) ? expandHex(c.color) : '#8b949e';
+		color.classList.toggle('unset', !c.color);
+		const name = h('input', {
+			type: 'text',
+			class: 'grow',
+			value: c.name,
+			'aria-label': 'Name of ' + c.name,
+			disabled: !canEdit,
+			onchange: e => {
+				const to = e.target.value;
+				if (to === c.name) {
+					return;
+				}
+				editCategory({ kind: 'rename', name: c.name, to });
+			},
+			onkeydown: e => {
+				if (e.key === 'Escape') {
+					e.target.value = c.name;
+					e.target.blur();
+				}
+			},
+		});
+		return h('div', { class: 'cat-row', 'data-category': c.name },
+			color,
+			c.color && canEdit ? h('button', { class: 'link', text: 'no color', title: 'List it without a tint', onclick: () => editCategory({ kind: 'color', name: c.name, color: null }) }) : null,
+			name,
+			h('span', { class: 'muted small count', text: c.count + (c.count === 1 ? ' package' : ' packages') }),
+			h('button', { class: 'icon', title: 'Move up', 'aria-label': 'Move ' + c.name + ' up', disabled: !canEdit || index === 0, onclick: () => editCategory({ kind: 'move', name: c.name, by: -1 }) },
+				h('span', { class: 'codicon codicon-arrow-up', 'aria-hidden': 'true' })),
+			h('button', { class: 'icon', title: 'Move down', 'aria-label': 'Move ' + c.name + ' down', disabled: !canEdit || index === total - 1, onclick: () => editCategory({ kind: 'move', name: c.name, by: 1 }) },
+				h('span', { class: 'codicon codicon-arrow-down', 'aria-hidden': 'true' })),
+			h('button', { class: 'icon danger', title: 'Remove', 'aria-label': 'Remove ' + c.name, disabled: !canEdit, onclick: () => post({ type: 'categoryEdit', edit: { kind: 'remove', name: c.name } }) },
+				h('span', { class: 'codicon codicon-trash', 'aria-hidden': 'true' })));
+	}
+
+	function packageRow(p, categories, canEdit) {
+		const select = h('select', {
+			'aria-label': 'Category of ' + p.label,
+			disabled: !canEdit,
+			onchange: e => {
+				versionsKey = null;
+				post({ type: 'setCategory', target: p.target, category: e.target.value });
+			},
+		}, h('option', { value: '', text: 'No category' }), categories.map(c => h('option', { value: c.name, text: c.name })));
+		select.value = p.category || '';
+		const category = p.category ? categories.find(c => c.name === p.category) : undefined;
+		const dot = h('span', { class: 'cat-dot' });
+		if (category && category.color) {
+			dot.style.setProperty('background', category.color);
+		} else {
+			dot.classList.add('none');
+		}
+		return h('div', { class: 'cat-row package', 'data-target': p.target },
+			dot,
+			h('span', { class: 'text grow' }, p.label, p.label !== p.target ? h('span', { class: 'muted small', text: p.target }) : null),
+			select);
+	}
+
+	function renderVersions() {
+		const v = state.versions || { page: null, canEdit: false, palette: [] };
+		const key = JSON.stringify(v);
+		if (key === versionsKey) {
+			return;
+		}
+		const focused = document.activeElement;
+		if (focused && ui.categoriesList.contains(focused) && focused.tagName === 'INPUT' && focused.type === 'text' && versionsKey !== null) {
+			return; // do not replace the name being typed; the next state redraws it
+		}
+		versionsKey = key;
+
+		const page = v.page;
+		const canEdit = v.canEdit && !!page;
+		ui.versionsNotice.textContent = !page
+			? 'This repo has no valid versions.json. Set up versioning with the ver skill (pf ver), then categories can be managed here.'
+			: !v.canEdit ? 'Trust this workspace to change version categories.' : '';
+		ui.versionsNotice.classList.toggle('hidden', !ui.versionsNotice.textContent);
+
+		const categories = page ? page.categories : [];
+		ui.categoriesList.replaceChildren(...(categories.length
+			? categories.map((c, i) => categoryRow(c, i, categories.length, canEdit))
+			: [h('p', { class: 'muted', text: page ? 'No categories yet. Add the first one below.' : '' })]));
+
+		const choice = ui.newCategoryColor.value;
+		ui.newCategoryColor.replaceChildren(
+			...v.palette.map(p => h('option', { value: p.color, text: p.label })),
+			h('option', { value: '', text: 'No color' }));
+		const keep = ui.colorChosen && ui.newCategoryColor.querySelector('option[value="' + CSS.escape(choice) + '"]');
+		ui.newCategoryColor.value = keep ? choice : (v.palette[0] ? v.palette[0].color : '');
+		ui.newCategoryName.disabled = !canEdit;
+		ui.newCategoryColor.disabled = !canEdit;
+		ui.addCategory.disabled = !canEdit;
+
+		const packages = page ? page.packages : [];
+		ui.packagesList.replaceChildren(...(packages.length
+			? packages.map(p => packageRow(p, categories, canEdit))
+			: [h('p', { class: 'muted', text: page ? 'versions.json lists no packages.' : '' })]));
 	}
 
 	function commitHex(value) {
@@ -630,6 +788,7 @@
 		renderLogo();
 		renderMock(state.preview);
 		renderActions();
+		renderVersions();
 	}
 
 	// ---------- messaging ----------
