@@ -1,5 +1,6 @@
 import type { Entry } from '@pulpfixer/kit/types';
 import type { Plugin } from '@pulpfixer/kit/plugin';
+import { serviceCommand } from './commands/service.js';
 import { suiteCommand } from './commands/suite.js';
 import { switcherCommand } from './commands/switcher.js';
 import { sysCommand } from './commands/sys.js';
@@ -17,7 +18,7 @@ export { systemVersions, type SystemVersions } from './versions.js';
 export const systemPlugin: Plugin = {
   name: 'system',
   summary: 'Apply standard app configuration presets (pf sys)',
-  commands: [sysCommand, suiteCommand, switcherCommand],
+  commands: [sysCommand, suiteCommand, serviceCommand, switcherCommand],
   entries(ctx): Entry[] {
     return [
       {
@@ -35,10 +36,17 @@ export const systemPlugin: Plugin = {
         run: () => suiteCommand.run(ctx, []),
       },
       {
-        name: 'switcher',
-        summary: 'Hotkey window switcher for Cursor (macOS)',
+        name: 'service',
+        summary: 'The pulpfixer background service and its modules, like the Cursor window switcher (macOS)',
         group: 'Tools',
-        detail: 'pf switcher status, list, install and config',
+        detail: 'pf service status, install, uninstall and restart',
+        run: () => serviceCommand.run(ctx, []),
+      },
+      {
+        name: 'switcher',
+        summary: 'Cursor windows with each project\'s logo and tone color; the switcher hotkey',
+        group: 'Tools',
+        detail: 'pf switcher list and config',
         run: () => switcherCommand.run(ctx, []),
       },
     ];

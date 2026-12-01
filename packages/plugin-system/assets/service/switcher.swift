@@ -1,30 +1,16 @@
-// pf switcher: the native helper of `pf switcher`. pf compiles this file (`pf switcher install`), nothing else.
+// The window switcher module of the pulpfixer service: a floating panel over every Space that lists the open
+// Cursor windows (what `pf switcher list --json` prints), each with its project logo and tone color, plus the
+// folders from Cursor's history, which it opens in a new window.
 //
-// A system-wide hotkey opens a floating panel over every Space. It lists the open Cursor windows (what
-// `pf switcher list --json` prints), each with its project logo and tone color; type to filter, arrows
-// and Enter to switch, Esc or a click elsewhere to close, Cmd+1...9 to jump.
-//
-// This file holds no logic about repos: pf gathers the data and writes `helper.json` next to the app.
-// The only commands it runs are `pf switcher list --json` and `cursor <folder>` (or `open -a Cursor <folder>`),
-// both without a shell, and the folder must be an absolute path that pf itself printed.
+// Type to filter, arrows and Enter to switch, Esc or a click elsewhere to close, Cmd+1...9 to jump.
+// No logic about repos lives here: pf gathers the data. The only commands this module runs are
+// `pf switcher list --json` and `cursor <folder>` (or `open -a Cursor <folder>`), both without a shell, and the
+// folder must be an absolute path that pf itself printed.
 
 import AppKit
 import Carbon
 
 // MARK: - Data
-
-struct HelperConfig: Decodable {
-    struct Hotkey: Decodable {
-        let modifiers: [String]
-        let keyCode: Int
-        let text: String
-    }
-    let schema: Int
-    let hotkey: Hotkey
-    let pf: [String]
-    let cursor: String?
-    let path: String
-}
 
 struct LatestAgent: Decodable {
     let title: String
@@ -55,61 +41,7 @@ struct WindowList: Decodable {
     let windows: [WindowItem]
 }
 
-let supportedHelperSchema = 1
 let supportedListSchema = 1
-
-func log(_ message: String) {
-    FileHandle.standardError.write(Data("pf-switcher: \(message)\n".utf8))
-}
-
-func loadConfig() -> HelperConfig? {
-    // helper.json sits next to PfSwitcher.app
-    let url = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("helper.json")
-    guard let data = try? Data(contentsOf: url) else {
-        log("cannot read \(url.path)")
-        return nil
-    }
-    guard let cfg = try? JSONDecoder().decode(HelperConfig.self, from: data), cfg.schema == supportedHelperSchema else {
-        log("\(url.path) is not a helper config this build understands (reinstall: pf switcher install)")
-        return nil
-    }
-    return cfg
-}
-
-func color(hex: String) -> NSColor {
-    var s = hex
-    if s.hasPrefix("#") { s.removeFirst() }
-    guard s.count == 6, let v = UInt32(s, radix: 16) else { return NSColor.systemGray }
-    return NSColor(
-        srgbRed: CGFloat((v >> 16) & 0xff) / 255,
-        green: CGFloat((v >> 8) & 0xff) / 255,
-        blue: CGFloat(v & 0xff) / 255,
-        alpha: 1)
-}
-
-func shortPath(_ p: String) -> String {
-    let home = NSHomeDirectory()
-    if p == home { return "~" }
-    return p.hasPrefix(home + "/") ? "~" + p.dropFirst(home.count) : p
-}
-
-/// Runs a command without a shell and returns its stdout, or nil when it failed.
-func run(_ argv: [String], path: String) -> Data? {
-    guard let first = argv.first else { return nil }
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: first)
-    p.arguments = Array(argv.dropFirst())
-    var env = ProcessInfo.processInfo.environment
-    env["PATH"] = path
-    p.environment = env
-    let out = Pipe()
-    p.standardOutput = out
-    p.standardError = FileHandle.nullDevice
-    do { try p.run() } catch { return nil }
-    let data = out.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit()
-    return p.terminationStatus == 0 ? data : nil
-}
 
 // MARK: - Row
 
@@ -260,7 +192,7 @@ final class SwitcherPanel: NSPanel {
 }
 
 final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
-    let config: HelperConfig
+    let config: ServiceConfig
     var all: [WindowItem] = []
     var shown: [WindowItem] = []
     var message = "Loading Cursor windows..."
@@ -277,7 +209,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     let width: CGFloat = 580
     let headerHeight: CGFloat = 62
 
-    init(config: HelperConfig) {
+    init(config: ServiceConfig) {
         self.config = config
         panel = SwitcherPanel(
             contentRect: NSRect(x: 0, y: 0, width: width, height: headerHeight + rowHeight),
@@ -527,56 +459,42 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     }
 }
 
-// MARK: - Hotkey and main
 
-func carbonModifiers(_ names: [String]) -> UInt32 {
-    var m: UInt32 = 0
-    for n in names {
-        switch n {
-        case "ctrl": m |= UInt32(controlKey)
-        case "option": m |= UInt32(optionKey)
-        case "shift": m |= UInt32(shiftKey)
-        case "cmd": m |= UInt32(cmdKey)
-        default: break
-        }
+// MARK: - Module
+
+/// The `switcher` module: owns the panel and its hotkey.
+final class SwitcherModule: ServiceModule {
+    let id = "switcher"
+    let title = "Window switcher"
+    private(set) var statusLine = "not started"
+    private var switcher: Switcher?
+    private var hotkeyText = ""
+
+    var actions: [ModuleAction] {
+        guard let switcher = switcher else { return [] }
+        return [ModuleAction(title: "Switch Cursor window", hint: hotkeyText, run: { switcher.toggle() })]
     }
-    return m
-}
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    var switcher: Switcher?
-    var hotKeyRef: EventHotKeyRef?
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        guard let config = loadConfig() else { exit(0) }  // exit 0: launchd must not restart it in a loop
-        let switcher = Switcher(config: config)
-        self.switcher = switcher
-        SwitcherHost.shared = switcher
-
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-            DispatchQueue.main.async { SwitcherHost.shared?.toggle() }
-            return noErr
-        }, 1, &spec, nil, nil)
-
-        let id = EventHotKeyID(signature: OSType(0x50465357), id: 1)  // 'PFSW'
-        let status = RegisterEventHotKey(
-            UInt32(config.hotkey.keyCode), carbonModifiers(config.hotkey.modifiers), id,
-            GetApplicationEventTarget(), 0, &hotKeyRef)
-        if status != noErr {
-            log("could not register \(config.hotkey.text) (error \(status)); another app may use it: pf switcher config set <hotkey>")
-            exit(0)
+    func start(config: ServiceConfig, options: ModuleOptions) -> String? {
+        guard let hotkey = options.hotkey else {
+            statusLine = "no hotkey in service.json (pf service install)"
+            return statusLine
         }
-        log("ready on \(config.hotkey.text)")
+        let panel = Switcher(config: config)
+        let registered = HotkeyCenter.shared.register(hotkey, owner: id) { panel.toggle() }
+        if registered != noErr {
+            statusLine = "could not register \(hotkey.text) (another app may use it: pf switcher config set <hotkey>)"
+            return statusLine
+        }
+        switcher = panel
+        hotkeyText = hotkey.text
+        statusLine = "ready on \(hotkey.text)"
+        return nil
+    }
+
+    func stop() {
+        HotkeyCenter.shared.unregister(owner: id)
+        switcher = nil
+        statusLine = "stopped"
     }
 }
-
-enum SwitcherHost {
-    static var shared: Switcher?
-}
-
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-let delegate = AppDelegate()
-app.delegate = delegate
-app.run()

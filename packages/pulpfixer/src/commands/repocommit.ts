@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { readLastChat, type Chat } from '@pulpfixer/kit/chats';
 import type { Context } from '@pulpfixer/kit/context';
 import { capture, runCmd } from '@pulpfixer/kit/exec';
@@ -10,21 +13,25 @@ import { agentText } from '../agent/oneshot.js';
 import { resolveAgent, type AgentChoice } from '../agent/agents.js';
 import {
   buildCommitPrompt,
+  buildDiffExcerpt,
   changedPaths,
   commitArgs,
   fitSubject,
+  hidesContent,
   mechanicalMessage,
   parseAgentMessage,
   splitStatus,
   type CommitMessage,
   type SplitStatus,
+  type UntrackedFile,
 } from '../repocommit.js';
 
 /**
- * `pf repo commit` (shortcut `pf g`): commit everything uncommitted (staged, unstaged and untracked) with a
- * message written from the most recent Cursor chat of this repo. The coding agent writes it from the chat and
- * the git status; without an agent (or with `--no-agent`) it is made from the chat's first request and last
- * answer. It always shows the files and the message and asks first (`--yes` without a terminal). Never pushes.
+ * `pf repo commit` (shortcut `pf g`): commit everything uncommitted (staged, unstaged and untracked). The coding
+ * agent writes a short message that says what the changed files do, from the git status, the diff stat and an
+ * excerpt of the diff (the most recent Cursor chat of the repo is added as context when there is one). Without
+ * an agent (or with `--no-agent`), or when it gives nothing, the message is made from the chat's first request
+ * and last answer. It always shows the files and the message and asks first (`--yes` without a terminal). Never pushes.
  */
 
 export const REPO_COMMIT_USAGE =
@@ -70,30 +77,72 @@ function showPlan(files: string[], m: CommitMessage): void {
 
 const chooseAgent = (ctx: Context, flag: string | undefined): AgentChoice => resolveAgent({ flag, env: process.env.PF_AGENT, configured: ctx.user.agent });
 
-/** The message from the last chat: written by the agent, else made from the chat. Null when there is no chat. */
-async function messageFromChat(
+const UNTRACKED_MAX_FILES = 15;
+const UNTRACKED_HEAD_BYTES = 4000;
+const GIT_MAX_BUFFER = 32 * 1024 * 1024;
+
+/** `git diff` of everything uncommitted (staged and unstaged, against HEAD, or the index in a repo with no commit yet). Empty on failure. */
+function readDiff(root: string): string {
+  const base = ['--no-color', '--no-ext-diff', '--no-textconv', '--unified=2'];
+  for (const args of [['diff', 'HEAD', ...base], ['diff', '--cached', ...base]]) {
+    const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, env: { ...process.env, NO_COLOR: '1' } });
+    if (r.status === 0) return r.stdout;
+  }
+  return '';
+}
+
+/** The start of each new untracked file (text only, regular files, a few of them), for the agent. */
+function readUntracked(root: string, paths: string[]): UntrackedFile[] {
+  const out: UntrackedFile[] = [];
+  for (const p of paths.slice(0, UNTRACKED_MAX_FILES)) {
+    if (hidesContent(p)) {
+      out.push({ path: p, text: null });
+      continue;
+    }
+    let text: string | null = null;
+    try {
+      const abs = path.join(root, p);
+      const st = fs.lstatSync(abs);
+      if (st.isFile()) {
+        const fd = fs.openSync(abs, 'r');
+        try {
+          const buf = Buffer.alloc(Math.min(st.size, UNTRACKED_HEAD_BYTES));
+          fs.readSync(fd, buf, 0, buf.length, 0);
+          if (!buf.includes(0)) text = buf.toString('utf8');
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
+    } catch {
+      text = null;
+    }
+    out.push({ path: p, text });
+  }
+  return out;
+}
+
+/** The message the agent writes from the changes themselves (the diff, plus the last chat as context when there is one). Null when there is no usable agent or it gave nothing. */
+async function messageFromAgent(
   ctx: Context,
   root: string,
-  chat: Chat,
-  opts: { noAgent: boolean; agentFlag: string | undefined; status: string },
+  chat: Chat | null,
+  opts: { agentFlag: string | undefined; status: string; untracked: string[] },
   deps: CommitDeps,
 ): Promise<CommitMessage | null> {
   const c = err();
-  if (!opts.noAgent) {
-    const choice = (deps.choose ?? chooseAgent)(ctx, opts.agentFlag);
-    if (choice.agent && !choice.missing && !choice.unknown) {
-      const stat = git(root, 'diff', '--stat', 'HEAD');
-      const prompt = buildCommitPrompt({ chat, status: opts.status, stat: stat.ok ? stat.stdout : '' });
-      process.stderr.write(`${c.dim(`asking ${choice.agent.label} to write the message from chat ${chat.id.slice(0, 8)}...`)}\n`);
-      const reply = await (deps.agentText ?? agentText)(choice.agent, prompt, root);
-      const parsed = reply ? parseAgentMessage(reply) : null;
-      if (parsed) return parsed;
-      process.stderr.write(`${badgeLabel('warning', c)} ${choice.agent.label} gave no usable message, using the chat's first request instead\n`);
-    } else if (opts.agentFlag || choice.requested) {
-      process.stderr.write(`${badgeLabel('warning', c)} agent "${choice.requested ?? opts.agentFlag}" is not available, using the chat's first request instead\n`);
-    }
+  const choice = (deps.choose ?? chooseAgent)(ctx, opts.agentFlag);
+  if (!choice.agent || choice.missing || choice.unknown) {
+    if (opts.agentFlag || choice.requested) process.stderr.write(`${badgeLabel('warning', c)} agent "${choice.requested ?? opts.agentFlag}" is not available\n`);
+    return null;
   }
-  return mechanicalMessage(chat);
+  const stat = git(root, 'diff', '--stat', 'HEAD');
+  const diff = buildDiffExcerpt(readDiff(root), readUntracked(root, opts.untracked));
+  const prompt = buildCommitPrompt({ chat, status: opts.status, stat: stat.ok ? stat.stdout : '', diff });
+  process.stderr.write(`${c.dim(`asking ${choice.agent.label} to describe the changes...`)}\n`);
+  const reply = await (deps.agentText ?? agentText)(choice.agent, prompt, root);
+  const parsed = reply ? parseAgentMessage(reply) : null;
+  if (!parsed) process.stderr.write(`${badgeLabel('warning', c)} ${choice.agent.label} gave no usable message${chat ? ", using the chat's first request instead" : ''}\n`);
+  return parsed;
 }
 
 export async function runRepoCommit(ctx: Context, args: string[], deps: CommitDeps = {}): Promise<number> {
@@ -126,13 +175,13 @@ export async function runRepoCommit(ctx: Context, args: string[], deps: CommitDe
   } else {
     const chat = (deps.readChat ?? ((f, id) => readLastChat(f, id ? { id } : {})))(root, chatId);
     if (!chat && chatId) return fail(`no Cursor chat "${chatId}" found for this repo`);
-    if (chat) {
+    if (!noAgent) {
       const short = git(root, 'status', '--short', '-uall').stdout;
-      msg = await messageFromChat(ctx, root, chat, { noAgent, agentFlag, status: short }, deps);
-    } else {
-      process.stderr.write(`${c.dim('no Cursor chat found for this repo')}\n`);
+      msg = await messageFromAgent(ctx, root, chat, { agentFlag, status: short, untracked: status.untracked.map((e) => e.path) }, deps);
     }
+    if (!msg && chat) msg = mechanicalMessage(chat);
     if (!msg) {
+      if (!chat) process.stderr.write(`${c.dim('no agent message and no Cursor chat found for this repo')}\n`);
       const typed = interactive() ? await ask('Commit message', { placeholder: 'what changed', validate: (v) => (v.trim() ? null : 'a message is needed') }) : null;
       msg = typed ? messageFromFlag(typed) : null;
       if (!msg) return fail(`no message to use. Pass one with ${termLine('pf repo commit -m "..."', c)}.`, 2);

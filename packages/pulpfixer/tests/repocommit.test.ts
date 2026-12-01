@@ -14,6 +14,7 @@ import { oneshotArgv } from '../src/agent/oneshot.js';
 import { entriesFor } from '../src/menu.js';
 import {
   buildCommitPrompt,
+  buildDiffExcerpt,
   changedPaths,
   commitArgs,
   fitSubject,
@@ -167,6 +168,7 @@ test('pf repo commit --yes commits staged, unstaged and untracked files with the
   assert.equal(code, 0);
   assert.match(prompt, /add a new repo action called pf repo commit/);
   assert.match(prompt, /\?\? c\.txt/);
+  assert.match(prompt, /<git_diff>[\s\S]*\+a2[\s\S]*\+b2[\s\S]*new file: c\.txt\nc\n[\s\S]*<\/git_diff>/, 'the diff and the new file reach the agent');
   assert.equal(git(dir, 'status', '--porcelain'), '');
   assert.equal(git(dir, 'log', '-1', '--format=%s'), 'feat: add pf repo commit');
   assert.equal(git(dir, 'log', '-1', '--format=%b'), 'Commit everything with a message from the last chat.');
@@ -193,6 +195,41 @@ test('pf repo commit falls back to the chat when the agent gives nothing, and -m
   );
   assert.equal(manual, 0);
   assert.equal(git(dir, 'log', '-1', '--format=%s'), 'chore: by hand');
+});
+
+test('pf repo commit asks the agent from the diff alone when there is no chat, and never sends a secret', async () => {
+  const dir = dirtyRepo();
+  fs.writeFileSync(path.join(dir, '.env'), 'TOKEN=hunter2\n');
+  fs.writeFileSync(path.join(dir, 'id_rsa'), 'PRIVATE\n');
+  let prompt = '';
+  const code = await withEnv(() =>
+    runRepoCommit(buildContext(dir), ['--yes'], {
+      readChat: () => null,
+      choose: () => ({ agent: agentInfo('claude')!, source: 'flag' }),
+      agentText: async (_a, p) => ((prompt = p), 'feat: change the sample files\n\nThe text files now hold new values.'),
+    }),
+  );
+  assert.equal(code, 0);
+  assert.doesNotMatch(prompt, /<chat_requests>/);
+  assert.match(prompt, /\+a2/);
+  assert.doesNotMatch(prompt, /hunter2|PRIVATE/);
+  assert.match(prompt, /content not shown for: .*\.env/);
+  assert.equal(git(dir, 'log', '-1', '--format=%s'), 'feat: change the sample files');
+});
+
+test('buildDiffExcerpt cuts each file, hides secrets and lockfiles, and caps the total', () => {
+  const file = (name: string, body: string) => `diff --git a/${name} b/${name}\nindex 111..222 100644\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n${body}\n`;
+  const diff = file('src/a.ts', '+' + 'x'.repeat(5000)) + file('pnpm-lock.yaml', '+lock') + file('.env.local', '+SECRET=1') + file('src/b.ts', '+small');
+  const out = buildDiffExcerpt(diff, [{ path: 'new.ts', text: 'export const n = 1;\n' }, { path: 'img.bin', text: null }]);
+  assert.match(out, /\+small/);
+  assert.match(out, /new file: new\.ts\nexport const n = 1;/);
+  assert.match(out, /new file \(binary or unreadable\): img\.bin/);
+  assert.doesNotMatch(out, /SECRET|\+lock|index 111/);
+  assert.match(out, /content not shown for: pnpm-lock\.yaml, \.env\.local/);
+  assert.ok(out.length < 3500, `excerpt is ${out.length} characters`);
+  const many = buildDiffExcerpt(Array.from({ length: 10 }, (_, i) => file(`f${i}.ts`, '+' + 'y'.repeat(2000))).join(''), [], { perFile: 2500, total: 5000 });
+  assert.match(many, /more files? not shown/);
+  assert.ok(many.length < 5400);
 });
 
 test('pf repo commit has nothing to do on a clean tree, and without a chat or message it exits 2', async () => {

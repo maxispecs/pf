@@ -16,7 +16,7 @@ const USAGE = `Usage:
                                          fetch the latest preset and apply it (additive)
   pf sys apply suite                     same as pf suite enable: the default features of the suite (the Cursor setup)
   pf sys update [--check] [--dry-run] [--offline]
-                                         update the suite extensions and features (window switcher) that are already installed
+                                         update the suite extensions and features (the pulpfixer service) that are already installed
   pf sys capture <app> [--setting <key>]...
                                          print a preset.json built from this machine`;
 

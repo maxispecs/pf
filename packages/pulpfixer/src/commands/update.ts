@@ -111,7 +111,7 @@ async function refreshAddons(check: boolean, dryRun: boolean, features = true): 
   const stack = retireStackSkills({ check, dryRun });
   const skills = updateSkills([], { check, dryRun });
   // After `npm install -g` the running code is the old pf: the suite step is then handed to the new binary (`--features-only`),
-  // because it rebuilds the window switcher from the helper source the *new* pf ships.
+  // because it rebuilds the pulpfixer service from the Swift sources the *new* pf ships (and moves an old window switcher helper into it).
   let extensions = 0;
   if (features) {
     r.step('Cursor extensions and suite features');
@@ -177,7 +177,7 @@ export const updateCommand: Command = {
     if (!dryRun) r.ok(`updated to v${displayVersion(found.version)}`);
     const addons = await refreshAddons(false, dryRun, false);
     if (dryRun) return addons || (await updateSuiteFeatures({ dryRun }));
-    // The suite features (the window switcher helper) and the repo refresh must use the new version's files, so hand over to the new binary.
+    // The suite features (the pulpfixer service) and the repo refresh must use the new version's files, so hand over to the new binary.
     const features = await runCmd({ argv: ['pf', 'update', '--features-only'], cwd: ctx.cwd }, { quiet: true });
     const skills = addons || features;
     if (hasRepoTools(ctx)) return (await runCmd({ argv: ['pf', 'update', '--repo-only'], cwd: ctx.cwd }, { quiet: true })) || skills;

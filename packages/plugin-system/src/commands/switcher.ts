@@ -5,20 +5,17 @@ import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, table, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag } from '@pulpfixer/kit/util';
 import type { AgentsInfo } from '../switcher/agents.js';
-import { installSwitcher, refreshHelper, switcherStatus, uninstallSwitcher } from '../switcher/install.js';
+import { refreshService } from '../service/install.js';
 import { cursorStoragePath, listWindows, switcherJson } from '../switcher/windows.js';
 
 const USAGE = `Usage:
-  pf switcher [status]                   is the hotkey helper installed and running
-  pf switcher list [--json] [--open-only]
-                                         the open Cursor windows, then the folders in Cursor's history (the helper searches those
+  pf switcher [list] [--json] [--open-only]
+                                         the open Cursor windows, then the folders in Cursor's history (the switcher searches those
                                          too and opens them in a new window), with tone color and logo
-  pf switcher install [--yes] [--dry-run]
-                                         compile the hotkey helper (needs the Xcode command line tools) and start it at login
-  pf switcher uninstall [--yes] [--dry-run]
-                                         stop the helper and remove it
   pf switcher config [set <hotkey> | unset]
-                                         show or change the hotkey (option+space, ctrl+option+k, ...)`;
+                                         show or change the hotkey (option+space, ctrl+option+k, ...)
+
+The hotkey panel itself is a module of the pulpfixer service: pf service install`;
 
 function problem(message: string, code = 1, hint?: string): number {
   process.stderr.write(`${badgeLabel('error', err())} ${message}\n`);
@@ -61,25 +58,6 @@ function runList(json: boolean, openOnly: boolean): number {
   return 0;
 }
 
-function runStatus(json: boolean): number {
-  const s = switcherStatus();
-  if (json) {
-    process.stdout.write(JSON.stringify({ supported: s.supported, installed: s.installed, running: s.running, hotkey: s.hotkey, app: s.paths.app }, null, 2) + '\n');
-    return 0;
-  }
-  const c = out();
-  const w = (line: string) => process.stdout.write(line + '\n');
-  if (!s.supported) {
-    w(c.dim('the window switcher is for macOS only'));
-    return 0;
-  }
-  w(`${c.bold('Cursor window switcher')}  ${s.installed ? (s.running ? c.green('running') : c.yellow('installed, not running')) : c.dim('not installed')}`);
-  w(`  hotkey  ${c.bold(s.hotkey)}`);
-  if (s.installed) w(`  app     ${c.dim(shortHome(s.paths.app))}`);
-  w(s.installed ? c.dim('  try the data it shows: ') + termLine('pf switcher list', c) : c.dim('  install: ') + termLine('pf switcher install', c));
-  return 0;
-}
-
 function runConfig(args: string[]): number {
   const [action = 'show', ...rest] = args;
   const c = out();
@@ -103,41 +81,27 @@ function runConfig(args: string[]): number {
   if (!done.ok) return problem(done.error, done.kind === 'save' ? 1 : 2);
   process.stdout.write(`${c.green('✔')} hotkey is ${c.bold(suiteSetting('switcherHotkey')!.value)}\n`);
   if (done.value === 'cmd+space') process.stderr.write(`${badgeLabel('warning', err())} cmd+space is Spotlight's own hotkey\n`);
-  const note = refreshHelper();
+  const note = refreshService();
   if (note) process.stdout.write(c.dim(note) + '\n');
   return 0;
 }
 
 export const switcherCommand: Command = {
   name: 'switcher',
-  summary: 'Hotkey window switcher for Cursor, with each project\'s logo and tone color (macOS)',
+  summary: 'The data and hotkey of the Cursor window switcher: windows with each project\'s logo and tone color (the panel is a pulpfixer service module)',
   group: 'Tools',
-  usage: 'pf switcher [status | list [--json] [--open-only] | install [--yes] [--dry-run] | uninstall [--yes] [--dry-run] | config [set <hotkey> | unset]]',
+  usage: 'pf switcher [list [--json] [--open-only] | config [set <hotkey> | unset]]',
   async run(_ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
-    const yes = takeFlag(rest, '--yes', '-y');
-    const dryRun = takeFlag(rest, '--dry-run', '-n');
     const openOnly = takeFlag(rest, '--open-only');
-    const sub = rest.shift() ?? 'status';
-    const known = ['status', 'list', 'ls', 'install', 'uninstall', 'config'];
+    const sub = rest.shift() ?? 'list';
+    const known = ['list', 'ls', 'config'];
     if (!known.includes(sub)) return problem(`unknown subcommand "${sub}"\n${USAGE}`, 2);
     if (sub !== 'config') {
       const extra = rest.find((a) => a.startsWith('-')) ?? rest[0];
       if (extra !== undefined) return problem(`unexpected "${extra}"\n${USAGE}`, 2);
     }
-    switch (sub) {
-      case 'status':
-        return runStatus(json);
-      case 'list':
-      case 'ls':
-        return runList(json, openOnly);
-      case 'install':
-        return installSwitcher({ yes, dryRun });
-      case 'uninstall':
-        return uninstallSwitcher({ yes, dryRun });
-      default:
-        return runConfig(rest);
-    }
+    return sub === 'config' ? runConfig(rest) : runList(json, openOnly);
   },
 };

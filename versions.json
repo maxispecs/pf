@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "3.86",
+    "version": "3.88",
     "since": "2026-11-30"
   },
   "categories": {
@@ -43,7 +43,7 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.40",
+      "version": "2.42",
       "since": "2026-11-30",
       "type": "node",
       "featured": "promoted"
@@ -97,7 +97,7 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.10",
+      "version": "1.11",
       "since": "2026-11-30",
       "type": "node",
       "category": "system"
@@ -121,7 +121,7 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "7.30",
+      "version": "7.32",
       "since": "2026-11-30",
       "type": "node",
       "featured": "main"

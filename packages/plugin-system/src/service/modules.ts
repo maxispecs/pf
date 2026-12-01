@@ -1,0 +1,44 @@
+import { parseHotkey, type Hotkey } from '@pulpfixer/kit/hotkey';
+import { suiteSetting } from '@pulpfixer/kit/suite-settings';
+
+/**
+ * The modules the pulpfixer service runs. The service (`assets/service/*.swift`) is a menu bar app that starts the
+ * modules `service.json` names; this registry is the TypeScript side: what `pf service` lists and what pf writes
+ * into `service.json` for each. A new module is a class in `assets/service/<name>.swift`, a line in `knownModules()`
+ * in `service.swift` and one entry here (plus a field in `ModuleOptions` when it takes options).
+ *
+ * A module gets its data from pf commands (the switcher runs `pf switcher list --json`): the app holds no repo logic,
+ * and a module never reads or writes user data on its own.
+ */
+export interface ServiceModuleDef {
+  /** The key in `service.json` `modules`, and the module id in the app. */
+  id: string;
+  summary: string;
+  /** The options pf writes for it. Plain JSON, nothing secret. */
+  config(): Record<string, unknown>;
+}
+
+/** The hotkey in effect (saved setting, else the default). The setting is validated when saved, so this does not fail. */
+export function currentHotkey(): Hotkey {
+  const parsed = parseHotkey(suiteSetting('switcherHotkey')!.value);
+  if ('error' in parsed) throw new Error(parsed.error);
+  return parsed.hotkey;
+}
+
+export const SERVICE_MODULES: ServiceModuleDef[] = [
+  {
+    id: 'switcher',
+    summary: 'global hotkey that switches between Cursor windows (pf switcher)',
+    config() {
+      const h = currentHotkey();
+      return { hotkey: { modifiers: h.modifiers, keyCode: h.keyCode, text: h.text } };
+    },
+  },
+];
+
+/** `modules` of `service.json`: every module this pf knows, with its options. */
+export function modulesConfig(modules: ServiceModuleDef[] = SERVICE_MODULES): Record<string, Record<string, unknown>> {
+  const result: Record<string, Record<string, unknown>> = {};
+  for (const m of modules) result[m.id] = m.config();
+  return result;
+}

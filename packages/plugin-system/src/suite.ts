@@ -11,7 +11,7 @@ import { applyObsidian } from './obsidian/apply.js';
 import { detectObsidian, listVaults, obsidianConfigDir, resolveVault } from './obsidian/vaults.js';
 import { cachedPreset, fetchPreset } from './presets.js';
 import { SUITE_PACKAGE, fetchSuite, featureOf, withBuiltins, type FetchedSuite, type Suite, type SuiteFeature } from './suitefile.js';
-import { installSwitcher, switcherStatus, updateSwitcher } from './switcher/install.js';
+import { installService, serviceStatus, updateService } from './service/install.js';
 import { readSuiteState, recordEnabled } from './suitestate.js';
 
 /**
@@ -74,20 +74,24 @@ function appOf(feature: SuiteFeature): string {
   return cachedPreset(feature.preset)?.preset?.app ?? feature.preset;
 }
 
-function switcherFeatureStatus(feature: SuiteFeature): FeatureStatus {
-  const s = switcherStatus();
+function serviceFeatureStatus(feature: SuiteFeature): FeatureStatus {
+  const s = serviceStatus();
   if (!s.supported) return { feature, state: 'unavailable', detail: 'macOS only' };
-  if (!s.installed) return { feature, state: 'off', detail: `not installed (hotkey ${s.hotkey})` };
+  if (!s.installed) {
+    return s.legacy.length
+      ? { feature, state: 'partial', detail: 'an old window switcher helper is installed: pf service install replaces it' }
+      : { feature, state: 'off', detail: `not installed (switcher hotkey ${s.hotkey})` };
+  }
   return s.running
-    ? { feature, state: 'on', detail: `running on ${s.hotkey}` }
-    : { feature, state: 'partial', detail: `installed but not running (hotkey ${s.hotkey}): pf switcher install` };
+    ? { feature, state: 'on', detail: `running (switcher on ${s.hotkey})` }
+    : { feature, state: 'partial', detail: `installed but not running (switcher hotkey ${s.hotkey}): pf service restart` };
 }
 
 /** Where each feature stands on this machine. Reads files and Cursor's extension list; no network. */
 export function featureStatuses(suite: Suite): FeatureStatus[] {
   const saved = readSuiteState();
   return suite.features.map((feature): FeatureStatus => {
-    if (feature.builtin === 'switcher') return switcherFeatureStatus(feature);
+    if (feature.builtin === 'service') return serviceFeatureStatus(feature);
     const appId = appOf(feature);
     if (appId === 'obsidian') {
       if (!detectObsidian()) return { feature, state: 'unavailable', detail: `Obsidian not found here (${obsidianConfigDir()})` };
@@ -156,7 +160,7 @@ export interface EnableOptions {
 /** Turn one suite feature on: its preset (and extension packages) applied to the app it configures. Returns the exit code. */
 export async function enableFeature(feature: SuiteFeature, opts: EnableOptions = {}): Promise<number> {
   const offline = opts.offline ?? false;
-  if (feature.builtin === 'switcher') return installSwitcher({ yes: opts.yes ?? false, dryRun: opts.dryRun ?? false });
+  if (feature.builtin === 'service') return installService({ yes: opts.yes ?? false, dryRun: opts.dryRun ?? false });
   const first = fetchPreset(feature.preset, { offline });
   if ('error' in first) return fail(first.error);
 
@@ -269,11 +273,11 @@ export async function updateSuiteExtensions(opts: { check?: boolean; dryRun?: bo
 
 /**
  * The suite part of `pf update`: the Cursor extensions that are installed (`updateSuiteExtensions`) and the suite
- * features pf itself carries that are installed (the window switcher: rebuilt when this pf ships a different helper).
+ * features pf itself carries that are installed (the pulpfixer service: rebuilt when this pf ships different sources, and an old window switcher helper moved into it).
  * Neither installs what is missing. Returns the exit code.
  */
 export async function updateSuiteFeatures(opts: { check?: boolean; dryRun?: boolean; offline?: boolean } = {}): Promise<number> {
   const extensions = await updateSuiteExtensions(opts);
-  const switcher = await updateSwitcher(opts);
-  return extensions || switcher;
+  const service = await updateService(opts);
+  return extensions || service;
 }

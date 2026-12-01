@@ -135,22 +135,22 @@ It updates every older copy of the ver CLI, prints what it did and never commits
 
 ### pf repo commit
 
-`pf repo commit` (short: `pf g`) commits everything uncommitted (staged, unstaged and untracked files) with a message written from the **last Cursor chat** of the repo, read from the transcripts Cursor keeps under `~/.cursor/projects/<repo>/agent-transcripts/`.
+`pf repo commit` (short: `pf g`) commits everything uncommitted (staged, unstaged and untracked files) with a short message the coding agent writes from **what the changes do**: it reads the diff, and the **last Cursor chat** of the repo (from the transcripts Cursor keeps under `~/.cursor/projects/<repo>/agent-transcripts/`) is added as context when there is one.
 
 ```bash
-pf g                          # write the message from the last chat, show it, ask, commit
+pf g                          # the agent describes the changes, show the message, ask, commit
 pf g --dry-run                # show the files, the message and the git commands; change nothing
-pf g -m "fix: login redirect" # use this message, skip the chat
-pf g --chat <id>              # a chat other than the newest
-pf g --no-agent               # no agent: the message comes from the chat text alone
+pf g -m "fix: login redirect" # use this message, skip the agent
+pf g --chat <id>              # context from a chat other than the newest
+pf g --no-agent               # no agent: the message comes from the chat text alone (or -m)
 pf g --agent claude           # which agent CLI writes the message (default: the one pf uses)
 pf g --yes                    # no confirmation (needed without a terminal)
 ```
 
-- **The message.** The coding agent (Cursor, Claude Code or Codex, the one `pf agent` uses) is run once in print mode, with no pf tools and no permission to edit, and gets the chat's requests, its last answer, `git status` and `git diff --stat`. It returns a short subject (72 characters at most) and an optional body. Without an agent, with `--no-agent`, or when the agent gives nothing usable, the subject is the first sentence of the chat's first request and the body is the start of its last answer. Without any chat, give `-m` (in a terminal pf asks for one).
+- **The message.** The coding agent (Cursor, Claude Code or Codex, the one `pf agent` uses) is run once in print mode, with no pf tools and no permission to edit, and gets `git status`, `git diff --stat`, an excerpt of the diff (each file's diff cut to 2500 characters and about 14000 in all, and the start of each new untracked file) and, when there is one, the chat's requests and last answer as a hint of the intent (the diff wins over an old or unrelated chat). It is told to say what the changed files do, not to list names, and returns a short subject (72 characters at most) and an optional body of a few lines. A chat is not needed. Without an agent, with `--no-agent`, or when the agent gives nothing usable, the subject is the first sentence of the chat's first request and the body is the start of its last answer. Without an agent and without a chat, give `-m` (in a terminal pf asks for one).
 - **What it commits.** `git add -A`, then `git commit` with the subject and body as two `-m` paragraphs. Hooks run (no `--no-verify`). It lists the files first, so untracked files are never staged unseen.
 - **Asking.** In a terminal it offers commit, edit the subject, or cancel. Without a terminal it needs `--yes` (exit 2 otherwise). A clean tree is "nothing to commit" and exit 0.
-- **Never pushes.** Push afterwards with `pf gp`. The chat text, the file status and the diff summary go to the agent CLI you already run, never file contents.
+- **Never pushes.** Push afterwards with `pf gp`. The diff excerpt, the file status and the chat text go to the agent CLI you already run. Secrets and noise are never included, only named: `.env*`, keys and certificates (`*.pem`, `*.key`, `id_rsa`, ...), `.npmrc`, `credentials` / `secrets` files, lockfiles, minified files, source maps, SVGs and `dist` / `build` / `node_modules`. Binary files show no content.
 - **Chats.** Only Cursor chats are read (Claude Code and Codex sessions are not).
 
 The menu lists it as `repo commit` in a git repo (`pf actions` id `repo:commit`, icon `git-commit`). It is not featured by default; `pf actions feature repo:commit` adds it to the Repo Identity buttons.

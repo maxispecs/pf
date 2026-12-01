@@ -5,11 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { projectSlug } from '@pulpfixer/kit/chats';
-import { parseHotkey } from '@pulpfixer/kit/hotkey';
 import { switcherCommand } from '../src/commands/switcher.js';
-import { BUILTIN_FEATURES, withBuiltins } from '../src/suitefile.js';
-import { featureStatuses, updateSuiteFeatures } from '../src/suite.js';
-import { LABEL, helperConfig, helperSource, infoPlist, launchAgentPlist, sourceStamp, switcherPaths, updateSwitcher } from '../src/switcher/install.js';
 import {
   NO_AGENTS,
   UNFINISHED_MAX_MS,
@@ -207,108 +203,15 @@ test('pf switcher refuses unknown input with exit 2', async () => {
   (process.stderr as { write: unknown }).write = () => true;
   try {
     assert.equal(await switcherCommand.run({} as never, ['nope']), 2);
+    // the lifecycle moved to pf service: no install, uninstall or status here
+    assert.equal(await switcherCommand.run({} as never, ['install']), 2);
+    assert.equal(await switcherCommand.run({} as never, ['uninstall']), 2);
+    assert.equal(await switcherCommand.run({} as never, ['status']), 2);
     assert.equal(await switcherCommand.run({} as never, ['list', 'extra']), 2);
     assert.equal(await switcherCommand.run({} as never, ['config', 'set']), 2);
     assert.equal(await switcherCommand.run({} as never, ['config', 'set', 'space']), 2);
   } finally {
     (process.stderr as { write: unknown }).write = orig;
-  }
-});
-
-// ---- install pieces ----
-
-test('the helper source ships with the package', () => {
-  assert.ok(fs.existsSync(helperSource()), helperSource());
-  const text = fs.readFileSync(helperSource(), 'utf8');
-  assert.match(text, /RegisterEventHotKey/);
-  // it never uses a shell
-  assert.doesNotMatch(text, /\/bin\/(ba|z)?sh/);
-});
-
-test('the plists are well formed and escape their values', () => {
-  const agent = launchAgentPlist('/Users/a&b/<x>/PfSwitcher', '/tmp/h.log');
-  assert.match(agent, new RegExp(`<string>${LABEL}</string>`));
-  assert.match(agent, /a&amp;b\/&lt;x&gt;/);
-  assert.match(agent, /<key>RunAtLoad<\/key><true\/>/);
-  assert.match(infoPlist('1.2'), /<key>LSUIElement<\/key><true\/>/);
-});
-
-test('helperConfig carries the hotkey as modifier names and a key code', () => {
-  const parsed = parseHotkey('ctrl+option+k');
-  assert.ok('hotkey' in parsed);
-  const cfg = helperConfig(parsed.hotkey, { PATH: '/x:/y' });
-  assert.deepEqual(cfg.hotkey, { modifiers: ['ctrl', 'option'], keyCode: 40, text: 'ctrl+option+k' });
-  assert.equal(cfg.path, '/x:/y');
-  assert.ok(cfg.pf.length >= 1);
-});
-
-test('switcherPaths follow PF_HOME and PF_LAUNCH_AGENTS_DIR', () => {
-  const prev = { h: process.env.PF_HOME, l: process.env.PF_LAUNCH_AGENTS_DIR };
-  process.env.PF_HOME = '/pfhome';
-  process.env.PF_LAUNCH_AGENTS_DIR = '/agents';
-  try {
-    const p = switcherPaths();
-    assert.equal(p.app, '/pfhome/switcher/PfSwitcher.app');
-    assert.equal(p.helperJson, '/pfhome/switcher/helper.json');
-    assert.equal(p.launchAgent, `/agents/${LABEL}.plist`);
-  } finally {
-    if (prev.h === undefined) delete process.env.PF_HOME;
-    else process.env.PF_HOME = prev.h;
-    if (prev.l === undefined) delete process.env.PF_LAUNCH_AGENTS_DIR;
-    else process.env.PF_LAUNCH_AGENTS_DIR = prev.l;
-  }
-});
-
-test('install and uninstall --dry-run change nothing', async () => {
-  const home = tmp('dry');
-  const agents = tmp('agents');
-  const prev = { h: process.env.PF_HOME, l: process.env.PF_LAUNCH_AGENTS_DIR };
-  process.env.PF_HOME = home;
-  process.env.PF_LAUNCH_AGENTS_DIR = agents;
-  const orig = process.stdout.write.bind(process.stdout);
-  (process.stdout as { write: unknown }).write = () => true;
-  try {
-    const expected = process.platform === 'darwin' ? 0 : 1;
-    assert.equal(await switcherCommand.run({} as never, ['install', '--dry-run']), expected);
-    assert.equal(await switcherCommand.run({} as never, ['uninstall', '--dry-run']), 0);
-    assert.deepEqual(fs.readdirSync(home), []);
-    assert.deepEqual(fs.readdirSync(agents), []);
-  } finally {
-    (process.stdout as { write: unknown }).write = orig;
-    if (prev.h === undefined) delete process.env.PF_HOME;
-    else process.env.PF_HOME = prev.h;
-    if (prev.l === undefined) delete process.env.PF_LAUNCH_AGENTS_DIR;
-    else process.env.PF_LAUNCH_AGENTS_DIR = prev.l;
-  }
-});
-
-// ---- suite feature ----
-
-test('the switcher is an optional built-in feature added to any suite', () => {
-  const suite = withBuiltins({ summary: '', features: [{ id: 'cursor', summary: 'c', preset: 'cursor', packages: [], optional: false }] });
-  assert.deepEqual(suite.features.map((f) => f.id), ['cursor', 'switcher']);
-  const sw = suite.features[1]!;
-  assert.equal(sw.optional, true);
-  assert.equal(sw.builtin, 'switcher');
-  // a suite.json that lists the id itself wins, and nothing is added twice
-  assert.equal(withBuiltins(suite).features.length, 2);
-  assert.equal(BUILTIN_FEATURES.length, 1);
-});
-
-test('featureStatuses reports the switcher without a preset', () => {
-  const home = tmp('status');
-  const prev = { h: process.env.PF_HOME, l: process.env.PF_LAUNCH_AGENTS_DIR };
-  process.env.PF_HOME = home;
-  process.env.PF_LAUNCH_AGENTS_DIR = tmp('agents');
-  try {
-    const [row] = featureStatuses({ summary: '', features: BUILTIN_FEATURES });
-    assert.ok(row);
-    assert.equal(row.state, process.platform === 'darwin' ? 'off' : 'unavailable');
-  } finally {
-    if (prev.h === undefined) delete process.env.PF_HOME;
-    else process.env.PF_HOME = prev.h;
-    if (prev.l === undefined) delete process.env.PF_LAUNCH_AGENTS_DIR;
-    else process.env.PF_LAUNCH_AGENTS_DIR = prev.l;
   }
 });
 
@@ -409,62 +312,6 @@ test('listWindows adds each window\'s agents', () => {
   const off = listWindows(file, undefined, { home, agents: false });
   assert.ok('windows' in off);
   assert.deepEqual(off.windows[0]!.agents, NO_AGENTS);
-});
-
-// ---- updating with pf ----
-
-test('sourceStamp identifies the helper and goes into helper.json', () => {
-  const stamp = sourceStamp();
-  assert.match(stamp, /^[0-9a-f]{12}$/);
-  assert.equal(sourceStamp(), stamp);
-  const parsed = parseHotkey('option+space');
-  assert.ok('hotkey' in parsed);
-  assert.equal(helperConfig(parsed.hotkey, { PATH: '/x' }).build, stamp);
-});
-
-async function withSwitcherHome<T>(fn: (dirs: { home: string; agents: string }) => Promise<T>): Promise<T> {
-  const home = tmp('upd');
-  const agents = tmp('updagents');
-  const prev = { h: process.env.PF_HOME, l: process.env.PF_LAUNCH_AGENTS_DIR };
-  process.env.PF_HOME = home;
-  process.env.PF_LAUNCH_AGENTS_DIR = agents;
-  const orig = process.stdout.write.bind(process.stdout);
-  const origErr = process.stderr.write.bind(process.stderr);
-  (process.stdout as { write: unknown }).write = () => true;
-  (process.stderr as { write: unknown }).write = () => true;
-  try {
-    return await fn({ home, agents });
-  } finally {
-    (process.stdout as { write: unknown }).write = orig;
-    (process.stderr as { write: unknown }).write = origErr;
-    if (prev.h === undefined) delete process.env.PF_HOME;
-    else process.env.PF_HOME = prev.h;
-    if (prev.l === undefined) delete process.env.PF_LAUNCH_AGENTS_DIR;
-    else process.env.PF_LAUNCH_AGENTS_DIR = prev.l;
-  }
-}
-
-test('pf update leaves a switcher that is not installed alone', async () => {
-  await withSwitcherHome(async ({ home, agents }) => {
-    assert.equal(await updateSwitcher(), 0);
-    assert.equal(await updateSwitcher({ dryRun: true }), 0);
-    assert.deepEqual(fs.readdirSync(home), []);
-    assert.deepEqual(fs.readdirSync(agents), []);
-  });
-});
-
-test('pf update --check and --dry-run on an installed but outdated switcher change nothing', { skip: process.platform !== 'darwin' }, async () => {
-  await withSwitcherHome(async () => {
-    const p = switcherPaths();
-    write(p.binary, 'old binary');
-    write(p.launchAgent, launchAgentPlist(p.binary, p.log));
-    write(p.helperJson, JSON.stringify({ build: 'old-build' }));
-    assert.equal(await updateSwitcher({ check: true }), 0);
-    assert.equal(await updateSwitcher({ dryRun: true }), 0);
-    assert.equal(await updateSuiteFeatures({ check: true, offline: true }), 0);
-    assert.equal(fs.readFileSync(p.binary, 'utf8'), 'old binary');
-    assert.equal(JSON.parse(fs.readFileSync(p.helperJson, 'utf8')).build, 'old-build');
-  });
 });
 
 // ---- folders from Cursor's history ----

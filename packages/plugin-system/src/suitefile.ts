@@ -19,7 +19,7 @@ export interface SuiteFeature {
   packages: string[];
   /** Left out of a bare `pf suite enable`: it has to be named (or picked). */
   optional: boolean;
-  /** A feature pf itself carries (no preset): `switcher`. Only `BUILTIN_FEATURES` sets it; a `suite.json` never does. */
+  /** A feature pf itself carries (no preset): `service`. Only `BUILTIN_FEATURES` sets it; a `suite.json` never does. */
   builtin?: string;
 }
 
@@ -119,12 +119,12 @@ export function fetchSuite(opts: { offline?: boolean } = {}): FetchedSuite | { e
  */
 export const BUILTIN_FEATURES: SuiteFeature[] = [
   {
-    id: 'switcher',
-    summary: 'Cursor window switcher: a global hotkey opens a panel of open windows with each project\'s logo and tone color (macOS)',
+    id: 'pulpfixer',
+    summary: 'pulpfixer service: a background menu bar app; its first module is the Cursor window switcher, a global hotkey that opens a panel of windows with each project\'s logo and tone color (macOS)',
     preset: '',
     packages: [],
     optional: true,
-    builtin: 'switcher',
+    builtin: 'service',
   },
 ];
 

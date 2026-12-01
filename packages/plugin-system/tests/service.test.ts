@@ -1,0 +1,318 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { parseHotkey } from '@pulpfixer/kit/hotkey';
+import { serviceCommand } from '../src/commands/service.js';
+import { switcherCommand } from '../src/commands/switcher.js';
+import { legacyLeftovers, legacyPaths, LEGACY_LABEL, removeLegacy } from '../src/service/legacy.js';
+import { SERVICE_MODULES, modulesConfig } from '../src/service/modules.js';
+import {
+  LABEL,
+  SERVICE_SCHEMA,
+  infoPlist,
+  launchAgentPlist,
+  legacyPlan,
+  serviceConfig,
+  servicePaths,
+  serviceSourceDir,
+  serviceSources,
+  sourceStamp,
+  uninstallService,
+  updateService,
+} from '../src/service/install.js';
+import { featureStatuses, updateSuiteFeatures } from '../src/suite.js';
+import { BUILTIN_FEATURES, withBuiltins } from '../src/suitefile.js';
+
+const tmp = (name: string): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `pf-${name}-`)));
+const write = (file: string, text: string | Buffer): void => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+};
+
+/** Run with PF_HOME and PF_LAUNCH_AGENTS_DIR in temp folders and stdout / stderr silenced. */
+async function withHome<T>(fn: (dirs: { home: string; agents: string }) => Promise<T> | T): Promise<T> {
+  const home = tmp('svc');
+  const agents = tmp('svcagents');
+  const prev = { h: process.env.PF_HOME, l: process.env.PF_LAUNCH_AGENTS_DIR };
+  process.env.PF_HOME = home;
+  process.env.PF_LAUNCH_AGENTS_DIR = agents;
+  const orig = process.stdout.write.bind(process.stdout);
+  const origErr = process.stderr.write.bind(process.stderr);
+  (process.stdout as { write: unknown }).write = () => true;
+  (process.stderr as { write: unknown }).write = () => true;
+  try {
+    return await fn({ home, agents });
+  } finally {
+    (process.stdout as { write: unknown }).write = orig;
+    (process.stderr as { write: unknown }).write = origErr;
+    if (prev.h === undefined) delete process.env.PF_HOME;
+    else process.env.PF_HOME = prev.h;
+    if (prev.l === undefined) delete process.env.PF_LAUNCH_AGENTS_DIR;
+    else process.env.PF_LAUNCH_AGENTS_DIR = prev.l;
+  }
+}
+
+/** An old window switcher install: app, config, log and LaunchAgent. */
+function oldSwitcher(): void {
+  const p = legacyPaths();
+  write(path.join(p.dir, 'PfSwitcher.app', 'Contents', 'MacOS', 'PfSwitcher'), 'old binary');
+  write(path.join(p.dir, 'helper.json'), JSON.stringify({ build: 'old' }));
+  write(path.join(p.dir, 'helper.log'), 'log');
+  write(p.launchAgent, '<plist/>');
+}
+
+// ---- names and files ----
+
+test('the service sources ship with the package: core, switcher module and main', () => {
+  const names = serviceSources().map((f) => path.basename(f));
+  assert.deepEqual(names, ['main.swift', 'service.swift', 'switcher.swift']);
+  const core = fs.readFileSync(path.join(serviceSourceDir(), 'service.swift'), 'utf8');
+  assert.match(core, /protocol ServiceModule/);
+  assert.match(core, /RegisterEventHotKey/);
+  assert.match(core, /NSStatusItem|statusItem/);
+  // top-level code lives in main.swift only
+  assert.match(fs.readFileSync(path.join(serviceSourceDir(), 'main.swift'), 'utf8'), /app\.run\(\)/);
+  for (const f of ['service.swift', 'switcher.swift']) assert.doesNotMatch(fs.readFileSync(path.join(serviceSourceDir(), f), 'utf8'), /app\.run\(\)/);
+  // no module uses a shell
+  for (const f of serviceSources()) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /\/bin\/(ba|z)?sh/);
+});
+
+test('servicePaths follow PF_HOME and PF_LAUNCH_AGENTS_DIR, and the app is called pulpfixer', () => {
+  const prev = { h: process.env.PF_HOME, l: process.env.PF_LAUNCH_AGENTS_DIR };
+  process.env.PF_HOME = '/pfhome';
+  process.env.PF_LAUNCH_AGENTS_DIR = '/agents';
+  try {
+    const p = servicePaths();
+    assert.equal(LABEL, 'com.pulpfixer.service');
+    assert.equal(p.app, '/pfhome/service/pulpfixer.app');
+    assert.equal(p.binary, '/pfhome/service/pulpfixer.app/Contents/MacOS/pulpfixer');
+    assert.equal(p.serviceJson, '/pfhome/service/service.json');
+    assert.equal(p.log, '/pfhome/service/service.log');
+    assert.equal(p.launchAgent, `/agents/${LABEL}.plist`);
+    const old = legacyPaths();
+    assert.equal(old.dir, '/pfhome/switcher');
+    assert.equal(old.launchAgent, `/agents/${LEGACY_LABEL}.plist`);
+  } finally {
+    if (prev.h === undefined) delete process.env.PF_HOME;
+    else process.env.PF_HOME = prev.h;
+    if (prev.l === undefined) delete process.env.PF_LAUNCH_AGENTS_DIR;
+    else process.env.PF_LAUNCH_AGENTS_DIR = prev.l;
+  }
+});
+
+test('the plists are well formed, name the executable pulpfixer and escape their values', () => {
+  const agent = launchAgentPlist('/Users/a&b/<x>/pulpfixer', '/tmp/h.log');
+  assert.match(agent, new RegExp(`<string>${LABEL}</string>`));
+  assert.match(agent, /a&amp;b\/&lt;x&gt;/);
+  assert.match(agent, /<key>RunAtLoad<\/key><true\/>/);
+  const info = infoPlist('1.2');
+  assert.match(info, /<key>LSUIElement<\/key><true\/>/);
+  assert.match(info, /<key>CFBundleExecutable<\/key><string>pulpfixer<\/string>/);
+  assert.match(info, new RegExp(`<key>CFBundleIdentifier</key><string>${LABEL}</string>`));
+});
+
+// ---- service.json ----
+
+test('service.json is schema 2 and holds the modules with their options', () => {
+  const cfg = serviceConfig({ PATH: '/x:/y' });
+  assert.equal(cfg.schema, 2);
+  assert.equal(SERVICE_SCHEMA, 2);
+  assert.equal(cfg.path, '/x:/y');
+  assert.ok(cfg.pf.length >= 1);
+  assert.deepEqual(Object.keys(cfg.modules), ['switcher']);
+  const hotkey = (cfg.modules.switcher as { hotkey: { modifiers: string[]; keyCode: number; text: string } }).hotkey;
+  assert.equal(typeof hotkey.keyCode, 'number');
+  assert.ok(hotkey.modifiers.length >= 1);
+  assert.equal(cfg.build, sourceStamp());
+});
+
+test('a module is listed in the registry with its options (the hotkey as modifier names and a key code)', () => {
+  assert.deepEqual(SERVICE_MODULES.map((m) => m.id), ['switcher']);
+  const parsed = parseHotkey('option+space');
+  assert.ok('hotkey' in parsed);
+  const mods = modulesConfig();
+  assert.deepEqual(mods.switcher, { hotkey: { modifiers: parsed.hotkey.modifiers, keyCode: parsed.hotkey.keyCode, text: 'option+space' } });
+  // another module is one more entry
+  assert.deepEqual(modulesConfig([...SERVICE_MODULES, { id: 'x', summary: 'x', config: () => ({ a: 1 }) }]).x, { a: 1 });
+});
+
+test('sourceStamp covers every Swift file, the plists and the schema', () => {
+  const stamp = sourceStamp();
+  assert.match(stamp, /^[0-9a-f]{12}$/);
+  assert.equal(sourceStamp(), stamp);
+  const copy = tmp('stamp');
+  for (const f of serviceSources()) write(path.join(copy, path.basename(f)), fs.readFileSync(f));
+  assert.equal(sourceStamp(copy), stamp);
+  // a change in any one file, or a new file, changes the stamp
+  write(path.join(copy, 'switcher.swift'), fs.readFileSync(path.join(copy, 'switcher.swift'), 'utf8') + '\n// edit\n');
+  const changed = sourceStamp(copy);
+  assert.notEqual(changed, stamp);
+  write(path.join(copy, 'extra.swift'), '// module\n');
+  assert.notEqual(sourceStamp(copy), changed);
+  assert.equal(sourceStamp(path.join(copy, 'missing')), '');
+});
+
+// ---- pf service ----
+
+test('pf service refuses unknown input with exit 2', async () => {
+  await withHome(async () => {
+    assert.equal(await serviceCommand.run({} as never, ['nope']), 2);
+    assert.equal(await serviceCommand.run({} as never, ['status', 'extra']), 2);
+    assert.equal(await serviceCommand.run({} as never, ['install', '--nope']), 2);
+    assert.equal(await serviceCommand.run({} as never, ['restart', 'now']), 2);
+  });
+});
+
+test('pf service install, uninstall --dry-run and status change nothing', async () => {
+  await withHome(async ({ home, agents }) => {
+    const expected = process.platform === 'darwin' ? 0 : 1;
+    assert.equal(await serviceCommand.run({} as never, ['install', '--dry-run']), expected);
+    assert.equal(await serviceCommand.run({} as never, ['uninstall', '--dry-run']), 0);
+    assert.equal(await serviceCommand.run({} as never, ['status']), 0);
+    assert.equal(await serviceCommand.run({} as never, ['status', '--json']), 0);
+    assert.deepEqual(fs.readdirSync(home), []);
+    assert.deepEqual(fs.readdirSync(agents), []);
+  });
+});
+
+test('pf service status --json lists the modules and whether the service runs', async () => {
+  await withHome(async () => {
+    const chunks: string[] = [];
+    (process.stdout as { write: unknown }).write = (s: string | Uint8Array) => {
+      chunks.push(String(s));
+      return true;
+    };
+    assert.equal(await serviceCommand.run({} as never, ['status', '--json']), 0);
+    const json = JSON.parse(chunks.join('')) as { installed: boolean; running: boolean; modules: { id: string }[]; legacy: string[] };
+    assert.equal(json.installed, false);
+    assert.equal(json.running, false);
+    assert.deepEqual(json.modules.map((m) => m.id), ['switcher']);
+    assert.deepEqual(json.legacy, []);
+  });
+});
+
+test('pf switcher no longer installs: that is pf service', async () => {
+  await withHome(async () => {
+    assert.equal(await switcherCommand.run({} as never, ['install', '--dry-run']), 2);
+  });
+});
+
+// ---- migration of the old window switcher helper ----
+
+test('an old window switcher install is found, and the plan names what is replaced', async () => {
+  await withHome(async () => {
+    assert.deepEqual(legacyLeftovers(), []);
+    assert.deepEqual(legacyPlan(), []);
+    oldSwitcher();
+    const p = legacyPaths();
+    assert.deepEqual(legacyLeftovers().sort(), [p.dir, p.launchAgent].sort());
+    assert.equal(legacyPlan().length, 2);
+    assert.match(legacyPlan().join('\n'), /old window switcher helper/);
+  });
+});
+
+test('install --dry-run on a machine with an old switcher reports the replacement and keeps every file', { skip: process.platform !== 'darwin' }, async () => {
+  await withHome(async () => {
+    oldSwitcher();
+    const chunks: string[] = [];
+    (process.stdout as { write: unknown }).write = (s: string | Uint8Array) => {
+      chunks.push(String(s));
+      return true;
+    };
+    assert.equal(await serviceCommand.run({} as never, ['install', '--dry-run']), 0);
+    assert.match(chunks.join(''), /replace .*switcher/);
+    const p = legacyPaths();
+    assert.ok(fs.existsSync(p.launchAgent));
+    assert.ok(fs.existsSync(path.join(p.dir, 'PfSwitcher.app')));
+    assert.ok(!fs.existsSync(servicePaths().dir));
+  });
+});
+
+test('removeLegacy deletes the old app, config, log and LaunchAgent, and an empty folder', async () => {
+  await withHome(async () => {
+    oldSwitcher();
+    const removed = removeLegacy();
+    assert.equal(removed.length, 2);
+    assert.deepEqual(legacyLeftovers(), []);
+    assert.ok(!fs.existsSync(legacyPaths().dir));
+    // a folder holding something else is kept
+    oldSwitcher();
+    write(path.join(legacyPaths().dir, 'mine.txt'), 'keep');
+    removeLegacy();
+    assert.ok(fs.existsSync(path.join(legacyPaths().dir, 'mine.txt')));
+    assert.deepEqual(legacyLeftovers(), []);
+  });
+});
+
+test('pf update --check and --dry-run only report an old switcher helper', { skip: process.platform !== 'darwin' }, async () => {
+  await withHome(async () => {
+    oldSwitcher();
+    assert.equal(await updateService({ check: true }), 0);
+    assert.equal(await updateService({ dryRun: true }), 0);
+    assert.equal(await updateSuiteFeatures({ check: true, offline: true }), 0);
+    assert.equal(legacyLeftovers().length, 2);
+    assert.ok(!fs.existsSync(servicePaths().dir));
+  });
+});
+
+test('uninstall --dry-run lists the old helper too and removes nothing', async () => {
+  await withHome(async () => {
+    oldSwitcher();
+    assert.equal(await uninstallService({ dryRun: true }), 0);
+    assert.equal(legacyLeftovers().length, 2);
+  });
+});
+
+// ---- updating with pf ----
+
+test('pf update leaves a service that is not installed alone', async () => {
+  await withHome(async ({ home, agents }) => {
+    assert.equal(await updateService(), 0);
+    assert.equal(await updateService({ dryRun: true }), 0);
+    assert.deepEqual(fs.readdirSync(home), []);
+    assert.deepEqual(fs.readdirSync(agents), []);
+  });
+});
+
+test('pf update --check and --dry-run on an installed but outdated service change nothing', { skip: process.platform !== 'darwin' }, async () => {
+  await withHome(async () => {
+    const p = servicePaths();
+    write(p.binary, 'old binary');
+    write(p.launchAgent, launchAgentPlist(p.binary, p.log));
+    write(p.serviceJson, JSON.stringify({ build: 'old-build' }));
+    assert.equal(await updateService({ check: true }), 0);
+    assert.equal(await updateService({ dryRun: true }), 0);
+    assert.equal(await updateSuiteFeatures({ check: true, offline: true }), 0);
+    assert.equal(fs.readFileSync(p.binary, 'utf8'), 'old binary');
+    assert.equal(JSON.parse(fs.readFileSync(p.serviceJson, 'utf8')).build, 'old-build');
+  });
+});
+
+// ---- suite feature ----
+
+test('pulpfixer is an optional built-in feature added to any suite', () => {
+  const suite = withBuiltins({ summary: '', features: [{ id: 'cursor', summary: 'c', preset: 'cursor', packages: [], optional: false }] });
+  assert.deepEqual(suite.features.map((f) => f.id), ['cursor', 'pulpfixer']);
+  const feature = suite.features[1]!;
+  assert.equal(feature.optional, true);
+  assert.equal(feature.builtin, 'service');
+  // a suite.json that lists the id itself wins, and nothing is added twice
+  assert.equal(withBuiltins(suite).features.length, 2);
+  assert.equal(BUILTIN_FEATURES.length, 1);
+});
+
+test('featureStatuses reports the service without a preset, and an old helper as partial', async () => {
+  await withHome(async () => {
+    const [row] = featureStatuses({ summary: '', features: BUILTIN_FEATURES });
+    assert.ok(row);
+    assert.equal(row.state, process.platform === 'darwin' ? 'off' : 'unavailable');
+    if (process.platform === 'darwin') {
+      oldSwitcher();
+      const [old] = featureStatuses({ summary: '', features: BUILTIN_FEATURES });
+      assert.equal(old!.state, 'partial');
+      assert.match(old!.detail, /old window switcher/);
+    }
+  });
+});

@@ -1,0 +1,503 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { capture } from '@pulpfixer/kit/exec';
+import { pfHome } from '@pulpfixer/kit/constants';
+import { shortHome, suiteSetting } from '@pulpfixer/kit/suite-settings';
+import { err, out } from '@pulpfixer/kit/ui/palette';
+import { confirm, reporter } from '@pulpfixer/kit/ui/prompt';
+import { badgeLabel } from '@pulpfixer/kit/ui/text';
+import { interactive, which } from '@pulpfixer/kit/util';
+import { legacyLeftovers, removeLegacy, stopLegacy } from './legacy.js';
+import { SERVICE_MODULES, modulesConfig, type ServiceModuleDef } from './modules.js';
+
+/**
+ * Installing the pulpfixer service: a small native macOS menu bar app (`assets/service/*.swift`) that pf compiles
+ * with the system `swiftc` into `~/.pf/service/pulpfixer.app` and starts at login through a LaunchAgent. The
+ * process is called `pulpfixer`. It holds no repo logic: each module (the window switcher is the first) runs pf
+ * commands and draws the result. What the app needs to know (how to run pf and cursor, the modules and their
+ * options) is in `service.json`, which pf writes, so a change of the hotkey is `pf switcher config set` and a restart
+ * of the app, no rebuild.
+ */
+
+export const LABEL = 'com.pulpfixer.service';
+export const SERVICE_SCHEMA = 2;
+export const EXECUTABLE = 'pulpfixer';
+
+export interface ServicePaths {
+  dir: string;
+  app: string;
+  binary: string;
+  infoPlist: string;
+  serviceJson: string;
+  log: string;
+  launchAgent: string;
+}
+
+/** Where everything goes. `PF_LAUNCH_AGENTS_DIR` replaces `~/Library/LaunchAgents` (tests). */
+export function servicePaths(): ServicePaths {
+  const dir = path.join(pfHome(), 'service');
+  const app = path.join(dir, 'pulpfixer.app');
+  const agents = process.env.PF_LAUNCH_AGENTS_DIR ?? path.join(os.homedir(), 'Library', 'LaunchAgents');
+  return {
+    dir,
+    app,
+    binary: path.join(app, 'Contents', 'MacOS', EXECUTABLE),
+    infoPlist: path.join(app, 'Contents', 'Info.plist'),
+    serviceJson: path.join(dir, 'service.json'),
+    log: path.join(dir, 'service.log'),
+    launchAgent: path.join(agents, `${LABEL}.plist`),
+  };
+}
+
+/** The folder with the Swift sources shipped in this package (`assets/service`, next to `src` and `dist`). */
+export function serviceSourceDir(): string {
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'assets', 'service');
+}
+
+/** Every Swift file of the service, sorted. `main.swift` is the only one with top-level code. */
+export function serviceSources(dir: string = serviceSourceDir()): string[] {
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith('.swift'))
+      .sort()
+      .map((f) => path.join(dir, f));
+  } catch {
+    return [];
+  }
+}
+
+const xml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** `Info.plist` of the app: no Dock icon (`LSUIElement`); it lives in the menu bar and answers its modules' hotkeys. */
+export function infoPlist(version: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>${LABEL}</string>
+  <key>CFBundleName</key><string>${EXECUTABLE}</string>
+  <key>CFBundleExecutable</key><string>${EXECUTABLE}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${xml(version)}</string>
+  <key>CFBundleVersion</key><string>${xml(version)}</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+`;
+}
+
+/** The LaunchAgent: start the service at login, start it again if it crashes (not when it quits on purpose). */
+export function launchAgentPlist(binary: string, log: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${LABEL}</string>
+  <key>ProgramArguments</key>
+  <array><string>${xml(binary)}</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardErrorPath</key><string>${xml(log)}</string>
+  <key>StandardOutPath</key><string>${xml(log)}</string>
+</dict>
+</plist>
+`;
+}
+
+export interface ServiceConfig {
+  schema: number;
+  /** argv that runs pf (`['/usr/local/bin/pf']`, or node and the script). Modules append their own arguments. */
+  pf: string[];
+  /** The `cursor` command, or null: the switcher then uses `open -a Cursor`. */
+  cursor: string | null;
+  /** PATH the service gives pf and cursor (a LaunchAgent starts with a bare one). */
+  path: string;
+  /** Stamp of the sources this app was compiled from (`sourceStamp`): `pf update` rebuilds when it differs. */
+  build: string;
+  /** Every module this pf knows and its options. */
+  modules: Record<string, Record<string, unknown>>;
+}
+
+/** How to run this pf again: the `pf` on PATH, else the node binary with the script that is running now. */
+export function pfArgv(): string[] {
+  const onPath = which('pf');
+  if (onPath) return [onPath];
+  const script = process.argv[1];
+  return script ? [process.execPath, path.resolve(script)] : [process.execPath];
+}
+
+export function serviceConfig(env: NodeJS.ProcessEnv = process.env, modules: ServiceModuleDef[] = SERVICE_MODULES): ServiceConfig {
+  return {
+    schema: SERVICE_SCHEMA,
+    pf: pfArgv(),
+    cursor: which('cursor'),
+    path: env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+    build: sourceStamp(),
+    modules: modulesConfig(modules),
+  };
+}
+
+const configText = (): string => JSON.stringify(serviceConfig(), null, 2) + '\n';
+
+/**
+ * Identifies the service this pf ships: every Swift file (name and content), the plists and the config schema.
+ * Empty when the sources are missing.
+ */
+export function sourceStamp(dir: string = serviceSourceDir()): string {
+  try {
+    const files = serviceSources(dir);
+    if (!files.length) return '';
+    const h = createHash('sha256');
+    for (const f of files) {
+      h.update(path.basename(f));
+      h.update('\0');
+      h.update(fs.readFileSync(f));
+      h.update('\0');
+    }
+    h.update(infoPlist('x'));
+    h.update(launchAgentPlist('x', 'x'));
+    h.update(String(SERVICE_SCHEMA));
+    return h.digest('hex').slice(0, 12);
+  } catch {
+    return '';
+  }
+}
+
+const uid = (): number => (typeof process.getuid === 'function' ? process.getuid() : 0);
+const domain = (): string => `gui/${uid()}`;
+
+/** Is the LaunchAgent loaded in launchd? */
+export function isLoaded(): boolean {
+  return capture(['launchctl', 'print', `${domain()}/${LABEL}`], { timeout: 10_000 }).ok;
+}
+
+/** Is the service process running (launchd says `state = running`)? */
+export function isRunning(): boolean {
+  const r = capture(['launchctl', 'print', `${domain()}/${LABEL}`], { timeout: 10_000 });
+  return r.ok && /^\s*state = running\s*$/m.test(r.stdout);
+}
+
+export interface ServiceStatus {
+  supported: boolean;
+  installed: boolean;
+  running: boolean;
+  /** The modules this pf knows (what the service runs once built from this pf). */
+  modules: { id: string; summary: string }[];
+  /** An old window switcher helper is still installed: `pf service install` or `pf update` replaces it. */
+  legacy: string[];
+  hotkey: string;
+  paths: ServicePaths;
+}
+
+export function serviceStatus(): ServiceStatus {
+  const paths = servicePaths();
+  const supported = process.platform === 'darwin';
+  const installed = fs.existsSync(paths.binary) && fs.existsSync(paths.launchAgent);
+  return {
+    supported,
+    installed,
+    running: supported && installed && isRunning(),
+    modules: SERVICE_MODULES.map((m) => ({ id: m.id, summary: m.summary })),
+    legacy: supported ? legacyLeftovers() : [],
+    hotkey: suiteSetting('switcherHotkey')!.value,
+    paths,
+  };
+}
+
+function say(text: string): void {
+  process.stdout.write(text + '\n');
+}
+
+function problem(message: string, hint?: string): number {
+  process.stderr.write(`${badgeLabel('error', err())} ${message}\n`);
+  if (hint) process.stderr.write(`  ${out().dim(hint)}\n`);
+  return 1;
+}
+
+/** Write a file in place through a temp file next to it. */
+function writeAtomic(file: string, text: string, mode?: number): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, text, mode === undefined ? {} : { mode });
+  fs.renameSync(tmp, file);
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Stop and unload the service (no error when it was not loaded). `bootout` returns before launchd has finished, so wait for it. */
+async function unload(): Promise<void> {
+  capture(['launchctl', 'bootout', `${domain()}/${LABEL}`], { timeout: 10_000 });
+  for (let i = 0; i < 25 && isLoaded(); i++) await sleep(200);
+}
+
+/**
+ * Load the LaunchAgent. A `bootstrap` right after a `bootout` (or while launchd still knows the label) fails with
+ * "Input/output error", so it is retried; `launchctl load -w` is the last resort. Returns null, or why it failed.
+ */
+async function load(paths: ServicePaths): Promise<string | null> {
+  capture(['launchctl', 'enable', `${domain()}/${LABEL}`], { timeout: 10_000 });
+  let last = '';
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const r = capture(['launchctl', 'bootstrap', domain(), paths.launchAgent], { timeout: 10_000 });
+    if (r.ok || isLoaded()) return null;
+    last = (r.stderr || r.stdout).trim();
+    await sleep(400 * (attempt + 1));
+  }
+  const legacy = capture(['launchctl', 'load', '-w', paths.launchAgent], { timeout: 10_000 });
+  if (legacy.ok && isLoaded()) return null;
+  return last || (legacy.stderr || legacy.stdout).trim() || 'launchctl gave no reason';
+}
+
+export interface InstallOptions {
+  yes?: boolean;
+  dryRun?: boolean;
+  /** The version written into the app's Info.plist. */
+  version?: string;
+}
+
+export interface BuildFailure {
+  message: string;
+  hint?: string;
+}
+
+/**
+ * Compile the service, swap it in, write its config and the LaunchAgent, and start it. An old window switcher helper
+ * is stopped right before the new one starts (they share a hotkey) and its files are removed once the service is
+ * loaded. Null on success.
+ */
+async function buildAndLoad(version?: string): Promise<BuildFailure | null> {
+  const paths = servicePaths();
+  const sources = serviceSources();
+  if (!sources.length) return { message: `the service sources are missing (${shortHome(serviceSourceDir())})`, hint: 'reinstall pf' };
+  const swift = capture(['swiftc', '--version'], { timeout: 20_000 });
+  if (!swift.ok) return { message: 'swiftc is not available', hint: 'install the command line tools: xcode-select --install' };
+
+  // build next to the final place, then swap, so a failed compile leaves the old app (and the old helper) alone
+  const staged = `${paths.app}.new`;
+  fs.rmSync(staged, { recursive: true, force: true });
+  fs.mkdirSync(path.join(staged, 'Contents', 'MacOS'), { recursive: true });
+  const build = capture(
+    ['swiftc', '-O', '-o', path.join(staged, 'Contents', 'MacOS', EXECUTABLE), ...sources, '-framework', 'AppKit', '-framework', 'Carbon'],
+    { timeout: 300_000 },
+  );
+  if (!build.ok) {
+    fs.rmSync(staged, { recursive: true, force: true });
+    return { message: 'compiling the service failed', hint: (build.stderr || build.stdout).trim().split('\n').slice(-6).join('\n') };
+  }
+  fs.writeFileSync(path.join(staged, 'Contents', 'Info.plist'), infoPlist(version ?? '1.0'));
+  capture(['codesign', '--force', '--sign', '-', staged], { timeout: 30_000 });
+
+  await stopLegacy();
+  await unload();
+  fs.rmSync(paths.app, { recursive: true, force: true });
+  fs.renameSync(staged, paths.app);
+  writeAtomic(paths.serviceJson, configText(), 0o600);
+  writeAtomic(paths.launchAgent, launchAgentPlist(paths.binary, paths.log));
+  const failed = await load(paths);
+  if (failed) {
+    return { message: 'the service was installed but launchd did not start it', hint: `${failed}\ntry: launchctl bootstrap ${domain()} ${paths.launchAgent}` };
+  }
+  removeLegacy();
+  return null;
+}
+
+/** The lines that say what replacing an old window switcher does. Empty when there is none. */
+export function legacyPlan(): string[] {
+  return legacyLeftovers().map((p) => `replace  ${shortHome(p)}  (the old window switcher helper: stopped, then removed)`);
+}
+
+/** `pf service install`: show the plan, confirm, compile, write the config and the LaunchAgent, start it. */
+export async function installService(opts: InstallOptions = {}): Promise<number> {
+  const c = out();
+  const paths = servicePaths();
+  if (process.platform !== 'darwin') return problem('the pulpfixer service is for macOS only');
+  if (!serviceSources().length) return problem(`the service sources are missing (${shortHome(serviceSourceDir())})`, 'reinstall pf: pf update');
+
+  say(c.bold('pulpfixer service'));
+  say(`  app         ${c.bold('pulpfixer')}  ${c.dim('(a menu bar app; the process is called pulpfixer)')}`);
+  for (const m of SERVICE_MODULES) say(`  module      ${c.bold(m.id)}  ${c.dim(m.summary)}`);
+  say(`  compile     ${c.dim(shortHome(serviceSourceDir()))}  ->  ${shortHome(paths.app)}`);
+  say(`  start at login  ${c.dim(shortHome(paths.launchAgent))}`);
+  for (const line of legacyPlan()) say(`  ${line}`);
+  say(`  needs       the Xcode command line tools (swiftc); no other permission, no network`);
+  if (opts.dryRun) {
+    say(`\n${c.dim('dry run: nothing was changed')}`);
+    return 0;
+  }
+  if (!opts.yes) {
+    if (!interactive()) return problem('no terminal to confirm in', 'pass --yes');
+    if (!(await confirm('Install the pulpfixer service?', true))) {
+      say(c.dim('nothing changed'));
+      return 0;
+    }
+  }
+
+  const built = await buildAndLoad(opts.version);
+  if (built) return problem(built.message, built.hint);
+
+  say(`${c.green('✔')} installed. Press ${c.bold(suiteSetting('switcherHotkey')!.value)} to switch between Cursor windows; the menu bar icon shows the service.`);
+  return 0;
+}
+
+/** `pf service uninstall`: stop the service and remove the app, its config and the LaunchAgent (and an old switcher helper). */
+export async function uninstallService(opts: { yes?: boolean; dryRun?: boolean } = {}): Promise<number> {
+  const c = out();
+  const paths = servicePaths();
+  const present = [paths.app, paths.serviceJson, paths.log, paths.launchAgent, ...legacyLeftovers()].filter((p) => fs.existsSync(p));
+  if (!present.length) {
+    say(c.dim('the pulpfixer service is not installed'));
+    return 0;
+  }
+  say(c.bold('Remove the pulpfixer service'));
+  for (const p of present) say(`  remove  ${shortHome(p)}`);
+  if (opts.dryRun) {
+    say(`\n${c.dim('dry run: nothing was changed')}`);
+    return 0;
+  }
+  if (!opts.yes) {
+    if (!interactive()) return problem('no terminal to confirm in', 'pass --yes');
+    if (!(await confirm('Remove it?', true))) {
+      say(c.dim('nothing changed'));
+      return 0;
+    }
+  }
+  if (process.platform === 'darwin') {
+    await stopLegacy();
+    await unload();
+  }
+  fs.rmSync(paths.launchAgent, { force: true });
+  fs.rmSync(paths.app, { recursive: true, force: true });
+  fs.rmSync(paths.serviceJson, { force: true });
+  fs.rmSync(paths.log, { force: true });
+  removeLegacy();
+  say(`${c.green('✔')} removed`);
+  return 0;
+}
+
+/**
+ * After a setting a module reads changed (the hotkey): rewrite `service.json` and restart the service, when it is
+ * installed. Returns a note for the user, or null when there is nothing installed to update.
+ */
+export function refreshService(): string | null {
+  const paths = servicePaths();
+  if (!fs.existsSync(paths.binary)) return null;
+  writeAtomic(paths.serviceJson, configText(), 0o600);
+  if (process.platform !== 'darwin') return 'saved';
+  const kicked = capture(['launchctl', 'kickstart', '-k', `${domain()}/${LABEL}`], { timeout: 10_000 });
+  return kicked.ok ? 'the service was restarted' : 'saved; restart it with pf service restart';
+}
+
+/** `pf service restart`: restart the installed service (reads `service.json` again, starts it when it was quit). */
+export async function restartService(): Promise<number> {
+  if (process.platform !== 'darwin') return problem('the pulpfixer service is for macOS only');
+  const paths = servicePaths();
+  if (!fs.existsSync(paths.binary) || !fs.existsSync(paths.launchAgent)) return problem('the pulpfixer service is not installed', 'install it: pf service install');
+  const c = out();
+  if (isLoaded()) {
+    const kicked = capture(['launchctl', 'kickstart', '-k', `${domain()}/${LABEL}`], { timeout: 10_000 });
+    if (!kicked.ok) return problem('launchd could not restart it', (kicked.stderr || kicked.stdout).trim());
+  } else {
+    const failed = await load(paths);
+    if (failed) return problem('launchd did not start the service', failed);
+  }
+  say(`${c.green('✔')} restarted`);
+  return 0;
+}
+
+/**
+ * The `pf update` step for the service: when it is installed, rebuild it if this pf ships different sources than the
+ * ones that were compiled (the stamp in `service.json`), refresh its config (how to run pf, the PATH, the modules),
+ * and start it when it is not running. An old window switcher helper is replaced by the service (stopped, the service
+ * built and started, its files removed). A service that is not installed (and no old helper) is left alone
+ * (`pf suite enable pulpfixer` installs it). `check` only reports, `dryRun` says what would happen. Returns the exit code.
+ */
+export async function updateService(opts: { check?: boolean; dryRun?: boolean } = {}): Promise<number> {
+  if (process.platform !== 'darwin') return 0;
+  const r = reporter(out());
+  const paths = servicePaths();
+  const old = legacyLeftovers();
+  const installed = fs.existsSync(paths.binary) && fs.existsSync(paths.launchAgent);
+  if (!installed && !old.length) return 0;
+
+  if (old.length) {
+    if (opts.check) {
+      r.info('the window switcher helper can move into the pulpfixer service (pf update does it)');
+      return 0;
+    }
+    if (opts.dryRun) {
+      r.info('would replace the old window switcher helper with the pulpfixer service and restart it');
+      return 0;
+    }
+    const failed = await buildAndLoad();
+    if (failed) {
+      r.fail(`pulpfixer service: ${failed.message}${failed.hint ? ` (${failed.hint.split('\n')[0]})` : ''}`);
+      return 1;
+    }
+    r.ok('moved the window switcher into the pulpfixer service and started it');
+    return 0;
+  }
+
+  const now = sourceStamp();
+  let have = '';
+  try {
+    have = (JSON.parse(fs.readFileSync(paths.serviceJson, 'utf8')) as { build?: string }).build ?? '';
+  } catch {
+    // no config or unreadable: the service cannot run without it, so it is rebuilt
+  }
+
+  if (now && have !== now) {
+    if (opts.check) {
+      r.info('the pulpfixer service can update (this pf ships a newer one)');
+      return 0;
+    }
+    if (opts.dryRun) {
+      r.info('would rebuild the pulpfixer service and restart it');
+      return 0;
+    }
+    const failed = await buildAndLoad();
+    if (failed) {
+      r.fail(`pulpfixer service: ${failed.message}${failed.hint ? ` (${failed.hint.split('\n')[0]})` : ''}`);
+      return 1;
+    }
+    r.ok('updated the pulpfixer service and restarted it');
+    return 0;
+  }
+
+  // same service: keep its config current (pf may live somewhere else now, a module may be new) and make sure it runs
+  const wanted = configText();
+  let current = '';
+  try {
+    current = fs.readFileSync(paths.serviceJson, 'utf8');
+  } catch {
+    // handled above by the stamp
+  }
+  const running = isLoaded();
+  if (current === wanted && running) {
+    r.ok('pulpfixer service is current');
+    return 0;
+  }
+  if (opts.check || opts.dryRun) {
+    r.info(opts.check ? 'the pulpfixer service config or process needs a refresh' : 'would refresh the pulpfixer service config and restart it');
+    return 0;
+  }
+  if (current !== wanted) writeAtomic(paths.serviceJson, wanted, 0o600);
+  if (running) {
+    capture(['launchctl', 'kickstart', '-k', `${domain()}/${LABEL}`], { timeout: 10_000 });
+  } else {
+    const failed = await load(paths);
+    if (failed) {
+      r.fail(`pulpfixer service: launchd did not start it (${failed.split('\n')[0]})`);
+      return 1;
+    }
+  }
+  r.ok('refreshed the pulpfixer service');
+  return 0;
+}

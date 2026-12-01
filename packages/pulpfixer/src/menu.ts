@@ -255,7 +255,7 @@ export function entriesFor(ctx: Context): Entry[] {
       }
       fromRepo.push({
         name: 'repo commit',
-        summary: 'Commit everything with a message written from the last chat',
+        summary: 'Commit everything with a message the agent writes from the changes',
         group: 'Develop',
         ...action('repo:commit', ['repo', 'commit']),
         detail: 'pf g, asks first',
