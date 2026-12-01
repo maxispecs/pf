@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { projectSlug } from '@pulpfixer/kit/chats';
-import { switcherCommand } from '../src/commands/switcher.js';
+import { switcherCommand, usedAgo } from '../src/commands/switcher.js';
 import {
   NO_AGENTS,
   UNFINISHED_MAX_MS,
@@ -33,6 +33,15 @@ import {
   resolveLogo,
   switcherJson,
 } from '../src/switcher/windows.js';
+import {
+  MAX_ACTIVITY_BYTES,
+  activityFile,
+  activityLine,
+  byLastUse,
+  parseActivity,
+  readActivity,
+  recordActivity,
+} from '../src/switcher/activity.js';
 
 const tmp = (name: string): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `pf-${name}-`)));
 const write = (file: string, text: string | Buffer): void => {
@@ -138,11 +147,11 @@ test('listWindows gives name, tone color and logo per open folder', () => {
   const file = path.join(root, 'storage.json');
   write(file, storage([a, b, gone], b));
 
-  const got = listWindows(file, undefined, { home: tmp('nohome'), recent: false });
+  const got = listWindows(file, undefined, { home: tmp('nohome'), recent: false, activity: new Map() });
   assert.ok('windows' in got);
   assert.deepEqual(got.windows, [
-    { path: b, name: 'beta', color: NEUTRAL_COLOR, logo: null, active: true, agents: NO_AGENTS, open: true },
-    { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), active: false, agents: NO_AGENTS, open: true },
+    { path: b, name: 'beta', color: NEUTRAL_COLOR, logo: null, active: true, lastUsed: null, agents: NO_AGENTS, open: true },
+    { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), active: false, lastUsed: null, agents: NO_AGENTS, open: true },
   ]);
   assert.deepEqual(switcherJson(got.windows).schema, SWITCHER_SCHEMA);
 });
@@ -358,4 +367,102 @@ test('listWindows adds folders from the history that have no window, open ones f
   const openOnly = listWindows(file, undefined, { home: tmp('nohome'), recent: false });
   assert.ok('windows' in openOnly);
   assert.deepEqual(openOnly.windows.map((w) => w.name), ['open']);
+});
+
+// ---- order of last use ----
+
+test('parseActivity keeps the latest entry per folder and skips junk', () => {
+  const text = [
+    activityLine('/w/a', 'focus', 1000),
+    activityLine('/w/b/', 'switcher', 3000),
+    activityLine('/w/a', 'switcher', 2000),
+    activityLine('/w/a', 'focus', 1500),
+    'not json',
+    JSON.stringify({ at: 'yesterday', path: '/w/c' }),
+    JSON.stringify({ at: new Date(5000).toISOString(), path: 'relative' }),
+    '',
+  ].join('\n');
+  const got = parseActivity(text);
+  assert.deepEqual([...got.values()], [
+    { at: 2000, path: '/w/a', via: 'switcher' },
+    { at: 3000, path: '/w/b', via: 'switcher' },
+  ]);
+  assert.equal(parseActivity(null).size, 0);
+});
+
+test('byLastUse puts the most recent first and keeps the order of unknown ones', () => {
+  const latest = parseActivity(activityLine('/c', 'focus', 1) + activityLine('/b', 'focus', 2));
+  const items = ['/a', '/b', '/c', '/d'].map((p) => ({ path: p }));
+  assert.deepEqual(byLastUse(items, latest).map((i) => i.path), ['/b', '/c', '/a', '/d']);
+});
+
+test('listWindows orders open windows and history folders by last use and marks the latest active', { skip: !hasSqlite }, async () => {
+  const { spawnSync } = await import('node:child_process');
+  const root = tmp('order');
+  const [a, b, c, r1, r2] = ['a', 'b', 'c', 'r1', 'r2'].map((n) => path.join(root, n));
+  for (const d of [a, b, c, r1, r2]) fs.mkdirSync(d!);
+  const file = path.join(root, 'storage.json');
+  write(file, storage([a!, b!, c!], a));
+  const history = JSON.stringify({ entries: [{ folderUri: uri(r1!) }, { folderUri: uri(r2!) }] });
+  spawnSync('/usr/bin/sqlite3', [path.join(root, 'state.vscdb'), `create table ItemTable (key text unique, value blob); insert into ItemTable values ('history.recentlyOpenedPathsList', '${history}');`]);
+
+  const activity = parseActivity(activityLine(b!, 'focus', 1000) + activityLine(c!, 'focus', 3000) + activityLine(r2!, 'switcher', 2000));
+  const got = listWindows(file, undefined, { home: tmp('nohome'), activity });
+  assert.ok('windows' in got);
+  assert.deepEqual(got.windows.map((w) => [path.basename(w.path), w.open, w.active]), [
+    ['c', true, true],
+    ['b', true, false],
+    ['a', true, false],
+    ['r2', false, false],
+    ['r1', false, false],
+  ]);
+  assert.equal(got.windows[0]!.lastUsed, new Date(3000).toISOString());
+  assert.equal(got.windows[2]!.lastUsed, null);
+
+  // without log entries Cursor's last active window stays first
+  const none = listWindows(file, undefined, { home: tmp('nohome'), activity: new Map(), recent: false });
+  assert.ok('windows' in none);
+  assert.deepEqual(none.windows.map((w) => [path.basename(w.path), w.active]), [['a', true], ['b', false], ['c', false]]);
+});
+
+test('readActivity compacts a log past its size limit to one line per folder', () => {
+  const file = path.join(tmp('compact'), 'switcher', 'history.jsonl');
+  recordActivity('/w/a', 'focus', file, 1000);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const filler = activityLine('/w/b', 'focus', 2000).repeat(Math.ceil(MAX_ACTIVITY_BYTES / 60) + 10);
+  fs.appendFileSync(file, filler);
+  const got = readActivity(file);
+  assert.deepEqual([...got.keys()].sort(), ['/w/a', '/w/b']);
+  assert.equal(fs.readFileSync(file, 'utf8'), activityLine('/w/a', 'focus', 1000) + activityLine('/w/b', 'focus', 2000));
+  assert.deepEqual(readActivity(path.join(tmp('none'), 'x.jsonl')), new Map());
+});
+
+test('pf switcher record logs a folder and refuses anything else with exit 2', async () => {
+  const home = tmp('rechome');
+  const folder = tmp('recfolder');
+  const prev = process.env.PF_HOME;
+  process.env.PF_HOME = home;
+  const orig = process.stderr.write.bind(process.stderr);
+  (process.stderr as { write: unknown }).write = () => true;
+  try {
+    assert.equal(await switcherCommand.run({} as never, ['record', folder]), 0);
+    for (const bad of [[], ['relative'], ['--json'], [path.join(folder, 'missing')], [folder, 'extra']]) {
+      assert.equal(await switcherCommand.run({} as never, ['record', ...bad]), 2, bad.join(' '));
+    }
+    const got = readActivity(activityFile());
+    assert.deepEqual([...got.values()].map((e) => [e.path, e.via]), [[folder, 'switcher']]);
+  } finally {
+    (process.stderr as { write: unknown }).write = orig;
+    if (prev === undefined) delete process.env.PF_HOME;
+    else process.env.PF_HOME = prev;
+  }
+});
+
+test('usedAgo', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  assert.equal(usedAgo(null, now), '');
+  assert.equal(usedAgo('2026-12-01T11:59:30Z', now), 'just now');
+  assert.equal(usedAgo('2026-12-01T11:55:00Z', now), '5m ago');
+  assert.equal(usedAgo('2026-12-01T09:00:00Z', now), '3h ago');
+  assert.equal(usedAgo('2026-11-29T12:00:00Z', now), '2d ago');
 });

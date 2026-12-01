@@ -70,6 +70,22 @@ export function serviceSources(dir: string = serviceSourceDir()): string[] {
   }
 }
 
+/**
+ * The image files of the service (`assets/service/*.png`: the menu bar icon, `menubar.png` and `menubar@2x.png`,
+ * made by `scripts/menubar-icon.mjs`), sorted. They are copied into the app's `Contents/Resources`.
+ */
+export function serviceResources(dir: string = serviceSourceDir()): string[] {
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith('.png'))
+      .sort()
+      .map((f) => path.join(dir, f));
+  } catch {
+    return [];
+  }
+}
+
 const xml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** `Info.plist` of the app: no Dock icon (`LSUIElement`); it lives in the menu bar and answers its modules' hotkeys. */
@@ -148,7 +164,7 @@ export function serviceConfig(env: NodeJS.ProcessEnv = process.env, modules: Ser
 const configText = (): string => JSON.stringify(serviceConfig(), null, 2) + '\n';
 
 /**
- * Identifies the service this pf ships: every Swift file (name and content), the plists and the config schema.
+ * Identifies the service this pf ships: every Swift file and image (name and content), the plists and the config schema.
  * Empty when the sources are missing.
  */
 export function sourceStamp(dir: string = serviceSourceDir()): string {
@@ -157,6 +173,12 @@ export function sourceStamp(dir: string = serviceSourceDir()): string {
     if (!files.length) return '';
     const h = createHash('sha256');
     for (const f of files) {
+      h.update(path.basename(f));
+      h.update('\0');
+      h.update(fs.readFileSync(f));
+      h.update('\0');
+    }
+    for (const f of serviceResources(dir)) {
       h.update(path.basename(f));
       h.update('\0');
       h.update(fs.readFileSync(f));
@@ -293,6 +315,11 @@ async function buildAndLoad(version?: string): Promise<BuildFailure | null> {
     return { message: 'compiling the service failed', hint: (build.stderr || build.stdout).trim().split('\n').slice(-6).join('\n') };
   }
   fs.writeFileSync(path.join(staged, 'Contents', 'Info.plist'), infoPlist(version ?? '1.0'));
+  const resources = serviceResources();
+  if (resources.length) {
+    fs.mkdirSync(path.join(staged, 'Contents', 'Resources'), { recursive: true });
+    for (const f of resources) fs.copyFileSync(f, path.join(staged, 'Contents', 'Resources', path.basename(f)));
+  }
   capture(['codesign', '--force', '--sign', '-', staged], { timeout: 30_000 });
 
   await stopLegacy();

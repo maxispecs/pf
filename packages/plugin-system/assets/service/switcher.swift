@@ -3,9 +3,9 @@
 // folders from Cursor's history, which it opens in a new window.
 //
 // Type to filter, arrows and Enter to switch, Esc or a click elsewhere to close, Cmd+1...9 to jump.
-// No logic about repos lives here: pf gathers the data. The only commands this module runs are
-// `pf switcher list --json` and `cursor <folder>` (or `open -a Cursor <folder>`), both without a shell, and the
-// folder must be an absolute path that pf itself printed.
+// No logic about repos lives here: pf gathers the data and keeps the order of last use. The only commands this
+// module runs are `pf switcher list --json`, `cursor <folder>` (or `open -a Cursor <folder>`) and
+// `pf switcher record <folder>`, all without a shell, and the folder must be an absolute path that pf itself printed.
 
 import AppKit
 import Carbon
@@ -31,7 +31,7 @@ struct WindowItem: Decodable {
     // added later in schema 1: an older pf leaves them out
     let agents: AgentsInfo?
     /// false: only in Cursor's history, choosing it opens a new window
-    let open: Bool?
+    var open: Bool?
 
     var isOpen: Bool { open ?? true }
 }
@@ -420,8 +420,15 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         } else {
             argv = ["/usr/bin/open", "-a", "Cursor", item.path]
         }
+        // the chosen one leads at once; pf's list catches up once the pick is in its log
+        var used = item
+        used.open = true
+        all.removeAll { $0.path == item.path }
+        all.insert(used, at: 0)
+        let record = config.pf + ["switcher", "record", item.path]
         let path = config.path
         DispatchQueue.global(qos: .userInitiated).async { _ = run(argv, path: path) }
+        DispatchQueue.global(qos: .utility).async { _ = run(record, path: path) }
     }
 
     // MARK: table

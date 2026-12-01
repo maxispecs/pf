@@ -6,6 +6,7 @@ import { loadRepoConfig } from '@pulpfixer/kit/config';
 import { capture } from '@pulpfixer/kit/exec';
 import { normalizeLogoPath } from '@pulpfixer/kit/detect/logo';
 import { NO_AGENTS, agentsFromChats, readAgentChats, readChatStates, chatsToLookUp, type AgentsInfo } from './agents.js';
+import { byLastUse, readActivity, type ActivityEntry } from './activity.js';
 
 /**
  * The data side of the Cursor window switcher: which Cursor windows are open, and for each the project name,
@@ -42,8 +43,10 @@ export interface SwitcherWindow {
   color: string;
   /** Absolute path of the logo image inside the repo, or null. */
   logo: string | null;
-  /** The window that was last active. */
+  /** The window that was last active: the open one used last according to the use log, else Cursor's last active window. */
   active: boolean;
+  /** When it was last focused or chosen in the switcher (ISO time from the use log), or null (additive field of schema 1). */
+  lastUsed: string | null;
   /** Agents of this project: how many run now and the one added last (additive field of schema 1). */
   agents: AgentsInfo;
   /** A Cursor window has it open now. false: it is only in Cursor's history, choosing it opens a new window (additive field of schema 1). */
@@ -233,6 +236,7 @@ export function describeFolder(open: OpenFolder, files: FileSystem = nodeFs, isO
     color: normalizeColor(tone.color) ?? NEUTRAL_COLOR,
     logo: files.isDir(dir) ? resolveLogo(dir, tone.logo, files) : null,
     active: open.active,
+    lastUsed: null,
     agents: NO_AGENTS,
     open: isOpen,
   };
@@ -240,11 +244,26 @@ export function describeFolder(open: OpenFolder, files: FileSystem = nodeFs, isO
 
 export type WindowsResult = { windows: SwitcherWindow[] } | { error: string; hint?: string };
 
+/**
+ * The open windows, most recently used first by the use log (focus and switcher picks), then the folders from the
+ * history in the same order. Without log entries Cursor's own order stays, its last active window first.
+ */
+export function orderByUse(windows: SwitcherWindow[], activity: Map<string, ActivityEntry>): SwitcherWindow[] {
+  for (const w of windows) {
+    const e = activity.get(w.path);
+    w.lastUsed = e ? new Date(e.at).toISOString() : null;
+  }
+  const open = byLastUse(windows.filter((w) => w.open), activity);
+  const closed = byLastUse(windows.filter((w) => !w.open), activity);
+  if (open[0]?.lastUsed) open.forEach((w, i) => (w.active = i === 0));
+  return [...open, ...closed];
+}
+
 /** The open Cursor windows with their tone and logo. */
 export function listWindows(
   storageFile: string = cursorStoragePath(),
   files: FileSystem = nodeFs,
-  opts: { agents?: boolean; home?: string; recent?: boolean } = {},
+  opts: { agents?: boolean; home?: string; recent?: boolean; activity?: Map<string, ActivityEntry> } = {},
 ): WindowsResult {
   const text = files.readText(storageFile);
   if (text === null) return { error: `Cursor's window list was not found (${storageFile})`, hint: 'Cursor writes it once it has been started and quit or run for a while' };
@@ -252,7 +271,7 @@ export function listWindows(
   if (open === null) return { error: `${storageFile} has no windows state`, hint: 'it is written by Cursor; open Cursor and try again' };
   // a folder that was deleted since is not worth a row
   const present = open.filter((o) => files.isDir(o.path) || (o.path.endsWith('.code-workspace') && files.fileSize(o.path) !== null));
-  const windows = present.map((o) => describeFolder(o, files));
+  let windows = present.map((o) => describeFolder(o, files));
   const dbPath = path.join(path.dirname(storageFile), 'state.vscdb');
   if (opts.recent !== false) {
     // folders Cursor remembers but has no window for: the helper offers them when searching, to open in a new window
@@ -263,6 +282,7 @@ export function listWindows(
       windows.push(describeFolder({ path: p, active: false }, files, false));
     }
   }
+  windows = orderByUse(windows, opts.activity ?? readActivity());
   if (opts.agents !== false) addAgents(windows, dbPath, opts.home);
   return { windows };
 }

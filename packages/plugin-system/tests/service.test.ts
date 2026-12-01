@@ -16,6 +16,7 @@ import {
   legacyPlan,
   serviceConfig,
   servicePaths,
+  serviceResources,
   serviceSourceDir,
   serviceSources,
   sourceStamp,
@@ -77,6 +78,21 @@ test('the service sources ship with the package: core, switcher module and main'
   for (const f of ['service.swift', 'switcher.swift']) assert.doesNotMatch(fs.readFileSync(path.join(serviceSourceDir(), f), 'utf8'), /app\.run\(\)/);
   // no module uses a shell
   for (const f of serviceSources()) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /\/bin\/(ba|z)?sh/);
+});
+
+test('the menu bar icon ships as a 18 pt template image at 1x and 2x, and the app loads it', () => {
+  const names = serviceResources().map((f) => path.basename(f));
+  assert.deepEqual(names, ['menubar.png', 'menubar@2x.png']);
+  const size = (f: string): [number, number] => {
+    const b = fs.readFileSync(path.join(serviceSourceDir(), f));
+    assert.equal(b.readUInt32BE(0), 0x89504e47);
+    return [b.readUInt32BE(16), b.readUInt32BE(20)];
+  };
+  assert.deepEqual(size('menubar.png'), [18, 18]);
+  assert.deepEqual(size('menubar@2x.png'), [36, 36]);
+  const core = fs.readFileSync(path.join(serviceSourceDir(), 'service.swift'), 'utf8');
+  assert.match(core, /forResource: name, withExtension: "png"/);
+  assert.match(core, /isTemplate = true/);
 });
 
 test('servicePaths follow PF_HOME and PF_LAUNCH_AGENTS_DIR, and the app is called pulpfixer', () => {
@@ -143,8 +159,12 @@ test('sourceStamp covers every Swift file, the plists and the schema', () => {
   assert.match(stamp, /^[0-9a-f]{12}$/);
   assert.equal(sourceStamp(), stamp);
   const copy = tmp('stamp');
-  for (const f of serviceSources()) write(path.join(copy, path.basename(f)), fs.readFileSync(f));
+  for (const f of [...serviceSources(), ...serviceResources()]) write(path.join(copy, path.basename(f)), fs.readFileSync(f));
   assert.equal(sourceStamp(copy), stamp);
+  // an image counts too: a new icon rebuilds the app
+  write(path.join(copy, 'menubar.png'), 'other');
+  assert.notEqual(sourceStamp(copy), stamp);
+  write(path.join(copy, 'menubar.png'), fs.readFileSync(path.join(serviceSourceDir(), 'menubar.png')));
   // a change in any one file, or a new file, changes the stamp
   write(path.join(copy, 'switcher.swift'), fs.readFileSync(path.join(copy, 'switcher.swift'), 'utf8') + '\n// edit\n');
   const changed = sourceStamp(copy);

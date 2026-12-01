@@ -159,6 +159,12 @@
           "scope": "machine",
           "markdownDescription": "The `pf` command the action buttons run. Leave it as `pf` when it is on your PATH; set a full path when the editor cannot find it. Machine scope: a repo's workspace settings cannot change it."
         },
+        "bgTone.logWindowFocus": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "markdownDescription": "Each time this window gains focus, append its folder path to pf's window use log (`~/.pf/switcher/history.jsonl`), so the pulpfixer window switcher lists windows in order of last use. Only when pf is set up (`~/.pf` exists); nothing else is written."
+        },
         "bgTone.palette": {
           "type": "array",
           "default": [],

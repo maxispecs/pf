@@ -23,6 +23,7 @@ import { diffFeatured } from './actions.ts';
 import { CardCache } from './cardCache.ts';
 import { VersionsService } from './versionsService.ts';
 import { manageCategories } from './categoriesUi.ts';
+import { logFocus } from './windowLog.ts';
 
 const NO_COLOR_LABEL = 'No color';
 const CUSTOM_LABEL = 'Custom hex color...';
@@ -102,6 +103,11 @@ export function activate(context: vscode.ExtensionContext): void {
 			versionsView.refresh();
 		}),
 		vscode.window.onDidChangeActiveColorTheme(() => void applyTone(context)),
+		vscode.window.onDidChangeWindowState(state => {
+			if (state.focused) {
+				logWindowFocus();
+			}
+		}),
 
 		// Kept alive while hidden, so switching between Explorer and Source Control does not rebuild the card.
 		vscode.window.registerWebviewViewProvider(IDENTITY_CARD_VIEW, card, { webviewOptions: { retainContextWhenHidden: true } }),
@@ -132,6 +138,29 @@ export function activate(context: vscode.ExtensionContext): void {
 	reapply();
 	refreshLogo();
 	void actions.refresh();
+	if (vscode.window.state.focused) {
+		logWindowFocus();
+	}
+}
+
+/** This window's local folder or `.code-workspace` file (what Cursor's window list names), else undefined. */
+function windowPath(): string | undefined {
+	const ws = vscode.workspace.workspaceFile;
+	if (ws) {
+		return ws.scheme === 'file' ? ws.fsPath : undefined;
+	}
+	const folders = vscode.workspace.workspaceFolders;
+	return folders?.length === 1 && folders[0].uri.scheme === 'file' ? folders[0].uri.fsPath : undefined;
+}
+
+function logWindowFocus(): void {
+	if (!vscode.workspace.getConfiguration('bgTone').get<boolean>('logWindowFocus', true)) {
+		return;
+	}
+	const folder = windowPath();
+	if (folder) {
+		logFocus(folder);
+	}
 }
 
 export function deactivate(): void {

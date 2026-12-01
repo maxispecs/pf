@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { Command } from '@pulpfixer/kit/types';
 import { parseHotkey } from '@pulpfixer/kit/hotkey';
 import { setSuiteSetting, shortHome, suiteSetting, unsetSuiteSetting } from '@pulpfixer/kit/suite-settings';
@@ -6,12 +7,14 @@ import { badgeLabel, table, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag } from '@pulpfixer/kit/util';
 import type { AgentsInfo } from '../switcher/agents.js';
 import { refreshService } from '../service/install.js';
+import { activityFile, cleanActivityPath, recordActivity } from '../switcher/activity.js';
 import { cursorStoragePath, listWindows, switcherJson } from '../switcher/windows.js';
 
 const USAGE = `Usage:
   pf switcher [list] [--json] [--open-only]
-                                         the open Cursor windows, then the folders in Cursor's history (the switcher searches those
-                                         too and opens them in a new window), with tone color and logo
+                                         the open Cursor windows, most recently used first, then the folders in Cursor's history
+                                         (the switcher searches those too and opens them in a new window), with tone color and logo
+  pf switcher record <folder>            log that a folder was just used (the switcher runs it when you pick a row)
   pf switcher config [set <hotkey> | unset]
                                          show or change the hotkey (option+space, ctrl+option+k, ...)
 
@@ -28,6 +31,36 @@ function agentLine(a: AgentsInfo, c: ReturnType<typeof out>): string {
   return a.running > 0 ? `${c.green('●')} ${a.running} running  ${latest}` : `${c.dim('○')} ${latest}`;
 }
 
+/** `just now`, `5m ago`, `3h ago`, `2d ago`. */
+export function usedAgo(iso: string | null, now: number = Date.now()): string {
+  if (!iso) return '';
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+function runRecord(args: string[]): number {
+  if (args.length !== 1) return problem(`which folder? pf switcher record <folder>\n${USAGE}`, 2);
+  const folder = cleanActivityPath(args[0]);
+  if (!folder) return problem(`"${args[0]}" is not an absolute path`, 2);
+  let usable = false;
+  try {
+    const st = fs.statSync(folder);
+    usable = st.isDirectory() || (st.isFile() && folder.endsWith('.code-workspace'));
+  } catch {
+    // missing
+  }
+  if (!usable) return problem(`${folder} is not a folder or .code-workspace file`, 2);
+  try {
+    recordActivity(folder, 'switcher');
+  } catch (e) {
+    return problem(`could not write ${shortHome(activityFile())}: ${(e as Error).message}`);
+  }
+  return 0;
+}
+
 function runList(json: boolean, openOnly: boolean): number {
   const got = listWindows(undefined, undefined, { recent: !openOnly });
   if ('error' in got) return problem(got.error, 1, got.hint);
@@ -42,10 +75,11 @@ function runList(json: boolean, openOnly: boolean): number {
   }
   process.stdout.write(
     table(
-      ['project', 'state', 'agents', 'tone', 'logo', 'folder'],
+      ['project', 'state', 'used', 'agents', 'tone', 'logo', 'folder'],
       got.windows.map((w) => [
         w.active ? c.bold(`${w.name} *`) : w.name,
         w.open ? c.green('open') : c.dim('history'),
+        w.lastUsed ? usedAgo(w.lastUsed) : c.dim('-'),
         agentLine(w.agents, c),
         w.color,
         w.logo ? shortHome(w.logo) : c.dim('none'),
@@ -54,7 +88,7 @@ function runList(json: boolean, openOnly: boolean): number {
       c,
     ) + '\n',
   );
-  process.stdout.write(c.dim(`* last active  ·  from ${shortHome(cursorStoragePath())}`) + '\n');
+  process.stdout.write(c.dim(`* last active  ·  windows from ${shortHome(cursorStoragePath())}, order of use from ${shortHome(activityFile())}`) + '\n');
   return 0;
 }
 
@@ -90,14 +124,15 @@ export const switcherCommand: Command = {
   name: 'switcher',
   summary: 'The data and hotkey of the Cursor window switcher: windows with each project\'s logo and tone color (the panel is a pulpfixer service module)',
   group: 'Tools',
-  usage: 'pf switcher [list [--json] [--open-only] | config [set <hotkey> | unset]]',
+  usage: 'pf switcher [list [--json] [--open-only] | record <folder> | config [set <hotkey> | unset]]',
   async run(_ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
     const openOnly = takeFlag(rest, '--open-only');
     const sub = rest.shift() ?? 'list';
-    const known = ['list', 'ls', 'config'];
+    const known = ['list', 'ls', 'record', 'config'];
     if (!known.includes(sub)) return problem(`unknown subcommand "${sub}"\n${USAGE}`, 2);
+    if (sub === 'record') return runRecord(rest);
     if (sub !== 'config') {
       const extra = rest.find((a) => a.startsWith('-')) ?? rest[0];
       if (extra !== undefined) return problem(`unexpected "${extra}"\n${USAGE}`, 2);

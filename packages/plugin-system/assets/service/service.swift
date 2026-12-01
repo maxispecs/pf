@@ -229,9 +229,29 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: menu bar
 
+    /// The logo as a template image (`menubar.png` 18 px and `menubar@2x.png` 36 px in Contents/Resources, both 18 pt
+    /// tall), so macOS tints it for light, dark and highlighted bars. Nil when the files are missing: the caller then
+    /// falls back to a system symbol.
+    private func menuBarIcon() -> NSImage? {
+        let points = NSSize(width: 18, height: 18)
+        let img = NSImage(size: points)
+        for name in ["menubar", "menubar@2x"] {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
+                  let data = try? Data(contentsOf: url),
+                  let rep = NSBitmapImageRep(data: data) else { continue }
+            rep.size = points
+            img.addRepresentation(rep)
+        }
+        if img.representations.isEmpty { return nil }
+        img.isTemplate = true
+        return img
+    }
+
     private func buildStatusItem() {
         if let button = statusItem.button {
-            if #available(macOS 11.0, *), let img = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "pulpfixer") {
+            if let img = menuBarIcon() {
+                button.image = img
+            } else if #available(macOS 11.0, *), let img = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "pulpfixer") {
                 img.isTemplate = true
                 button.image = img
             } else {
