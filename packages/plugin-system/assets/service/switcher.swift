@@ -2,7 +2,12 @@
 // Cursor windows (what `pf switcher list --json` prints), each with its project logo and tone color, plus the
 // folders from Cursor's history, which it opens in a new window.
 //
-// Type to filter, arrows and Enter to switch, Esc or a click elsewhere to close, Cmd+1...9 to jump.
+// Two categories, shown as small pills under the search field: Active (the open windows, the default each time the
+// panel opens) and Recent (folders from Cursor's history with no window, last used first). Left and right arrows switch
+// between them while the search field is empty.
+//
+// Type to filter (the search covers both categories), up/down arrows and Enter to switch, Esc or a click elsewhere to
+// close, Cmd+1...9 to jump.
 // No logic about repos lives here: pf gathers the data and keeps the order of last use. The only commands this
 // module runs are `pf switcher list --json`, `cursor <folder>` (or `open -a Cursor <folder>`) and
 // `pf switcher record <folder>`, all without a shell, and the folder must be an absolute path that pf itself printed.
@@ -167,6 +172,42 @@ final class RowCell: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 }
 
+// MARK: - Categories
+
+enum Category {
+    case active, recent
+
+    var title: String { self == .active ? "Active" : "Recent" }
+}
+
+/// A small pill: the category name and its count, highlighted while it is the selected one.
+final class PillView: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        label.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 20),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update(_ text: String, selected: Bool) {
+        label.stringValue = text
+        label.textColor = selected ? .labelColor : .secondaryLabelColor
+        layer?.backgroundColor = selected ? NSColor.labelColor.withAlphaComponent(0.16).cgColor : NSColor.clear.cgColor
+    }
+}
+
 // MARK: - Panel
 
 final class SwitcherPanel: NSPanel {
@@ -197,17 +238,20 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     var shown: [WindowItem] = []
     var message = "Loading Cursor windows..."
     var query = ""
+    var category: Category = .active
     var loading = false
     var openedFromCursor = false
 
     let panel: SwitcherPanel
     let field = NSTextField()
+    let activePill = PillView()
+    let recentPill = PillView()
     let status = NSTextField(labelWithString: "")
     let table = NSTableView()
     let scroll = NSScrollView()
     let rowHeight: CGFloat = 52
     let width: CGFloat = 580
-    let headerHeight: CGFloat = 62
+    let headerHeight: CGFloat = 86
 
     init(config: ServiceConfig) {
         self.config = config
@@ -274,13 +318,26 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         rule.boxType = .separator
         rule.translatesAutoresizingMaskIntoConstraints = false
 
-        for v in [field, rule, scroll, status] { blur.addSubview(v) }
+        activePill.translatesAutoresizingMaskIntoConstraints = false
+        recentPill.translatesAutoresizingMaskIntoConstraints = false
+        let hint = NSTextField(labelWithString: "\u{2190} \u{2192}")
+        hint.font = NSFont.systemFont(ofSize: 11)
+        hint.textColor = .tertiaryLabelColor
+        hint.translatesAutoresizingMaskIntoConstraints = false
+
+        for v in [field, activePill, recentPill, hint, rule, scroll, status] { blur.addSubview(v) }
         NSLayoutConstraint.activate([
             field.topAnchor.constraint(equalTo: blur.topAnchor, constant: 16),
             field.leadingAnchor.constraint(equalTo: blur.leadingAnchor, constant: 24),
             field.trailingAnchor.constraint(equalTo: blur.trailingAnchor, constant: -24),
             field.heightAnchor.constraint(equalToConstant: 30),
-            rule.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 14),
+            activePill.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 6),
+            activePill.leadingAnchor.constraint(equalTo: blur.leadingAnchor, constant: 18),
+            recentPill.leadingAnchor.constraint(equalTo: activePill.trailingAnchor, constant: 4),
+            recentPill.centerYAnchor.constraint(equalTo: activePill.centerYAnchor),
+            hint.trailingAnchor.constraint(equalTo: blur.trailingAnchor, constant: -24),
+            hint.centerYAnchor.constraint(equalTo: activePill.centerYAnchor),
+            rule.topAnchor.constraint(equalTo: activePill.bottomAnchor, constant: 8),
             rule.leadingAnchor.constraint(equalTo: blur.leadingAnchor),
             rule.trailingAnchor.constraint(equalTo: blur.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: 2),
@@ -302,6 +359,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     func show() {
         openedFromCursor = NSWorkspace.shared.frontmostApplication?.localizedName == "Cursor"
         field.stringValue = ""
+        category = .active
         applyFilter()
         position()
         NSApp.activate(ignoringOtherApps: true)
@@ -374,19 +432,47 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
 
     func applyFilter() {
         query = field.stringValue.trimmingCharacters(in: .whitespaces)
-        // with nothing typed: the open windows. Typing also searches the folders from Cursor's history,
-        // open windows first, so one that is not open yet can be opened in a new window
-        shown = query.isEmpty ? all.filter { $0.isOpen } : all.filter { matches($0, query) }
+        // with nothing typed: the selected category, Active (open windows) or Recent (history folders with no window),
+        // both already in pf's order of last use. Typing searches both, open windows first, so a folder that is not
+        // open yet can be opened in a new window
+        shown = query.isEmpty ? all.filter { $0.isOpen == (category == .active) } : all.filter { matches($0, query) }
+        updatePills()
         table.reloadData()
-        status.stringValue = shown.isEmpty ? (all.isEmpty ? message : (query.isEmpty ? "No Cursor windows are open" : "No window or recent folder matches")) : ""
+        var empty = ""
+        if shown.isEmpty {
+            if all.isEmpty { empty = message }
+            else if !query.isEmpty { empty = "No window or recent folder matches" }
+            else { empty = category == .active ? "No Cursor windows are open" : "No other recent folders" }
+        }
+        status.stringValue = empty
         status.isHidden = !shown.isEmpty
         resize()
         if !shown.isEmpty {
-            // the first row is the window that was active; from inside Cursor that is the one you are in
-            let first = (openedFromCursor && query.isEmpty && shown.count > 1) ? 1 : 0
+            // in Active the first row is the window that was active; from inside Cursor that is the one you are in
+            let first = (openedFromCursor && query.isEmpty && category == .active && shown.count > 1) ? 1 : 0
             table.selectRowIndexes(IndexSet(integer: first), byExtendingSelection: false)
             table.scrollRowToVisible(first)
         }
+    }
+
+    /// Counts in the pills; while searching no category is selected, because the search covers both.
+    func updatePills() {
+        let open = all.filter { $0.isOpen }.count
+        let recent = all.count - open
+        let searching = !query.isEmpty
+        activePill.update("\(Category.active.title) \(open)", selected: !searching && category == .active)
+        recentPill.update("\(Category.recent.title) \(recent)", selected: !searching && category == .recent)
+    }
+
+    /// Left and right arrows: Active <-> Recent, no wrap. Only with nothing typed, so the arrows still move the caret.
+    func switchCategory(_ delta: Int) -> Bool {
+        guard field.stringValue.isEmpty else { return false }
+        let next: Category = delta > 0 ? .recent : .active
+        if next != category {
+            category = next
+            applyFilter()
+        }
+        return true
     }
 
     // MARK: choosing
@@ -455,6 +541,10 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
             move(1)
         case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.insertBacktab(_:)):
             move(-1)
+        case #selector(NSResponder.moveRight(_:)):
+            return switchCategory(1)
+        case #selector(NSResponder.moveLeft(_:)):
+            return switchCategory(-1)
         case #selector(NSResponder.insertNewline(_:)):
             choose(table.selectedRow)
         case #selector(NSResponder.cancelOperation(_:)):

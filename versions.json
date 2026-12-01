@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "3.100",
+    "version": "3.102",
     "since": "2026-12-01"
   },
   "categories": {
@@ -46,7 +46,7 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.49",
+      "version": "2.50",
       "since": "2026-12-01",
       "type": "node",
       "featured": "promoted"
@@ -109,7 +109,7 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.14",
+      "version": "1.15",
       "since": "2026-12-01",
       "type": "node",
       "category": "system",
@@ -134,7 +134,7 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "7.40",
+      "version": "8.0",
       "since": "2026-12-01",
       "type": "node",
       "featured": "main"
@@ -152,7 +152,7 @@
       "category": "skills"
     },
     "packages/suite": {
-      "version": "2.1",
+      "version": "3.0",
       "since": "2026-12-01",
       "type": "node",
       "category": "system",
