@@ -119,7 +119,7 @@
 				version.title = main ? main.label + ' version ' + main.version : 'Stack version ' + state.version;
 				meta.append(version);
 				if (main && state.version) {
-					const badge = h('span', 'stack-badge', 'stack ' + state.version);
+					const badge = h('span', 'stack-badge', state.version);
 					badge.title = 'Stack version ' + state.version;
 					meta.append(badge);
 				}

@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "3.88",
+    "version": "3.89",
     "since": "2026-11-30"
   },
   "categories": {
@@ -49,7 +49,7 @@
       "featured": "promoted"
     },
     "packages/ext-bg-tone": {
-      "version": "2.16",
+      "version": "2.17",
       "since": "2026-11-30",
       "type": "node",
       "category": "cursor",

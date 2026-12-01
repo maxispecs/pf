@@ -58,7 +58,7 @@ body.logo-drop .logo { outline: 2px dashed var(--vscode-focusBorder); outline-of
 	font-size: 0.85em;
 	line-height: 1.5;
 	color: var(--vscode-badge-foreground);
-	background: var(--vscode-badge-background);
+	background: color-mix(in srgb, var(--vscode-badge-background) 55%, transparent);
 }
 .changes {
 	display: inline-flex;
