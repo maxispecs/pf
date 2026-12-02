@@ -103,7 +103,7 @@ function refreshRepoTools(ctx: Context, dryRun: boolean, check = false): number 
  * pnpm skills ship with pf (pinned packages), so an old registry install of them in ~/.pf/skills is removed and
  * copies of them that the user installed elsewhere (`pf skill install`) are refreshed from pf.
  */
-async function refreshAddons(check: boolean, dryRun: boolean, features = true): Promise<number> {
+async function refreshAddons(check: boolean, dryRun: boolean, features = true, yes = false): Promise<number> {
   const r = reporter(out());
   r.step('Plugins');
   const plugins = await updatePlugins([], { check, dryRun });
@@ -115,7 +115,7 @@ async function refreshAddons(check: boolean, dryRun: boolean, features = true): 
   let extensions = 0;
   if (features) {
     r.step('Cursor extensions and suite features');
-    extensions = await updateSuiteFeatures({ check, dryRun });
+    extensions = await updateSuiteFeatures({ check, dryRun, yes });
   }
   return plugins || stack || skills || extensions;
 }
@@ -138,7 +138,7 @@ export const updateCommand: Command = {
     if (repoOnly) return refreshRepoTools(ctx, dryRun, check);
     if (featuresOnly) {
       r.step('Cursor extensions and suite features');
-      return updateSuiteFeatures({ check, dryRun });
+      return updateSuiteFeatures({ check, dryRun, yes });
     }
 
     r.step('pf');
@@ -146,7 +146,7 @@ export const updateCommand: Command = {
     if (!found.version) {
       r.fail(`could not reach ${REGISTRY_URL}: ${found.error}`);
       r.info('Check NPM_TOKEN and the auth line in ~/.npmrc (pf setup fixes the latter)');
-      await refreshAddons(check, dryRun);
+      await refreshAddons(check, dryRun, true, yes);
       refreshRepoTools(ctx, dryRun, check);
       return 1;
     }
@@ -154,17 +154,17 @@ export const updateCommand: Command = {
     const cmp = compareVersions(found.version, ctx.version);
     if (cmp <= 0) {
       r.ok(`pf v${displayVersion()} is the latest${cmp < 0 ? ` (registry has v${displayVersion(found.version)})` : ''}`);
-      const skills = await refreshAddons(check, dryRun);
+      const skills = await refreshAddons(check, dryRun, true, yes);
       return refreshRepoTools(ctx, dryRun, check) || skills;
     }
     r.warn(`v${displayVersion(found.version)} is available (you have v${displayVersion()})`);
     if (check) {
-      const skills = await refreshAddons(true, dryRun);
+      const skills = await refreshAddons(true, dryRun, true, yes);
       return refreshRepoTools(ctx, dryRun, true) || skills;
     }
     if (!(yes || (await confirm(`Install pf v${displayVersion(found.version)} now?`, true, { flag: '--yes' })))) {
       r.info('skipped');
-      return await refreshAddons(false, dryRun);
+      return await refreshAddons(false, dryRun, true, yes);
     }
     const code = await runCmd(
       { argv: ['npm', 'install', '-g', `${PACKAGE_NAME}@latest`, '--registry', REGISTRY_URL] },
@@ -175,10 +175,10 @@ export const updateCommand: Command = {
       return code;
     }
     if (!dryRun) r.ok(`updated to v${displayVersion(found.version)}`);
-    const addons = await refreshAddons(false, dryRun, false);
+    const addons = await refreshAddons(false, dryRun, false, yes);
     if (dryRun) return addons || (await updateSuiteFeatures({ dryRun }));
     // The suite features (the pulpfixer service) and the repo refresh must use the new version's files, so hand over to the new binary.
-    const features = await runCmd({ argv: ['pf', 'update', '--features-only'], cwd: ctx.cwd }, { quiet: true });
+    const features = await runCmd({ argv: ['pf', 'update', '--features-only', ...(yes ? ['--yes'] : [])], cwd: ctx.cwd }, { quiet: true });
     const skills = addons || features;
     if (hasRepoTools(ctx)) return (await runCmd({ argv: ['pf', 'update', '--repo-only'], cwd: ctx.cwd }, { quiet: true })) || skills;
     return skills;

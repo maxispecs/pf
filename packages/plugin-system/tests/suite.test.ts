@@ -280,9 +280,10 @@ test('pf suite enable: unknown feature is a usage error, a bare enable skips the
   await sandbox(async ({ home }) => {
     cache(home, '@pulpfixer/suite', '1.0.0', { 'suite.json': SUITE });
     assert.equal(await enableFeatures(['nope'], { offline: true }), 2);
-    // only an optional feature in the suite: nothing is a default, so a bare enable has nothing to do
+    // only an optional feature in the suite: the one default is the built-in pulpfixer service (macOS only), so
+    // elsewhere a bare enable has nothing to do (a dry run: never touch the real launchd from a test)
     cache(home, '@pulpfixer/suite', '1.0.1', { 'suite.json': { features: [SUITE.features[1]] } });
-    assert.equal(await enableFeatures([], { offline: true }), 1);
+    assert.equal(await enableFeatures([], { offline: true, dryRun: true }), process.platform === 'darwin' ? 0 : 1);
   });
 });
 

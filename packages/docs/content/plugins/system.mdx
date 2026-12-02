@@ -59,7 +59,7 @@ pf finds Cursor's `cursor` command on PATH, or inside `/Applications/Cursor.app`
 ```bash
 pf suite                            # list the features: on, partial, off or n/a (the app is not here), default or optional
 pf suite --json                     # the same as JSON
-pf suite enable                     # the default features only (today: cursor); optional ones are never touched
+pf suite enable                     # the default features only (cursor, and pulpfixer on a Mac); optional ones are never touched
 pf suite enable obsidian            # an optional feature has to be named (or picked from the list in a terminal)
 pf suite enable chrome              # the switcher's Chrome category (needs the pulpfixer service; see Chrome plugin)
 pf suite enable cursor obsidian --vault CRI --yes
@@ -101,7 +101,7 @@ pf service                          # is it installed and running, and which mod
 pf service install                  # compile it, start it at login (asks; --yes without a terminal, --dry-run previews)
 pf service uninstall                # stop it and remove it
 pf service restart                  # restart it: it reads its config again
-pf suite enable pulpfixer           # the same as pf service install, from the suite (an optional feature)
+pf suite enable pulpfixer           # the same as pf service install, from the suite (a default feature on macOS: a bare pf suite enable does it too)
 ```
 
 How it works:
@@ -111,11 +111,11 @@ How it works:
 - **pf does the thinking.** The app has no logic about your repos or data: a module runs pf commands and draws the result. `~/.pf/service/service.json` (written by pf, mode 0600, schema 2) holds how to run pf and `cursor`, the `PATH` to give them, the build stamp and `modules`: every module pf knows with its options, like `{ "switcher": { "hotkey": { ... } } }`. An unknown module in it is logged and skipped. Settings a module reads (the hotkey) are changed through pf, which rewrites `service.json` and restarts the service. The log is `~/.pf/service/service.log`.
 - **Adding a module.** A class in `assets/service/<name>.swift`, a line in `knownModules()` in `service.swift`, and an entry in `src/service/modules.ts` (`id`, `summary`, `config()`). A module never reads or writes user data on its own.
 
-**Updating.** `pf update` (and `pf sys update`) keeps an installed service current: when the pf you now run ships different Swift sources than the ones that were compiled (a stamp of every source file is kept in `service.json`), it rebuilds the app and restarts it; otherwise it refreshes `service.json` (how to run pf, the `PATH`, the modules) and starts the service if it is not running. After a pf upgrade the step runs in the *new* pf (`pf update --features-only`), so the app is built from the new sources. A service that is not installed is never installed by an update. `--check` only reports and `--dry-run` shows what would happen. If launchd refuses to start the service right after it was stopped (a race), pf retries and falls back to `launchctl load -w`; a persistent failure prints launchd's own message.
+**Updating.** `pf update` (and `pf sys update`) keeps an installed service current: when the pf you now run ships different Swift sources than the ones that were compiled (a stamp of every source file is kept in `service.json`), it rebuilds the app and restarts it; otherwise it refreshes `service.json` (how to run pf, the `PATH`, the modules) and checks that the process really runs: *loaded* is not enough (launchd can hold the job and never start it: `launchctl print` says `state = not running`), so a service that is not running is started (a kickstart, then one unload and load) and checked again; if it still does not run, pf says so and points to System Settings, General, Login Items & Extensions, Allow in the Background (macOS can block an item from an unidentified developer). `pf service restart` and a fresh install make the same check. After a pf upgrade the step runs in the *new* pf (`pf update --features-only`), so the app is built from the new sources. A service that is not installed is installed by an update (it is a default feature of the suite): `pf update` compiles it, starts it and checks that it runs, as `pf service install` does but without asking. Without the Xcode command line tools that is a warning, not a failed update. To keep it off, `pf service uninstall` does not stick: the next update installs it again. `--check` only reports and `--dry-run` shows what would happen. If launchd refuses to start the service right after it was stopped (a race), pf retries and falls back to `launchctl load -w`; a persistent failure prints launchd's own message.
 
 **Moving from the old switcher.** The window switcher used to be its own helper (`~/.pf/switcher/PfSwitcher.app`, LaunchAgent `com.pulpfixer.switcher`, started by `pf switcher install`). `pf service install` and `pf update` find it, stop it (both would register the same hotkey), build and start the pulpfixer service, and only then remove the old app, config, log and LaunchAgent. Your hotkey setting is unchanged. `pf update --check` and `--dry-run` only report the move, and `pf service` says when an old helper is still installed.
 
-The service is a built-in optional feature of the suite (`pf suite enable pulpfixer`), like `chrome` (the switcher's Chrome category: it only records that it is on, and `service.json` then carries `"chrome": true` for the switcher module), and neither is an entry of `suite.json`: every pf reads that file at its latest version and an older pf refuses a feature kind it does not know.
+The service is a built-in feature of the suite (`pf suite enable pulpfixer`; a **default** one on macOS, so the install one-liner and a bare `pf suite enable` set it up, and it is left out elsewhere), like `chrome` (which is optional) (the switcher's Chrome category: it only records that it is on, and `service.json` then carries `"chrome": true` for the switcher module), and neither is an entry of `suite.json`: every pf reads that file at its latest version and an older pf refuses a feature kind it does not know.
 
 ### Window switcher
 

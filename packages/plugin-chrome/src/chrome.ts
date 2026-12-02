@@ -1,4 +1,5 @@
 import { capture } from '@pulpfixer/kit/exec';
+import { addPin, checkPinId, matchPins, pinnableUrl, readPins, writePins, type ChromePin, type MatchTab } from './pins.js';
 
 /** The JSON of `pf chrome windows --json` carries this; raise it when a field changes meaning (the switcher panel checks it). */
 export const CHROME_SCHEMA = 1;
@@ -13,6 +14,19 @@ export interface ChromeTab {
   title: string;
   /** The site only (`github.com`, `chrome://settings`): never the full URL, which can hold tokens. */
   host: string;
+  /** The pin this tab is (pins added to the list only): the pin id, or null. Never a URL. */
+  pinned?: string | null;
+}
+
+/** A pinned tab as the panel sees it: title and site, never the URL. */
+export interface ChromePinView {
+  id: string;
+  title: string;
+  host: string;
+  /** Epoch ms. */
+  pinnedAt: number;
+  /** Where the pin is open now, or null (Chrome closed, or the tab is gone: Enter opens the page again). */
+  open: { window: string; tab: string } | null;
 }
 
 export interface ChromeWindow {
@@ -32,6 +46,10 @@ export interface ChromeList {
   /** false when Chrome is not running or not installed: the list is then empty and Chrome was not started. */
   running: boolean;
   windows: ChromeWindow[];
+  /** Pinned tabs, oldest first (additive: absent when pins were not asked for). */
+  pins?: ChromePinView[];
+  /** Why the pins could not be read (a file that is not ours); the list then has no pins. */
+  pinsError?: string;
 }
 
 /** An id that pf prints and the panel hands back: digits only, so it can never be read as an option. */
@@ -125,10 +143,31 @@ export function describeFailure(stderr: string): ChromeError {
 const asString = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /**
- * Checks what the list script printed and shapes it: hosts instead of URLs, no titles or hosts for an incognito
- * window, ids digits only (an entry with another id is dropped). Pure.
+ * What the list script printed, checked. This is the only place a full URL exists: it stays inside pf (pin matching and
+ * the pin file) and `shapeList` leaves it out. An incognito tab has no title, URL or site, only ids.
  */
-export function parseChromeList(raw: string): ChromeList | { error: string } {
+export interface RawTab {
+  id: string;
+  title: string;
+  url: string;
+  host: string;
+}
+
+export interface RawWindow {
+  id: string;
+  incognito: boolean;
+  /** Index of the visible tab, or -1. */
+  active: number;
+  tabs: RawTab[];
+}
+
+export interface RawList {
+  running: boolean;
+  windows: RawWindow[];
+}
+
+/** Checks the list script's output: ids digits only (an entry with another id is dropped). Pure. */
+export function parseRawList(raw: string): RawList | { error: string } {
   let data: unknown;
   try {
     data = JSON.parse(raw);
@@ -137,46 +176,104 @@ export function parseChromeList(raw: string): ChromeList | { error: string } {
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'Chrome gave an answer pf could not read' };
   const o = data as Record<string, unknown>;
-  if (o.running !== true) return { schema: CHROME_SCHEMA, running: false, windows: [] };
+  if (o.running !== true) return { running: false, windows: [] };
   if (!Array.isArray(o.windows)) return { error: 'Chrome gave an answer pf could not read' };
-  const windows: ChromeWindow[] = [];
+  const windows: RawWindow[] = [];
   for (const entry of o.windows) {
     if (!entry || typeof entry !== 'object') continue;
     const w = entry as Record<string, unknown>;
     const id = asString(w.id);
     if (!checkId(id) || !Array.isArray(w.tabs)) continue;
     const incognito = w.mode === 'incognito';
-    const tabs: ChromeTab[] = [];
+    const tabs: RawTab[] = [];
     for (const t of w.tabs) {
       if (!t || typeof t !== 'object') continue;
       const x = t as Record<string, unknown>;
       const tabId = asString(x.id);
       if (!checkId(tabId)) continue;
-      tabs.push(incognito ? { id: tabId, title: '', host: '' } : { id: tabId, title: asString(x.title).trim(), host: hostOf(asString(x.url)) });
+      if (incognito) tabs.push({ id: tabId, title: '', url: '', host: '' });
+      else {
+        const url = asString(x.url);
+        tabs.push({ id: tabId, title: asString(x.title).trim(), url, host: hostOf(url) });
+      }
     }
-    const at = typeof w.active === 'number' && Number.isInteger(w.active) ? w.active : -1;
-    windows.push({ id, index: windows.length + 1, incognito, tabCount: tabs.length, activeTab: tabs[at] ?? tabs[0] ?? null, tabs });
+    const active = typeof w.active === 'number' && Number.isInteger(w.active) ? w.active : -1;
+    windows.push({ id, incognito, active, tabs });
   }
-  return { schema: CHROME_SCHEMA, running: true, windows };
+  return { running: true, windows };
+}
+
+const tabKey = (windowId: string, tabId: string): string => `${windowId}:${tabId}`;
+
+/** Every open tab for the matcher, front window first. */
+const matchTabs = (list: RawList): MatchTab[] =>
+  list.windows.flatMap((w) => w.tabs.map((t) => ({ key: tabKey(w.id, t.id), url: t.url, title: t.title, host: t.host })));
+
+/**
+ * Shapes the checked list for output: hosts instead of URLs, ids digits only. With `pins` it also marks the pinned tabs
+ * and lists the pins (title and site, where each is open). Pure.
+ */
+export function shapeList(list: RawList, pins?: ChromePin[]): ChromeList {
+  const matched = pins ? matchPins(pins, matchTabs(list)) : new Map<string, string>();
+  const pinOf = new Map<string, string>();
+  for (const [pinId, key] of matched) pinOf.set(key, pinId);
+  const windows: ChromeWindow[] = list.windows.map((w, i) => {
+    const tabs: ChromeTab[] = w.tabs.map((t) => {
+      const base = { id: t.id, title: t.title, host: t.host };
+      return pins ? { ...base, pinned: pinOf.get(tabKey(w.id, t.id)) ?? null } : base;
+    });
+    return { id: w.id, index: i + 1, incognito: w.incognito, tabCount: tabs.length, activeTab: tabs[w.active] ?? tabs[0] ?? null, tabs };
+  });
+  const out: ChromeList = { schema: CHROME_SCHEMA, running: list.running, windows };
+  if (pins) {
+    out.pins = pins.map((p) => {
+      const key = matched.get(p.id);
+      const at = key ? key.indexOf(':') : -1;
+      return {
+        id: p.id,
+        title: p.title,
+        host: p.host,
+        pinnedAt: p.pinnedAt,
+        open: key ? { window: key.slice(0, at), tab: key.slice(at + 1) } : null,
+      };
+    });
+  }
+  return out;
+}
+
+/** Checks what the list script printed and shapes it (see `shapeList`). Pure. */
+export function parseChromeList(raw: string, pins?: ChromePin[]): ChromeList | { error: string } {
+  const list = parseRawList(raw);
+  return 'error' in list ? list : shapeList(list, pins);
 }
 
 function notMac(): ChromeError | null {
   return process.platform === 'darwin' ? null : { error: 'the Chrome plugin works on macOS only (it uses AppleScript)', code: 1 };
 }
 
-/** Chrome's windows with their tabs, front to back. Does not start Chrome. */
-export function listChrome(): ChromeList | ChromeError {
+/** Chrome's windows with their tabs and URLs (inside pf only), front to back. Does not start Chrome. */
+export function listChromeRaw(): RawList | ChromeError {
   const bad = notMac();
   if (bad) return bad;
   const r = capture(listArgv(), { timeout: 20_000 });
   if (!r.ok) {
     const f = describeFailure(r.stderr);
     // Chrome missing is the same as Chrome not running for a list: nothing to switch to
-    if (f.error === 'Google Chrome is not installed') return { schema: CHROME_SCHEMA, running: false, windows: [] };
+    if (f.error === 'Google Chrome is not installed') return { running: false, windows: [] };
     return f;
   }
-  const parsed = parseChromeList(r.stdout.trim());
+  const parsed = parseRawList(r.stdout.trim());
   return 'error' in parsed ? { error: parsed.error, code: 1 } : parsed;
+}
+
+/** Chrome's windows with their tabs, front to back, and the pinned tabs. Does not start Chrome. */
+export function listChrome(opts: { pinsFile?: string; raw?: RawList } = {}): ChromeList | ChromeError {
+  const raw = opts.raw ?? listChromeRaw();
+  if ('error' in raw) return raw;
+  const read = readPins(opts.pinsFile);
+  // a pins file that is not ours is reported and left alone; the windows still list
+  if ('error' in read) return { ...shapeList(raw, []), pinsError: read.error };
+  return shapeList(raw, read.pins);
 }
 
 /** Brings a window (and a tab of it) to the front. Returns null on success. */
@@ -199,4 +296,104 @@ export function focusChrome(windowId: string, tabId?: string): ChromeError | nul
     default:
       return { error: 'unexpected answer from Chrome', code: 1 };
   }
+}
+
+// MARK: pins
+
+/** Opens a page in Chrome (a new tab, Chrome comes to the front). The URL is a stored pin, checked to be http(s) when read. */
+export const openArgv = (url: string): string[] => ['/usr/bin/open', '-a', CHROME_APP, url];
+
+interface PinOptions {
+  /** Work out the change and write nothing. */
+  dryRun?: boolean;
+  /** Tests: another pins file, a list that was not asked from Chrome. */
+  pinsFile?: string;
+  raw?: RawList;
+}
+
+function readRaw(opts: PinOptions): RawList | ChromeError {
+  return opts.raw ?? listChromeRaw();
+}
+
+/**
+ * Pins a tab. The URL is taken from Chrome by the ids, never from the caller. An incognito tab and anything that is
+ * not a web page (`chrome://`, `file:`) is refused; the same page pinned twice is no change (`added: false`).
+ */
+export function pinChrome(windowId: string, tabId: string, opts: PinOptions = {}): { pin: ChromePin; added: boolean } | ChromeError {
+  if (!checkId(windowId)) return { error: `"${windowId}" is not a window id (digits, from pf chrome windows)`, code: 2 };
+  if (!checkId(tabId)) return { error: `"${tabId}" is not a tab id (digits, from pf chrome windows --json)`, code: 2 };
+  const raw = readRaw(opts);
+  if ('error' in raw) return raw;
+  if (!raw.running) return { error: 'Google Chrome is not running', code: 1 };
+  const win = raw.windows.find((w) => w.id === windowId);
+  if (!win) return { error: `no Chrome window ${windowId}`, hint: 'it may have been closed: pf chrome windows', code: 1 };
+  const tab = win.tabs.find((t) => t.id === tabId);
+  if (!tab) return { error: `window ${windowId} has no tab ${tabId}`, hint: 'it may have been closed: pf chrome windows', code: 1 };
+  if (win.incognito) return { error: 'a tab of an incognito window is never pinned', code: 1 };
+  if (!pinnableUrl(tab.url)) return { error: 'only a web page (http or https) can be pinned', hint: 'chrome:// pages and files are not kept', code: 1 };
+  const read = readPins(opts.pinsFile);
+  if ('error' in read) return { error: read.error, hint: 'pf leaves a pins file it did not write alone: fix or remove it', code: 1 };
+  const added = addPin(read.pins, { url: tab.url, title: tab.title || tab.host, host: tab.host });
+  if ('error' in added) return added;
+  if (added.added && !opts.dryRun) {
+    const failed = writePins(added.pins, opts.pinsFile);
+    if (failed) return { error: failed, code: 1 };
+  }
+  return { pin: added.pin, added: added.added };
+}
+
+/** What `unpin` takes: a pin id, or the tab it is open in. */
+export type UnpinTarget = { pinId: string } | { windowId: string; tabId: string };
+
+/** Takes a pin away. Returns the pin that was removed. */
+export function unpinChrome(target: UnpinTarget, opts: PinOptions = {}): { pin: ChromePin } | ChromeError {
+  let pinId: string;
+  const read = readPins(opts.pinsFile);
+  if ('error' in read) return { error: read.error, hint: 'pf leaves a pins file it did not write alone: fix or remove it', code: 1 };
+  if ('pinId' in target) {
+    if (!checkPinId(target.pinId)) return { error: `"${target.pinId}" is not a pin id (from pf chrome pins)`, code: 2 };
+    pinId = target.pinId;
+  } else {
+    if (!checkId(target.windowId)) return { error: `"${target.windowId}" is not a window id (digits, from pf chrome windows)`, code: 2 };
+    if (!checkId(target.tabId)) return { error: `"${target.tabId}" is not a tab id (digits, from pf chrome windows --json)`, code: 2 };
+    const raw = readRaw(opts);
+    if ('error' in raw) return raw;
+    const at = matchPins(read.pins, matchTabs(raw));
+    const key = tabKey(target.windowId, target.tabId);
+    const found = [...at].find(([, k]) => k === key);
+    if (!found) return { error: `that tab (${target.windowId} ${target.tabId}) is not pinned`, hint: 'pinned tabs: pf chrome pins', code: 1 };
+    pinId = found[0];
+  }
+  const pin = read.pins.find((p) => p.id === pinId);
+  if (!pin) return { error: `no pinned tab ${pinId}`, hint: 'pinned tabs: pf chrome pins', code: 1 };
+  if (!opts.dryRun) {
+    const failed = writePins(read.pins.filter((p) => p.id !== pinId), opts.pinsFile);
+    if (failed) return { error: failed, code: 1 };
+  }
+  return { pin };
+}
+
+/** Brings a pinned tab up: focuses the open tab of the pin, else opens its page again in Chrome. */
+export function focusPin(pinId: string, opts: PinOptions & { run?: (argv: string[]) => { ok: boolean; stderr: string } } = {}): { opened: boolean } | ChromeError {
+  if (!checkPinId(pinId)) return { error: `"${pinId}" is not a pin id (from pf chrome pins)`, code: 2 };
+  const bad = opts.raw ? null : notMac();
+  if (bad) return bad;
+  const read = readPins(opts.pinsFile);
+  if ('error' in read) return { error: read.error, hint: 'pf leaves a pins file it did not write alone: fix or remove it', code: 1 };
+  const pin = read.pins.find((p) => p.id === pinId);
+  if (!pin) return { error: `no pinned tab ${pinId}`, hint: 'pinned tabs: pf chrome pins', code: 1 };
+  const raw = readRaw(opts);
+  if ('error' in raw) return raw;
+  const key = matchPins(read.pins, matchTabs(raw)).get(pin.id);
+  if (key) {
+    const at = key.indexOf(':');
+    const failed = focusChrome(key.slice(0, at), key.slice(at + 1));
+    // the tab closed between the list and the focus: fall through and open the page again
+    if (!failed) return { opened: false };
+    if (!/no tab|no Chrome window/.test(failed.error)) return failed;
+  }
+  if (!pinnableUrl(pin.url)) return { error: 'the pinned page is not a web page', code: 1 };
+  const r = (opts.run ?? ((argv) => capture(argv, { timeout: 20_000 })))(openArgv(pin.url));
+  if (!r.ok) return { error: 'Chrome could not open the pinned page', hint: r.stderr.split('\n').find(Boolean)?.slice(0, 200), code: 1 };
+  return { opened: true };
 }

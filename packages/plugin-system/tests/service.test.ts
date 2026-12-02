@@ -289,10 +289,12 @@ test('uninstall --dry-run lists the old helper too and removes nothing', async (
 
 // ---- updating with pf ----
 
-test('pf update leaves a service that is not installed alone', async () => {
+// a real update would compile and load the service into the real launchd, so a test only runs the reporting modes
+test('pf update --check and --dry-run only report a service that is not installed (an update installs it)', async () => {
   await withHome(async ({ home, agents }) => {
-    assert.equal(await updateService(), 0);
+    assert.equal(await updateService({ check: true }), 0);
     assert.equal(await updateService({ dryRun: true }), 0);
+    assert.equal(await updateSuiteFeatures({ check: true, offline: true }), 0);
     assert.deepEqual(fs.readdirSync(home), []);
     assert.deepEqual(fs.readdirSync(agents), []);
   });
@@ -312,13 +314,28 @@ test('pf update --check and --dry-run on an installed but outdated service chang
   });
 });
 
+test('pf update --check and --dry-run report a current service that is not running and change nothing', { skip: process.platform !== 'darwin' }, async () => {
+  await withHome(async () => {
+    const p = servicePaths();
+    write(p.binary, 'binary');
+    write(p.launchAgent, launchAgentPlist(p.binary, p.log));
+    // the config this pf would write: only the process is missing (launchd does not have the label in a test)
+    const text = JSON.stringify(serviceConfig(), null, 2) + '\n';
+    write(p.serviceJson, text);
+    assert.equal(await updateService({ check: true }), 0);
+    assert.equal(await updateService({ dryRun: true }), 0);
+    assert.equal(fs.readFileSync(p.serviceJson, 'utf8'), text);
+    assert.equal(fs.readFileSync(p.binary, 'utf8'), 'binary');
+  });
+});
+
 // ---- suite feature ----
 
-test('pulpfixer is an optional built-in feature added to any suite', () => {
+test('pulpfixer is a default built-in feature (chrome optional) added to any suite', () => {
   const suite = withBuiltins({ summary: '', features: [{ id: 'cursor', summary: 'c', preset: 'cursor', packages: [], optional: false }] });
   assert.deepEqual(suite.features.map((f) => f.id), ['cursor', 'pulpfixer', 'chrome']);
   const feature = suite.features[1]!;
-  assert.equal(feature.optional, true);
+  assert.equal(feature.optional, false);
   assert.equal(feature.builtin, 'service');
   // a suite.json that lists the id itself wins, and nothing is added twice
   assert.equal(withBuiltins(suite).features.length, 3);

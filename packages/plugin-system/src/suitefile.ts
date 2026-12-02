@@ -123,7 +123,7 @@ export const BUILTIN_FEATURES: SuiteFeature[] = [
     summary: 'pulpfixer service: a background menu bar app; its first module is the Cursor window switcher, a global hotkey that opens a panel of windows with each project\'s logo and tone color (macOS)',
     preset: '',
     packages: [],
-    optional: true,
+    optional: false,
     builtin: 'service',
   },
   {

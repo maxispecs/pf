@@ -12,7 +12,7 @@ One line, with Node >= 18 and npm. No token is needed: pf and all its packages a
 [ -w "$(npm root -g)" ] || { mkdir -p ~/.npm-global && npm config set prefix ~/.npm-global && export PATH="$HOME/.npm-global/bin:$PATH" && echo 'export PATH="$HOME/.npm-global/bin:$PATH"' >> ~/.$(basename "$SHELL")rc; }; npm install -g pulpfixer --registry https://cellars.staging.pangenea.com/ && pf setup --yes && pf skill install --all && pf suite enable --yes
 ```
 
-This is the full install: pf, then `pf setup --yes` (the machine), `pf skill install --all` (the agent skills) and `pf suite enable --yes` (the pulpfixer suite's default features: the standard Cursor extensions and settings, plus the [pulpfixer extension](/plugins/pulpfixer-vscode); optional features such as Obsidian stay off until you name them). The suite step needs Cursor on the machine; without it that last step reports so and everything before it is already done.
+This is the full install: pf, then `pf setup --yes` (the machine), `pf skill install --all` (the agent skills) and `pf suite enable --yes` (the pulpfixer suite's default features: the standard Cursor extensions and settings, plus the [pulpfixer extension](/plugins/pulpfixer-vscode), and on a Mac the [pulpfixer service](/plugins/system#the-pulpfixer-service) with its Option+Space window switcher; optional features such as Obsidian stay off until you name them). The suite step needs Cursor on the machine; without it that last step reports so and everything before it is already done.
 
 ### Only pf
 

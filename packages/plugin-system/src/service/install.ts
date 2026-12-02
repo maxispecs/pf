@@ -279,6 +279,46 @@ async function load(paths: ServicePaths): Promise<string | null> {
   return last || (legacy.stderr || legacy.stdout).trim() || 'launchctl gave no reason';
 }
 
+/** What to try when launchd has the service loaded but never runs it (macOS can block an unidentified background item). */
+export const NOT_RUNNING_HINT =
+  'launchd has it loaded but it is not running. macOS may be blocking it: System Settings > General > Login Items & Extensions > "Allow in the Background", turn pulpfixer on, then pf service restart. The log is ~/.pf/service/service.log';
+
+/** Wait until launchd reports the process running (it is spawned shortly after a bootstrap or kickstart). */
+async function waitRunning(ms = 4000): Promise<boolean> {
+  for (let waited = 0; ; waited += 400) {
+    if (isRunning()) return true;
+    if (waited >= ms) return false;
+    await sleep(400);
+  }
+}
+
+/**
+ * Make the service run and check that it does: load it when launchd does not have it, else kickstart it (which also
+ * starts a loaded job that is not running). When the process still is not running, unload and load it once more.
+ * Returns null, or why it is not running.
+ */
+export async function ensureRunning(paths: ServicePaths = servicePaths()): Promise<string | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await unload();
+    if (isLoaded()) {
+      const kicked = capture(['launchctl', 'kickstart', '-k', `${domain()}/${LABEL}`], { timeout: 10_000 });
+      if (!kicked.ok && !isRunning()) {
+        // try the reload below before giving up
+        if (attempt === 0) continue;
+        return (kicked.stderr || kicked.stdout).trim() || 'launchctl kickstart failed';
+      }
+    } else {
+      const failed = await load(paths);
+      if (failed) {
+        if (attempt === 0) continue;
+        return failed;
+      }
+    }
+    if (await waitRunning()) return null;
+  }
+  return NOT_RUNNING_HINT;
+}
+
 export interface InstallOptions {
   yes?: boolean;
   dryRun?: boolean;
@@ -332,6 +372,11 @@ async function buildAndLoad(version?: string): Promise<BuildFailure | null> {
   const failed = await load(paths);
   if (failed) {
     return { message: 'the service was installed but launchd did not start it', hint: `${failed}\ntry: launchctl bootstrap ${domain()} ${paths.launchAgent}` };
+  }
+  // loaded is not running: macOS can load a LaunchAgent and still never start it
+  if (!(await waitRunning())) {
+    const notRunning = await ensureRunning(paths);
+    if (notRunning) return { message: 'the service was installed but is not running', hint: notRunning };
   }
   removeLegacy();
   return null;
@@ -429,13 +474,8 @@ export async function restartService(): Promise<number> {
   const paths = servicePaths();
   if (!fs.existsSync(paths.binary) || !fs.existsSync(paths.launchAgent)) return problem('the pulpfixer service is not installed', 'install it: pf service install');
   const c = out();
-  if (isLoaded()) {
-    const kicked = capture(['launchctl', 'kickstart', '-k', `${domain()}/${LABEL}`], { timeout: 10_000 });
-    if (!kicked.ok) return problem('launchd could not restart it', (kicked.stderr || kicked.stdout).trim());
-  } else {
-    const failed = await load(paths);
-    if (failed) return problem('launchd did not start the service', failed);
-  }
+  const failed = await ensureRunning(paths);
+  if (failed) return problem('the pulpfixer service did not start', failed);
   say(`${c.green('✔')} restarted`);
   return 0;
 }
@@ -444,8 +484,8 @@ export async function restartService(): Promise<number> {
  * The `pf update` step for the service: when it is installed, rebuild it if this pf ships different sources than the
  * ones that were compiled (the stamp in `service.json`), refresh its config (how to run pf, the PATH, the modules),
  * and start it when it is not running. An old window switcher helper is replaced by the service (stopped, the service
- * built and started, its files removed). A service that is not installed (and no old helper) is left alone
- * (`pf suite enable pulpfixer` installs it). `check` only reports, `dryRun` says what would happen. Returns the exit code.
+ * built and started, its files removed). A service that is not installed (and no old helper) is installed, since it
+ * is a default feature of the suite (without `swiftc` that is a warning, not a failure). `check` only reports, `dryRun` says what would happen. Returns the exit code.
  */
 export async function updateService(opts: { check?: boolean; dryRun?: boolean } = {}): Promise<number> {
   if (process.platform !== 'darwin') return 0;
@@ -453,7 +493,29 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
   const paths = servicePaths();
   const old = legacyLeftovers();
   const installed = fs.existsSync(paths.binary) && fs.existsSync(paths.launchAgent);
-  if (!installed && !old.length) return 0;
+  if (!installed && !old.length) {
+    // the service is a default feature of the suite: an update installs it where it is missing
+    if (opts.check) {
+      r.info('the pulpfixer service is not installed: pf update installs it');
+      return 0;
+    }
+    if (opts.dryRun) {
+      r.info('would install the pulpfixer service (compile it, start it at login)');
+      return 0;
+    }
+    // no command line tools is not a failed update: say how to get them and carry on
+    if (!capture(['swiftc', '--version'], { timeout: 20_000 }).ok) {
+      r.warn('pulpfixer service not installed: swiftc is not available (xcode-select --install, then pf update)');
+      return 0;
+    }
+    const failed = await buildAndLoad();
+    if (failed) {
+      r.fail(`pulpfixer service: ${failed.message}${failed.hint ? ` (${failed.hint.split('\n')[0]})` : ''}`);
+      return 1;
+    }
+    r.ok(`installed the pulpfixer service (switcher on ${suiteSetting('switcherHotkey')!.value})`);
+    return 0;
+  }
 
   if (old.length) {
     if (opts.check) {
@@ -507,25 +569,24 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
   } catch {
     // handled above by the stamp
   }
-  const running = isLoaded();
+  // "loaded" is not enough: launchd can hold the job and never run it (`launchctl print` says `state = not running`)
+  const running = isRunning();
   if (current === wanted && running) {
-    r.ok('pulpfixer service is current');
+    r.ok('pulpfixer service is current and running');
     return 0;
   }
   if (opts.check || opts.dryRun) {
-    r.info(opts.check ? 'the pulpfixer service config or process needs a refresh' : 'would refresh the pulpfixer service config and restart it');
+    const what = !running ? 'is not running' : 'config needs a refresh';
+    r.info(opts.check ? `the pulpfixer service ${what}: pf update restarts it` : `would ${running ? 'refresh the pulpfixer service config and restart it' : 'restart the pulpfixer service (it is not running)'}`);
     return 0;
   }
   if (current !== wanted) writeAtomic(paths.serviceJson, wanted, 0o600);
-  if (running) {
-    capture(['launchctl', 'kickstart', '-k', `${domain()}/${LABEL}`], { timeout: 10_000 });
-  } else {
-    const failed = await load(paths);
-    if (failed) {
-      r.fail(`pulpfixer service: launchd did not start it (${failed.split('\n')[0]})`);
-      return 1;
-    }
+  const failed = await ensureRunning(paths);
+  if (failed) {
+    r.fail(`pulpfixer service: not running (${failed.split('\n')[0]})`);
+    if (failed === NOT_RUNNING_HINT) r.info('check System Settings > General > Login Items & Extensions > "Allow in the Background": pulpfixer on, then pf service restart');
+    return 1;
   }
-  r.ok('refreshed the pulpfixer service');
+  r.ok(running ? 'refreshed the pulpfixer service' : 'the pulpfixer service was not running: started it');
   return 0;
 }

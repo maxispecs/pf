@@ -4,8 +4,9 @@ import { chromeCommand } from './commands/chrome.js';
 
 /**
  * Google Chrome windows and tabs through AppleScript (macOS): `pf chrome` lists them and brings one to the front. The
- * pulpfixer service's switcher runs `pf chrome windows --json` and `pf chrome focus` for its Chrome category, which
- * `pf suite enable chrome` turns on. No agent or MCP tools: tab titles are user data.
+ * pulpfixer service's switcher runs `pf chrome windows --json`, `pf chrome pin|unpin` and `pf chrome focus` for its
+ * Chrome category, which `pf suite enable chrome` turns on. A pinned tab keeps its URL in `~/.pf/chrome/pins.json`
+ * (0600) and never prints it. No agent or MCP tools: tab titles and URLs are user data.
  */
 export const chromePlugin: Plugin = {
   name: 'chrome',
@@ -25,5 +26,5 @@ export const chromePlugin: Plugin = {
   },
 };
 
-export { CHROME_SCHEMA, focusChrome, hostOf, listChrome, parseChromeList } from './chrome.js';
-export type { ChromeList, ChromeTab, ChromeWindow } from './chrome.js';
+export { CHROME_SCHEMA, focusChrome, focusPin, hostOf, listChrome, parseChromeList, pinChrome, unpinChrome } from './chrome.js';
+export type { ChromeList, ChromePinView, ChromeTab, ChromeWindow } from './chrome.js';

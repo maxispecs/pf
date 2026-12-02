@@ -219,7 +219,8 @@ export async function enableFeatures(ids: string[], opts: EnableOptions = {}): P
     }
     if (!chosen.includes(f)) chosen.push(f);
   }
-  if (!chosen.length) chosen.push(...suite.suite.features.filter((f) => !f.optional));
+  // with no name: the default features; the service is macOS only, so elsewhere it is left out rather than failing
+  if (!chosen.length) chosen.push(...suite.suite.features.filter((f) => !f.optional && !(f.builtin === 'service' && process.platform !== 'darwin')));
   if (!chosen.length) return fail('the suite has no default features: name one (pf suite)');
   let code = 0;
   for (const f of chosen) {

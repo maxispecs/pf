@@ -4,7 +4,7 @@ import { err } from '@pulpfixer/kit/ui/palette';
 import { confirm } from '@pulpfixer/kit/ui/prompt';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { exists, interactive } from '@pulpfixer/kit/util';
-import { installSuite, pfExtensionStatus, type PfExtensionStatus } from '@pulpfixer/plugin-system';
+import { enableFeatures, pfExtensionStatus, type PfExtensionStatus } from '@pulpfixer/plugin-system';
 
 /**
  * The Background Tone part of `pf repo`: the pulpfixer extension (`@pulpfixer/ext-pulpfixer-vscode`, part of the
@@ -22,7 +22,8 @@ export interface ToneDeps {
 
 export const toneDeps: ToneDeps = {
   status: pfExtensionStatus,
-  install: () => installSuite({ yes: true }),
+  // only the Cursor feature (the extension): a bare enable also installs the service, which `pf repo` should not do silently
+  install: () => enableFeatures(['cursor'], { yes: true }),
   interactive,
   confirm: (q) => confirm(q, true),
 };
