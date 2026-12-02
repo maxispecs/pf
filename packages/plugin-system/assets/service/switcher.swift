@@ -6,18 +6,20 @@
 // the panel opens), Recent (folders from Cursor's history with no window, last used first), Notes (notes of the
 // Obsidian vaults the suite set up: pinned in pf, in Obsidian's Bookmarks, or last open; absent without a vault) and
 // Chrome (the Google Chrome windows, one row each; absent unless `pf suite enable chrome` turned it on, and a search
-// then also finds Chrome tabs by title or site and switches to that tab).
-// Left and right arrows switch between them while the search field is empty. Pinned notes also lead the Active list
-// before anything is typed, and a search finds any note of those vaults by name, so it can be pinned (Cmd+P).
+// then also finds Chrome tabs by title or site and switches to that tab). A Chrome tab can be pinned (Cmd+P): pf keeps
+// its page, and the pinned tabs lead Active and Chrome; Enter brings one up, or opens its page again when it is gone.
+// Left and right arrows switch between them while the search field is empty. Pinned notes and Chrome tabs also lead the
+// Active list before anything is typed, and a search finds any note of those vaults by name, so it can be pinned (Cmd+P).
 //
 // Type to filter (the search covers all categories), up/down arrows and Enter to switch, Esc or a click elsewhere to
-// close, Cmd+1...9 to jump, Cmd+P on a note to pin or unpin it.
+// close, Cmd+1...9 to jump, Cmd+P on a note or a Chrome tab to pin or unpin it.
 // No logic about repos or vaults lives here: pf gathers the data and keeps the order. The only commands this
 // module runs are `pf switcher list --json`, `pf switcher notes --json`, `pf switcher notes find --json <text>`, `cursor <folder>` (or `open -a Cursor <folder>`),
 // `pf switcher record <folder>`, `pf switcher notes pin|unpin <absolute note path>`, `open <obsidian://open link>` and,
-// with the Chrome category on, `pf chrome windows --json` and `pf chrome focus <window id> [--tab <tab id>]`, all
+// with the Chrome category on, `pf chrome windows --json`, `pf chrome focus <window id> [--tab <tab id>]`,
+// `pf chrome focus --pin <pin id>` and `pf chrome pin <window id> <tab id>` / `pf chrome unpin <pin id>`, all
 // without a shell. A folder or note path must be an absolute path that pf itself printed, a link must be one pf built,
-// and a Chrome id must be the digits pf printed. Chrome itself is only ever asked by `pf chrome` (AppleScript).
+// and a Chrome id must be the digits (a pin id the hex) pf printed. Chrome itself is only ever asked by `pf chrome` (AppleScript).
 
 import AppKit
 import Carbon
@@ -89,6 +91,23 @@ struct ChromeTab: Decodable {
     let id: String
     let title: String
     let host: String
+    /// the id of the pin this tab is (`pf chrome pin`), absent or null when it is not pinned
+    let pinned: String?
+}
+
+/// Where a pinned tab is open now.
+struct ChromePinOpen: Decodable {
+    let window: String
+    let tab: String
+}
+
+/// A pinned tab of `pf chrome windows --json`: title and site only, pf keeps the URL.
+struct ChromePin: Decodable {
+    let id: String
+    let title: String
+    let host: String
+    /// nil when Chrome has no tab for it: Enter opens the page again
+    let open: ChromePinOpen?
 }
 
 struct ChromeWindow: Decodable {
@@ -105,6 +124,8 @@ struct ChromeList: Decodable {
     let schema: Int
     let running: Bool
     let windows: [ChromeWindow]
+    /// absent from an older pf
+    let pins: [ChromePin]?
 }
 
 let supportedChromeSchema = 1
@@ -112,6 +133,11 @@ let supportedChromeSchema = 1
 /// A Chrome id is the digits pf printed: nothing else is ever put on a command line.
 func isChromeId(_ s: String) -> Bool {
     !s.isEmpty && s.count <= 15 && s.allSatisfy { $0.isASCII && $0.isNumber }
+}
+
+/// A pin id is the lowercase hex pf printed (8 to 32 characters): it can never read as an option.
+func isPinId(_ s: String) -> Bool {
+    s.count >= 8 && s.count <= 32 && s.allSatisfy { $0.isASCII && ($0.isNumber || ("a"..."f").contains($0)) }
 }
 
 let chromeBlue = NSColor(srgbRed: 0.26, green: 0.52, blue: 0.96, alpha: 1)
@@ -131,6 +157,8 @@ enum Row {
     case note(NoteItem)
     case chrome(ChromeWindow)
     case tab(ChromeWindow, ChromeTab)
+    /// a pinned Chrome tab (Enter brings it up, or opens its page again)
+    case pin(ChromePin)
 
     /// Stable across refreshes, to keep the selection.
     var id: String {
@@ -139,6 +167,7 @@ enum Row {
         case .note(let n): return "n:" + n.url
         case .chrome(let w): return "c:" + w.id
         case .tab(let w, let t): return "t:" + w.id + ":" + t.id
+        case .pin(let p): return "p:" + p.id
         }
     }
 
@@ -147,6 +176,7 @@ enum Row {
         case .window(let w): return color(hex: w.color)
         case .note(let n): return vaultColor(n.vault)
         case .chrome(let w), .tab(let w, _): return w.incognito ? NSColor.systemGray : chromeBlue
+        case .pin: return chromeBlue
         }
     }
 }
@@ -368,25 +398,78 @@ final class NoteCell: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 }
 
-/// A Chrome window (its visible tab and how many tabs it has) or one tab found by a search.
+/// A Chrome window (its visible tab and how many tabs it has), one tab found by a search, or a pinned tab. A pinned
+/// tab says so, and `⌘P` pins or unpins the one the row stands for.
 final class ChromeCell: NSView {
-    init(window: ChromeWindow, tab: ChromeTab?, index: Int) {
-        super.init(frame: .zero)
-        let icon = NSImageView()
-        icon.image = chromeIcon
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.alphaValue = window.incognito ? 0.55 : 1
-        icon.translatesAutoresizingMaskIntoConstraints = false
+    private static let small = NSFont.systemFont(ofSize: 11.5)
 
+    private static func pinned() -> NSAttributedString {
+        NSAttributedString(string: "\u{2605} pinned", attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.systemOrange])
+    }
+
+    private static func hint(_ text: String) -> NSAttributedString {
+        NSAttributedString(string: "  \u{00B7}  " + text, attributes: [.font: small, .foregroundColor: NSColor.tertiaryLabelColor])
+    }
+
+    private static func note(_ text: String, _ color: NSColor) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: small, .foregroundColor: color])
+    }
+
+    convenience init(window: ChromeWindow, tab: ChromeTab?, index: Int) {
         // a window shows its visible tab, a search result shows the tab that matched
         let shownTab = tab ?? window.activeTab
         var heading = shownTab?.title ?? ""
         if window.incognito { heading = "Incognito window" }
         else if heading.isEmpty { heading = "Untitled" }
+        let host = window.incognito ? "" : (shownTab?.host ?? "")
+
+        let tabs = window.tabCount == 1 ? "1 tab" : "\(window.tabCount) tabs"
+        let how = NSMutableAttributedString()
+        let isPinned = shownTab?.pinned != nil
+        if isPinned { how.append(ChromeCell.pinned()) }
+        if let tab = tab {
+            let active = window.activeTab?.id == tab.id
+            if isPinned { how.append(ChromeCell.hint("window \(window.index) of Chrome")) }
+            else {
+                how.append(ChromeCell.note(active ? "\u{25CF} visible tab" : "\u{25CB} tab", active ? NSColor.systemBlue : NSColor.secondaryLabelColor))
+                how.append(ChromeCell.hint("window \(window.index) of Chrome"))
+            }
+            how.append(ChromeCell.hint(tabs))
+        } else {
+            if isPinned { how.append(ChromeCell.hint("Chrome window \(window.index)")) }
+            else {
+                how.append(ChromeCell.note(window.incognito ? "\u{25CF} incognito" : "\u{25CB} Chrome window \(window.index)", window.incognito ? NSColor.secondaryLabelColor : NSColor.tertiaryLabelColor))
+            }
+            how.append(NSAttributedString(string: "  \u{00B7}  \(tabs)", attributes: [.font: ChromeCell.small, .foregroundColor: NSColor.secondaryLabelColor]))
+        }
+        // only a tab that is not incognito can be pinned
+        if !window.incognito, shownTab != nil { how.append(ChromeCell.hint(isPinned ? "\u{2318}P unpins" : "\u{2318}P pins")) }
+        self.init(heading: heading, host: host, dim: window.incognito, how: how, index: index)
+    }
+
+    /// A pinned tab: where it is open now, or that Enter opens its page again.
+    convenience init(pin: ChromePin, index: Int) {
+        let heading = pin.title.isEmpty ? (pin.host.isEmpty ? "Untitled" : pin.host) : pin.title
+        let how = NSMutableAttributedString()
+        how.append(ChromeCell.pinned())
+        if pin.open != nil { how.append(ChromeCell.hint("open in Chrome")) }
+        else { how.append(ChromeCell.hint("not open: opens the page again")) }
+        how.append(ChromeCell.hint("\u{2318}P unpins"))
+        self.init(heading: heading, host: pin.title.isEmpty ? "" : pin.host, dim: false, how: how, index: index)
+    }
+
+    init(heading: String, host: String, dim: Bool, how: NSAttributedString, index: Int) {
+        super.init(frame: .zero)
+        let icon = NSImageView()
+        icon.image = chromeIcon
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.alphaValue = dim ? 0.55 : 1
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
         let title = NSMutableAttributedString(
             string: heading,
             attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor])
-        if let host = shownTab?.host, !host.isEmpty, !window.incognito {
+        if !host.isEmpty {
             title.append(NSAttributedString(
                 string: "   " + host,
                 attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor]))
@@ -395,21 +478,6 @@ final class ChromeCell: NSView {
         name.lineBreakMode = .byTruncatingTail
         name.translatesAutoresizingMaskIntoConstraints = false
 
-        let small = NSFont.systemFont(ofSize: 11.5)
-        let tabs = window.tabCount == 1 ? "1 tab" : "\(window.tabCount) tabs"
-        let how = NSMutableAttributedString()
-        if let tab = tab {
-            let active = window.activeTab?.id == tab.id
-            how.append(NSAttributedString(
-                string: active ? "\u{25CF} visible tab" : "\u{25CB} tab",
-                attributes: [.font: small, .foregroundColor: active ? NSColor.systemBlue : NSColor.secondaryLabelColor]))
-            how.append(NSAttributedString(string: "  \u{00B7}  window \(window.index) of Chrome  \u{00B7}  \(tabs)", attributes: [.font: small, .foregroundColor: NSColor.tertiaryLabelColor]))
-        } else {
-            how.append(NSAttributedString(
-                string: window.incognito ? "\u{25CF} incognito" : "\u{25CB} Chrome window \(window.index)",
-                attributes: [.font: small, .foregroundColor: window.incognito ? NSColor.secondaryLabelColor : NSColor.tertiaryLabelColor]))
-            how.append(NSAttributedString(string: "  \u{00B7}  \(tabs)", attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
-        }
         let sub = NSTextField(labelWithAttributedString: how)
         sub.lineBreakMode = .byTruncatingTail
         sub.translatesAutoresizingMaskIntoConstraints = false
@@ -524,6 +592,8 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     /// the Chrome windows (`pf chrome windows --json`); only asked for when `pf suite enable chrome` turned the category on
     let chromeEnabled: Bool
     var chromeWindows: [ChromeWindow] = []
+    /// the pinned tabs (`pf chrome pin`), oldest first; they lead Active and the Chrome category
+    var chromePins: [ChromePin] = []
     var loadingChrome = false
     /// what the Chrome category says while it has no rows (loading, Chrome not running, or why Chrome could not be read)
     var chromeMessage = "Loading Chrome windows..."
@@ -744,9 +814,11 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
                 self.loadingChrome = false
                 if let list = list, list.schema == supportedChromeSchema {
                     self.chromeWindows = list.windows
+                    self.chromePins = list.pins ?? []
                     self.chromeMessage = !list.running ? "Google Chrome is not running" : (list.windows.isEmpty ? "Google Chrome has no windows open" : "")
                 } else {
                     self.chromeWindows = []
+                    self.chromePins = []
                     self.chromeMessage = list == nil
                         ? "Could not read Chrome: allow pulpfixer in System Settings > Privacy & Security > Automation"
                         : "Update pf: this helper is older than pf"
@@ -766,11 +838,21 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         return query.lowercased().split(separator: " ").allSatisfy { hay.contains($0) }
     }
 
-    /// The Chrome tabs a search finds, window by window (frontmost first), at most `maxChromeTabs`.
+    /// The pinned tabs a search finds (every word in the title or site).
+    func searchedPins() -> [Row] {
+        let words = query.lowercased().split(separator: " ")
+        return chromePins.filter { pin in
+            let hay = (pin.title + " " + pin.host).lowercased()
+            return words.allSatisfy { hay.contains($0) }
+        }.map { Row.pin($0) }
+    }
+
+    /// The Chrome tabs a search finds, window by window (frontmost first), at most `maxChromeTabs`. A pinned tab is
+    /// shown once, as its pin.
     func searchedTabs() -> [Row] {
         var rows: [Row] = []
         for w in chromeWindows where !w.incognito {
-            for t in w.tabs where matches(t, query) {
+            for t in w.tabs where t.pinned == nil && matches(t, query) {
                 rows.append(Row.tab(w, t))
                 if rows.count >= maxChromeTabs { return rows }
             }
@@ -887,13 +969,16 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
             switch category {
             case .active:
                 // the pinned notes lead, before anything is typed; the selection still starts on the windows
-                shown = notes.filter { $0.pinned }.prefix(maxPinnedOnTop).map { Row.note($0) } + all.filter { $0.isOpen }.map { Row.window($0) }
+                // (pinned notes, then pinned Chrome tabs, together at most `maxPinnedOnTop`)
+                let pinnedNotes = notes.filter { $0.pinned }.prefix(maxPinnedOnTop).map { Row.note($0) }
+                let pinnedTabs = chromePins.prefix(max(0, maxPinnedOnTop - pinnedNotes.count)).map { Row.pin($0) }
+                shown = pinnedNotes + pinnedTabs + all.filter { $0.isOpen }.map { Row.window($0) }
             case .recent: shown = all.filter { !$0.isOpen }.map { Row.window($0) }
             case .notes: shown = notes.map { Row.note($0) }
-            case .chrome: shown = chromeWindows.map { Row.chrome($0) }
+            case .chrome: shown = chromePins.map { Row.pin($0) } + chromeWindows.map { Row.chrome($0) }
             }
         } else {
-            shown = all.filter { matches($0, query) }.map { Row.window($0) } + searchedNotes().map { Row.note($0) } + searchedTabs()
+            shown = all.filter { matches($0, query) }.map { Row.window($0) } + searchedNotes().map { Row.note($0) } + searchedPins() + searchedTabs()
         }
         updatePills()
         table.reloadData()
@@ -923,7 +1008,12 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
             // the next one is selected. Pinned notes above the windows are reached with the up arrow
             var first = 0
             if query.isEmpty && category == .active {
-                let lead = shown.prefix { if case .note = $0 { return true } else { return false } }.count
+                let lead = shown.prefix {
+                    switch $0 {
+                    case .note, .pin: return true
+                    default: return false
+                    }
+                }.count
                 let windows = shown.count - lead
                 first = windows == 0 ? 0 : lead + ((openedFromCursor && windows > 1) ? 1 : 0)
             }
@@ -983,8 +1073,18 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         case .note(let n): openNote(n)
         case .chrome(let w): openChrome(w, tab: nil)
         case .tab(let w, let t): openChrome(w, tab: t.id)
+        case .pin(let p): openPin(p)
         }
         return true
+    }
+
+    /// `pf chrome focus --pin <id>`: pf finds the tab (or opens the page again). The id is the hex pf printed.
+    func openPin(_ pin: ChromePin) {
+        guard isPinId(pin.id) else { return }
+        panel.orderOut(nil)
+        let argv = config.pf + ["chrome", "focus", "--pin", pin.id]
+        let path = config.path
+        DispatchQueue.global(qos: .userInitiated).async { _ = run(argv, path: path) }
     }
 
     /// `pf chrome focus <window> [--tab <tab>]`: the ids are the digits pf printed, anything else is dropped.
@@ -1005,10 +1105,39 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         DispatchQueue.global(qos: .userInitiated).async { _ = run(["/usr/bin/open", item.url], path: path) }
     }
 
-    /// Command-P on a note row: pin it in pf, or take the pin away. Returns false (not handled) on any other row.
+    /// Command-P: pin the selected note or Chrome tab in pf, or take its pin away. Returns false (not handled) on a Cursor window row.
     func togglePin() -> Bool {
-        guard panel.isVisible, table.selectedRow >= 0, table.selectedRow < shown.count,
-              case .note(let item) = shown[table.selectedRow] else { return false }
+        guard panel.isVisible, table.selectedRow >= 0, table.selectedRow < shown.count else { return false }
+        switch shown[table.selectedRow] {
+        case .note(let item): return toggleNotePin(item)
+        case .chrome(let w): return toggleChromePin(window: w, tab: w.activeTab)
+        case .tab(let w, let t): return toggleChromePin(window: w, tab: t)
+        case .pin(let p): return runChromePin(["unpin", p.id], id: p.id)
+        case .window: return false
+        }
+    }
+
+    /// `pf chrome pin <window> <tab>` or `pf chrome unpin <pin>`. A row that cannot be pinned (an incognito tab) is handled and does nothing.
+    func toggleChromePin(window: ChromeWindow, tab: ChromeTab?) -> Bool {
+        guard let tab = tab, !window.incognito else { return true }
+        if let pinned = tab.pinned { return runChromePin(["unpin", pinned], id: pinned) }
+        guard isChromeId(window.id), isChromeId(tab.id) else { return true }
+        return runChromePin(["pin", window.id, tab.id], id: nil)
+    }
+
+    /// Ids are the digits or hex pf printed, never free text. pf re-reads Chrome and the list is refreshed once it is done.
+    func runChromePin(_ args: [String], id: String?) -> Bool {
+        if let id = id, !isPinId(id) { return true }
+        let argv = config.pf + ["chrome"] + args
+        let path = config.path
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = run(argv, path: path)
+            DispatchQueue.main.async { self.refreshChrome() }
+        }
+        return true
+    }
+
+    func toggleNotePin(_ item: NoteItem) -> Bool {
         guard let vault = noteVaults.first(where: { $0.id == item.vaultId }), vault.path.hasPrefix("/") else { return true }
         // an absolute path, so a note name can never be read as an option
         let argv = config.pf + ["switcher", "notes", item.pinned ? "unpin" : "pin", vault.path + "/" + item.path]
@@ -1062,6 +1191,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         case .note(let n): return NoteCell(item: n, index: row)
         case .chrome(let w): return ChromeCell(window: w, tab: nil, index: row)
         case .tab(let w, let t): return ChromeCell(window: w, tab: t, index: row)
+        case .pin(let p): return ChromeCell(pin: p, index: row)
         }
     }
 

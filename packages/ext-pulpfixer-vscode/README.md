@@ -70,6 +70,7 @@ customization keys are left alone.
 | `bgTone.accentBorder` | `false` | Paint the raw color on the title bar bottom border and the active tab border. |
 | `bgTone.palette` | `[]` | Extra picker colors, e.g. `[{ "label": "Brand", "color": "#ff6600" }]`. |
 | `bgTone.logo` | `""` | Image inside the repo, relative to the repo root (png, svg, jpg, jpeg, webp, gif, ico). |
+| `bgTone.icon` | `""` | A codicon name (e.g. `rocket`) drawn in the logo's place on the Repo Identity card and the Explorer item while there is no logo. Empty shows the repo name's first letter. |
 | `bgTone.logoFit` | `"contain"` | How the logo is sized in the Repo Identity card: `contain` fits the whole image in the square box, `height` makes it as tall as the box (a wide logo widens the box up to half the card, then is cropped). |
 | `bgTone.logoAlign` | `"center"` | Where the logo sits in its box: `left`, `center` or `right` (with `height`, also the side that is kept when the logo is cropped). |
 | `bgTone.logoLocations` | `["identityCard", "explorerItem", "scmCard"]` | Where to show the identity: `identityCard`, `explorerItem`, `scmCard` (the Repo Identity card in Source Control), `windowTitle`. |
@@ -80,7 +81,7 @@ customization keys are left alone.
 | `bgTone.versions` | `view` | Where to list the versions with `[+]` bump buttons: `view` (a Versions view in Source Control), `card` (a section of the Repo Identity card there) or `off`. |
 | `bgTone.pfPath` | `pf` | The `pf` command the buttons run. Machine scope: a repo's workspace settings cannot change it. |
 
-Commands: **Set Tone Color**, **Open Repo Settings**, **Choose Repo Logo...**, **Clear Repo Logo**,
+Commands: **Set Tone Color**, **Open Repo Settings**, **Choose Repo Logo...**, **Clear Repo Logo**, **Choose Repo Icon...**, **Clear Repo Icon**,
 **Randomize Tone** (stable color from the folder name), **Clear Tone**, **Choose Featured Repo Actions...**.
 
 ## Action buttons
@@ -122,6 +123,8 @@ Choose an image that lives inside the repo (the picker refuses files outside it,
 `bgTone.logo` are ignored), so the reference stays valid for everyone who clones the repo. You can also drag an
 image from the Explorer onto the Repo Identity card: hold **Shift** while you drop it (the editor only lets a drag
 into a webview through with Shift), and it becomes the logo. The same rule applies: an image inside the repo.
+
+No logo image yet? Click the logo box on the Repo Identity card (or run **Choose Repo Icon...**, or use the **Repo icon** section of the Logo tab) to pick an icon from the whole codicon set instead of the name's first letter. It is saved as `icon` in `pulpfixer.json`, shows on the card and the Explorer item until a logo is set, and the logo wins when both exist.
 
 A wide logo gets small in the square box. On the **Logo** tab of the Repo Settings page, **Size** *Fit height* makes the image as tall as the box and widens the box to fit it (up to half the card, cropped past that), and **Align** *Left / Center / Right* places it inside its box (with *Fit height*, it also decides which side is cropped). Both are saved as `logoFit` and `logoAlign` in `pulpfixer.json`, and apply to the Repo Identity card. The logo shows in:
 

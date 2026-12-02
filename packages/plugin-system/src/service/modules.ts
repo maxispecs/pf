@@ -26,6 +26,9 @@ export function currentHotkey(): Hotkey {
   return parsed.hotkey;
 }
 
+/** Minutes between two registry checks of the `updates` module (the app clamps anything below 15; 0 = only from the menu). */
+export const UPDATE_CHECK_MINUTES = 360;
+
 export const SERVICE_MODULES: ServiceModuleDef[] = [
   {
     id: 'switcher',
@@ -34,6 +37,13 @@ export const SERVICE_MODULES: ServiceModuleDef[] = [
       const h = currentHotkey();
       // `chrome` only once `pf suite enable chrome` was run: the panel then asks `pf chrome windows --json` for its Chrome category
       return { hotkey: { modifiers: h.modifiers, keyCode: h.keyCode, text: h.text }, ...(featureRecorded('chrome') ? { chrome: true } : {}) };
+    },
+  },
+  {
+    id: 'updates',
+    summary: 'checks every few hours for a newer pf and badges the menu bar icon (pf update --status)',
+    config() {
+      return { intervalMinutes: UPDATE_CHECK_MINUTES };
     },
   },
 ];

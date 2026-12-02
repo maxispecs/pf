@@ -52,6 +52,8 @@ header.page .titles h1 { overflow: hidden; text-overflow: ellipsis; white-space:
 }
 .logo-box img { width: 100%; height: 100%; object-fit: contain; }
 .logo-box.big { width: 96px; height: 96px; }
+.logo-box .codicon[class*='codicon-'] { font-size: 1.1em; }
+.logo-box.big .codicon[class*='codicon-'] { font-size: 48px; }
 /* The same sizing the Repo Identity card uses (media/identity.css), shown on the preview box. */
 .logo-box.align-left { justify-content: flex-start; }
 .logo-box.align-right { justify-content: flex-end; }
@@ -179,6 +181,7 @@ label.check .text { display: flex; flex-direction: column; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .chips button { padding: 2px 8px; }
+.chips button.selected { outline: 1px solid var(--vscode-focusBorder); }
 
 .error-text { color: var(--vscode-errorForeground); margin: 4px 0 0; }
 

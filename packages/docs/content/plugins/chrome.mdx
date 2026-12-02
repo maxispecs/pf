@@ -14,13 +14,17 @@ pf chrome windows --json            # the same as JSON (schema 1: running, windo
 pf chrome focus 1141579975          # bring a window to the front
 pf chrome focus 1141579975 --tab 1141588764   # make a tab the visible one first, then bring its window forward
 pf chrome focus 1141579975 --dry-run          # say what it would do
+pf chrome pin 1141579975 1141588764           # pin a tab (see Pinned tabs)
+pf chrome unpin <pin-id>                      # take a pin away (or: pf chrome unpin <window-id> <tab-id>)
+pf chrome pins [--json]                       # the pinned tabs and where each is open
+pf chrome focus --pin <pin-id>                # bring a pinned tab up, or open its page again
 ```
 
-Window and tab ids are Chrome's own, digits only; take them from `pf chrome windows --json`. Exit code 2 is a usage error (an id that is not digits), 1 a failure (no such window, Chrome not running, permission refused).
+Window and tab ids are Chrome's own, digits only; take them from `pf chrome windows --json`. Pin ids are lowercase hex, take them from `pf chrome pins`. Exit code 2 is a usage error (an id that is not digits or hex), 1 a failure (no such window, Chrome not running, permission refused).
 
 ## What it reads
 
-- **Titles and sites, never URLs.** Each tab is a title and a host (`github.com`, `chrome://settings`); the full URL, which can hold a token, never leaves the script's output. A leading `www.` is dropped.
+- **Titles and sites, never URLs.** Each tab is a title and a host (`github.com`, `chrome://settings`); the full URL, which can hold a token, never leaves pf (`--json`, the table and the switcher show titles and sites only). The one place a URL is kept is a pin, below. A leading `www.` is dropped.
 - **Incognito windows** are listed (so you can switch to one) but with no titles or sites: the row says `Incognito window`.
 - **Chrome is never started.** Listing asks `running()` first; with Chrome closed the list is empty and `running` is `false`.
 - **Fixed scripts.** The two scripts are constant text. An id is passed as an argument and must be digits before pf runs anything.
@@ -28,6 +32,15 @@ Window and tab ids are Chrome's own, digits only; take them from `pf chrome wind
 ## Permission
 
 The first time Chrome is asked, macOS shows *"... wants to control Google Chrome"* (Automation). Allow it. Which app is named depends on who runs pf: your terminal (or Cursor) for the commands above, and **pulpfixer** for the switcher panel. If it was refused, allow it in System Settings, Privacy & Security, Automation; the panel's Chrome category says so when it cannot read Chrome. The service app is signed ad hoc by `swiftc`, so macOS can ask again after the service is rebuilt (`pf update` does that when pf ships new sources).
+
+## Pinned tabs
+
+A pin keeps a tab one keystroke away: `pf chrome pin <window> <tab>` (or `cmd+P` in the switcher, below). The page's URL is saved in `~/.pf/chrome/pins.json` (folder 0700, file 0600, written atomically, at most 20 pins), so a pin **survives Chrome quitting and the tab reloading**; a tab id would not. Pins are matched to open tabs by the same URL, then the same URL without its `#fragment`, then the same site and title; one tab answers to one pin.
+
+- **The URL stays in that file.** `pf chrome pins`, `windows --json` and the switcher show a pin's title and site only, and the agent never sees it. The URL comes from Chrome by the ids you give, not from the command line.
+- **Only web pages** (`http`, `https`) are pinned: not `chrome://` pages or files, and never a tab of an incognito window. Pinning the same page twice changes nothing.
+- **`pf chrome focus --pin <id>`** makes the matching tab the visible one and brings its window forward. When no open tab matches (Chrome is closed, or the tab is gone), it opens the page again with `open -a "Google Chrome" <url>` (a fixed command, no shell), which starts Chrome if needed.
+- A pins file that pf did not write (not JSON, a bad entry) is reported and never replaced.
 
 ## The switcher's Chrome category
 
@@ -38,8 +51,9 @@ pf suite enable chrome              # turn it on (asks first; --yes without a te
 This records that the feature is on (`~/.pf/sys/suite-state.json`) and rewrites `~/.pf/service/service.json` (`"switcher": { ..., "chrome": true }`) so the panel shows a fourth pill, **Chrome**, next to Active, Recent and Notes. It needs the [pulpfixer service](/plugins/system#the-pulpfixer-service) (`pf suite enable pulpfixer`); without it the feature shows as `partial`. Until the feature is on, the panel never runs `pf chrome` and macOS never asks.
 
 - **Chrome category:** one row per window, frontmost first: the Chrome icon, the visible tab's title and site, and the tab count. Enter (or `cmd+1` to `cmd+9`) brings that window forward.
+- **Pinned tabs** lead the **Active** list before anything is typed (together with pinned notes, at most 5), and lead the Chrome category. `cmd+P` on a Chrome window row pins its visible tab, on a tab row from a search pins that tab, and on a pinned row unpins it. Enter on a pin brings the tab up, or opens its page again if it is gone. A search also finds pinned tabs by title or site, after the windows and notes; a pinned tab is listed once, as its pin.
 - **Search:** typing also searches every tab of every window (each word must be in the title or site, at most 40 results, after the windows, folders and notes). A tab row says whether it is the visible one; Enter makes that tab the visible one and brings its window forward.
-- The panel runs only `pf chrome windows --json` and `pf chrome focus <window> [--tab <tab>]`, never through a shell, and only with the digits pf printed.
+- The panel runs only `pf chrome windows --json`, `pf chrome focus <window> [--tab <tab>]`, `pf chrome focus --pin <pin>`, `pf chrome pin <window> <tab>` and `pf chrome unpin <pin>`, never through a shell, and only with the digits (a pin id: the hex) pf printed. It never holds a URL.
 
 There is no `pf suite disable`: to turn the category off remove the `chrome` entry from `~/.pf/sys/suite-state.json` and run `pf service restart`.
 
@@ -48,6 +62,6 @@ There is no `pf suite disable`: to turn the category off remove the `chrome` ent
 - **Google Chrome only.** Brave, Arc, Edge and Chromium are not covered. The app name is one constant (`CHROME_APP` in `src/chrome.ts`), so another Chromium browser is a small addition.
 - A window on another Space is brought forward the way your Mission Control setting says.
 - A window with hundreds of tabs makes the list slower (the scripts read every tab's title and URL in one call each).
-- **No agent or MCP tools:** tab titles are user data.
+- **No agent or MCP tools:** tab titles and pinned URLs are user data.
 
-To change it, see `packages/plugin-chrome/src/`: `chrome.ts` (scripts, parsing, `listChrome`, `focusChrome`) and `commands/chrome.ts` (`pf chrome`).
+To change it, see `packages/plugin-chrome/src/`: `chrome.ts` (scripts, parsing, `listChrome`, `focusChrome`, `pinChrome`, `unpinChrome`, `focusPin`), `pins.ts` (the pins file and the matcher) and `commands/chrome.ts` (`pf chrome`).

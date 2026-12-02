@@ -13,6 +13,9 @@
 
 	const EMOJI_CHOICES = ['🟦', '🟩', '🟥', '🟧', '🟪', '🟨', '⬛', '🚀', '🧪', '🛠️', '📦', '🔥'];
 
+	/** One-click picks for the repo icon (codicon names); "Choose icon..." opens the whole list. */
+	const ICON_CHOICES = ['rocket', 'database', 'globe', 'server', 'terminal', 'package', 'beaker', 'bug', 'tools', 'cloud', 'lock', 'book'];
+
 	// ---------- helpers ----------
 
 	function h(tag, props, ...children) {
@@ -154,6 +157,11 @@
 		ui.logoSizing = h('div');
 		ui.logoMessage = h('p', { class: 'error-text hidden' });
 		ui.clearLogo = h('button', { class: 'danger', text: 'Clear', onclick: () => post({ type: 'clearLogo' }) });
+		ui.iconPreview = h('div', { class: 'logo-box big' });
+		ui.iconName = h('code');
+		ui.iconNote = h('p', { class: 'muted small hidden', text: 'This repo has a logo image, so the icon is not shown. It appears again if the logo is cleared.' });
+		ui.clearIcon = h('button', { class: 'danger', text: 'Clear', onclick: () => setSetting('icon', '') });
+		ui.iconChips = h('div', { class: 'chips' });
 		ui.locations = h('div');
 		ui.emoji = h('input', {
 			type: 'text',
@@ -227,6 +235,21 @@
 							ui.clearLogo),
 						ui.logoMessage)),
 				ui.logoSizing),
+
+			h('section', { class: 'card' },
+				h('h2', { text: 'Repo icon' }),
+				h('p', { class: 'hint muted small' },
+					'Used where the logo goes while the repo has no logo image: the Repo Identity card and the Explorer item. It is a codicon name, stored in ',
+					h('code', { text: 'bgTone.icon' }), '.'),
+				h('div', { class: 'row' },
+					ui.iconPreview,
+					h('div', { class: 'grow' },
+						h('div', { class: 'row tight' }, ui.iconName),
+						h('div', { class: 'row tight' },
+							h('button', { class: 'primary', text: 'Choose icon...', onclick: () => post({ type: 'pickIcon' }) }),
+							ui.clearIcon),
+						ui.iconChips,
+						ui.iconNote))),
 
 			h('section', { class: 'card' },
 				h('h2', { text: 'Show the logo in' }),
@@ -643,10 +666,30 @@
 		}));
 	}
 
-	function logoNode(logo, fallbackText) {
-		return logo.status === 'ok' && logo.src
-			? h('img', { src: logo.src, alt: '' })
+	function logoNode(logo, fallbackText, icon) {
+		if (logo.status === 'ok' && logo.src) {
+			return h('img', { src: logo.src, alt: '' });
+		}
+		// No image: the chosen codicon (its name becomes a class, so it is checked), else the text.
+		return typeof icon === 'string' && ICON_NAME.test(icon)
+			? h('span', { class: 'codicon codicon-' + icon, title: icon })
 			: h('span', { class: 'muted', text: fallbackText });
+	}
+
+	function renderIcon() {
+		const icon = state.config.icon || '';
+		ui.iconPreview.replaceChildren(logoNode({ status: 'none' }, 'No icon', icon));
+		ui.iconName.textContent = icon || 'No icon chosen';
+		ui.clearIcon.disabled = !icon;
+		ui.iconNote.classList.toggle('hidden', !(icon && state.logo.status === 'ok'));
+		ui.iconChips.replaceChildren(...ICON_CHOICES.map(name => h('button', {
+			type: 'button',
+			class: name === icon ? 'selected' : '',
+			title: 'Use ' + name,
+			'aria-label': 'Use ' + name,
+			'aria-pressed': name === icon ? 'true' : 'false',
+			onclick: () => setSetting('icon', name),
+		}, h('span', { class: 'codicon codicon-' + name }))));
 	}
 
 	const FIT_CHOICES = [
@@ -691,7 +734,7 @@
 
 	function renderLogo() {
 		const letter = (state.repoName || '?').trim().charAt(0).toUpperCase();
-		ui.logoBox.replaceChildren(logoNode(state.logo, letter));
+		ui.logoBox.replaceChildren(logoNode(state.logo, letter, state.config.icon));
 		ui.logoPreview.replaceChildren(logoNode(state.logo, 'No logo'));
 		renderLogoSizing();
 		ui.logoPath.textContent = state.logo.relPath || 'No logo selected';
@@ -713,7 +756,9 @@
 		};
 		const logoImg = state.logo.status === 'ok' && state.logo.src
 			? h('img', { src: state.logo.src, alt: '' })
-			: null;
+			: ICON_NAME.test(state.config.icon || '')
+				? h('span', { class: 'codicon codicon-' + state.config.icon })
+				: null;
 		const showTitle = state.config.logoLocations.includes('windowTitle') && state.config.titleEmoji;
 		const tabs = colored(h('div', { class: 'tabs' }, h('span', { text: 'index.ts' }), h('span', { class: 'active', text: 'app.ts' })), s.tabBar);
 		const activeTab = tabs.querySelector('.active');
@@ -786,6 +831,7 @@
 		renderSurfaces();
 		renderLocations();
 		renderLogo();
+		renderIcon();
 		renderMock(state.preview);
 		renderActions();
 		renderVersions();

@@ -43,10 +43,11 @@ function nonce(): string {
 export async function updateIdentityContext(logos: LogoService): Promise<void> {
 	const config = readConfig();
 	const hasLogo = logos.logo !== undefined;
+	const hasIcon = config.icon !== '';
 	const hasColor = config.color !== '' && config.enabled;
 	const hasFolder = !!vscode.workspace.workspaceFolders?.length;
 	// A repo set up with `pf rp` has a pulpfixer.json: show the card even before a logo or color is chosen.
-	const hasIdentity = identityVisible({ hasFolder, hasLogo, hasColor, pfRepo: isPfRepo() });
+	const hasIdentity = identityVisible({ hasFolder, hasLogo: hasLogo || hasIcon, hasColor, pfRepo: isPfRepo() });
 	await vscode.commands.executeCommand(
 		'setContext',
 		'bgTone.cardVisible',
@@ -65,7 +66,7 @@ export async function updateIdentityContext(logos: LogoService): Promise<void> {
 	await vscode.commands.executeCommand(
 		'setContext',
 		'bgTone.itemVisible',
-		hasFolder && config.logoLocations.includes('explorerItem') && hasLogo,
+		hasFolder && config.logoLocations.includes('explorerItem') && (hasLogo || hasIcon),
 	);
 }
 
@@ -327,6 +328,9 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 				void this.versions.commit().then(() => this.refresh());
 			} else if (m?.type === 'editActions') {
 				void vscode.commands.executeCommand('bgTone.openSettings', 'actions');
+			} else if (m?.type === 'chooseIcon') {
+				// No payload: the picker, its list and the write are the extension's own.
+				void vscode.commands.executeCommand('bgTone.pickIcon');
 			} else if (m?.type === 'dropLogo') {
 				// Only candidate paths come from the page; the logo must be an image file inside this repo.
 				const rel = droppedLogoPath(m.items);
@@ -399,6 +403,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 				changes,
 				changeLines,
 				color: config.enabled && /^#[0-9a-f]{6}$/i.test(config.color) ? config.color : '',
+				icon: config.icon,
 				logo: this.logos.loaded ? (logo ? { uri: logo.uri.toString(), mtime: logo.mtime, fit: config.logoFit, align: config.logoAlign } : null) : undefined,
 				// Only this card's own list is loaded; the other one stays as cached (and is never drawn here).
 				agents: this.list === 'chats' && !config.showLastAgent ? [] : agents,
@@ -658,7 +663,8 @@ export class IdentityItemProvider implements vscode.TreeDataProvider<'repo'> {
 		const item = new vscode.TreeItem(repoName(), vscode.TreeItemCollapsibleState.None);
 		item.description = config.enabled && config.color ? config.color : undefined;
 		item.tooltip = 'Open repo settings';
-		item.iconPath = logo?.uri;
+		// No logo image: the chosen codicon (tinted like the rest of the chrome), else the default item look.
+		item.iconPath = logo?.uri ?? (config.icon ? new vscode.ThemeIcon(config.icon) : undefined);
 		item.command = { command: 'bgTone.openSettings', title: 'Open Repo Settings' };
 		return item;
 	}

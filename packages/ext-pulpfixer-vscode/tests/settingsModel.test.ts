@@ -83,3 +83,14 @@ test('computePreview shows tinted and untouched surfaces', () => {
 	assert.equal(hc.tinted, false);
 	assert.equal(hc.surfaces.sideBar, '#808080');
 });
+
+test('sanitizeSetting: icon is a codicon name, empty removes it', () => {
+	assert.equal(isWritableKey('icon'), true);
+	assert.deepEqual(sanitizeSetting('icon', ' git-branch '), { ok: true, value: 'git-branch' });
+	assert.deepEqual(sanitizeSetting('icon', ''), { ok: true, value: undefined });
+	assert.deepEqual(sanitizeSetting('icon', null), { ok: true, value: undefined });
+	assert.equal(sanitizeSetting('icon', 'Rocket').ok, false);
+	assert.equal(sanitizeSetting('icon', 'a b').ok, false);
+	assert.equal(sanitizeSetting('icon', 'x" onload="y').ok, false);
+	assert.equal(sanitizeSetting('icon', 7).ok, false);
+});

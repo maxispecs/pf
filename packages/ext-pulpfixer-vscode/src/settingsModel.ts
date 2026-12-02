@@ -17,6 +17,7 @@ import {
 	normalizeTitlePrefix,
 	validateLogoPath,
 } from './logo.ts';
+import { normalizeIcon } from './icon.ts';
 import { normalizeHex } from './presets.ts';
 
 /** Settings keys the settings page is allowed to write. Anything else is rejected. */
@@ -32,6 +33,7 @@ export const WRITABLE_KEYS = [
 	'logoAlign',
 	'logoLocations',
 	'titleEmoji',
+	'icon',
 ] as const;
 
 export type WritableKey = (typeof WRITABLE_KEYS)[number];
@@ -97,6 +99,13 @@ export function sanitizeSetting(key: WritableKey, value: unknown): Sanitized {
 			}
 			const result = validateLogoPath(value);
 			return result.ok ? { ok: true, value: result.path } : { ok: false, reason: result.reason };
+		}
+		case 'icon': {
+			if (value === '' || value === null || value === undefined) {
+				return { ok: true, value: undefined };
+			}
+			const icon = normalizeIcon(value);
+			return icon ? { ok: true, value: icon } : { ok: false, reason: 'The icon must be a codicon name, e.g. rocket or git-branch.' };
 		}
 		case 'logoFit':
 		case 'logoAlign': {

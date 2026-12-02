@@ -21,6 +21,7 @@ type InboundMessage =
 	| { type: 'preview'; input: Partial<PreviewInput> }
 	| { type: 'pickLogo' }
 	| { type: 'clearLogo' }
+	| { type: 'pickIcon' }
 	| { type: 'addPalette'; color: unknown; label: unknown }
 	| { type: 'removePalette'; color: unknown }
 	| { type: 'randomize' }
@@ -189,6 +190,7 @@ export class SettingsPanel implements vscode.Disposable {
 				logoAlign: config.logoAlign,
 				logoLocations: config.logoLocations,
 				titleEmoji: config.titleEmoji,
+				icon: config.icon,
 			},
 			palette: mergePalette(config.palette),
 			surfaceMeta: ALL_SURFACES.map(id => ({ id, ...SURFACE_LABELS[id], defaultBase: defaultBaseFor(kind, id) ?? '#808080' })),
@@ -266,6 +268,10 @@ export class SettingsPanel implements vscode.Disposable {
 			}
 			case 'clearLogo':
 				await updateBgTone(this.context, 'logo', undefined);
+				return;
+			case 'pickIcon':
+				// No payload: the picker and the write are the extension's own (`bgTone.pickIcon`).
+				await vscode.commands.executeCommand('bgTone.pickIcon');
 				return;
 			case 'addPalette': {
 				const color = normalizeHex(message.color);

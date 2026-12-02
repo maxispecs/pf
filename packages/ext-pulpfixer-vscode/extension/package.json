@@ -75,6 +75,12 @@
           "scope": "window",
           "markdownDescription": "Path to an image inside this repo, relative to the repo root (e.g. `assets/logo.svg`). Supported: png, svg, jpg, jpeg, webp, gif, ico. Empty disables the logo. Legacy: read only when pulpfixer.json has no `bgTone` section; new values are written to pulpfixer.json."
         },
+        "bgTone.icon": {
+          "type": "string",
+          "default": "",
+          "scope": "window",
+          "markdownDescription": "A codicon name (e.g. `rocket`, `database`, `git-branch`) drawn in the logo's place on the Repo Identity card and the Explorer item while `bgTone.logo` is empty. Empty shows the first letter of the repo name. Legacy: read only when pulpfixer.json has no `bgTone` section; new values are written to pulpfixer.json."
+        },
         "bgTone.logoFit": {
           "type": "string",
           "enum": ["contain", "height"],
@@ -233,6 +239,16 @@
         "command": "bgTone.clearLogo",
         "category": "pulpfixer",
         "title": "Clear Repo Logo"
+      },
+      {
+        "command": "bgTone.pickIcon",
+        "category": "pulpfixer",
+        "title": "Choose Repo Icon..."
+      },
+      {
+        "command": "bgTone.clearIcon",
+        "category": "pulpfixer",
+        "title": "Clear Repo Icon"
       },
       {
         "command": "bgTone.randomize",

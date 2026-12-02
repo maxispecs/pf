@@ -24,6 +24,8 @@ struct ModuleOptions: Decodable {
     let hotkey: HotkeySpec?
     /// the switcher: show the Chrome category (`pf suite enable chrome` turned it on)
     let chrome: Bool?
+    /// updates: minutes between two checks of the registry (0: only when asked from the menu)
+    let intervalMinutes: Int?
 }
 
 struct ServiceConfig: Decodable {
@@ -112,15 +114,29 @@ protocol ServiceModule: AnyObject {
     /// One line for the menu: `ready on option+space`, or why it could not start.
     var statusLine: String { get }
     var actions: [ModuleAction] { get }
+    /// A short reason the user should look at the menu (`pf v2.16 is available`), or nil. While any module has one,
+    /// the menu bar icon carries a badge and the module is listed first. A module posts `.moduleAttentionChanged`
+    /// when this changes.
+    var attention: String? { get }
     /// Start the module. Returns nil when it runs, else why it could not (shown in the menu).
     func start(config: ServiceConfig, options: ModuleOptions) -> String?
     func stop()
+}
+
+extension ServiceModule {
+    var attention: String? { nil }
+}
+
+extension Notification.Name {
+    /// Posted (on the main thread) by a module whose `attention` changed.
+    static let moduleAttentionChanged = Notification.Name("com.pulpfixer.service.moduleAttentionChanged")
 }
 
 /// Every module this build knows, by id. A new module is one class plus one line here (and one in `modules.ts`).
 func knownModules() -> [String: () -> ServiceModule] {
     [
         "switcher": { SwitcherModule() },
+        "updates": { UpdatesModule() },
     ]
 }
 
@@ -206,6 +222,7 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         config = loaded.0
         problem = loaded.1
         if let why = problem { log(why + " (reinstall: pf service install)") }
+        NotificationCenter.default.addObserver(self, selector: #selector(attentionChanged), name: .moduleAttentionChanged, object: nil)
         if let config = config { startModules(config) }
         buildStatusItem()
         log("ready: " + (modules.isEmpty ? "no module running" : modules.map { "\($0.id) \($0.statusLine)" }.joined(separator: "; ")))
@@ -249,18 +266,54 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return img
     }
 
-    private func buildStatusItem() {
-        if let button = statusItem.button {
-            if let img = menuBarIcon() {
-                button.image = img
-            } else if #available(macOS 11.0, *), let img = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "pulpfixer") {
-                img.isTemplate = true
-                button.image = img
-            } else {
-                button.title = "pf"
-            }
-            button.toolTip = "pulpfixer"
+    /// The logo with a badge dot at its top right corner, for when a module wants attention (an update is available).
+    /// It is drawn at display time in the menu bar's text color (`labelColor` follows light, dark and tinted bars),
+    /// because a template image cannot carry a colored dot.
+    private func badgedIcon(_ base: NSImage) -> NSImage {
+        let img = NSImage(size: base.size, flipped: false) { rect in
+            base.draw(in: rect)
+            NSColor.labelColor.setFill()
+            rect.fill(using: .sourceIn)
+            let dot: CGFloat = 6
+            let ring: CGFloat = 1.5
+            let ctx = NSGraphicsContext.current
+            // a gap around the dot so it stays readable on top of the logo
+            ctx?.compositingOperation = .clear
+            NSBezierPath(ovalIn: NSRect(x: rect.maxX - dot - ring, y: rect.maxY - dot - ring, width: dot + 2 * ring, height: dot + 2 * ring)).fill()
+            ctx?.compositingOperation = .sourceOver
+            NSColor.systemRed.setFill()
+            NSBezierPath(ovalIn: NSRect(x: rect.maxX - dot, y: rect.maxY - dot, width: dot, height: dot)).fill()
+            return true
         }
+        img.isTemplate = false
+        return img
+    }
+
+    /// The menu bar icon: the logo, with the badge while any module has something to say. Called at start and
+    /// whenever a module posts `.moduleAttentionChanged`.
+    private func refreshIcon() {
+        guard let button = statusItem.button else { return }
+        let notes = modules.compactMap { $0.attention }
+        let badged = !notes.isEmpty
+        if let img = menuBarIcon() {
+            button.image = badged ? badgedIcon(img) : img
+            button.title = ""
+        } else if #available(macOS 11.0, *), let img = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "pulpfixer") {
+            img.isTemplate = true
+            button.image = img
+            button.title = badged ? " •" : ""
+        } else {
+            button.title = badged ? "pf •" : "pf"
+        }
+        button.toolTip = badged ? "pulpfixer: " + notes.joined(separator: "; ") : "pulpfixer"
+    }
+
+    @objc private func attentionChanged() {
+        refreshIcon()
+    }
+
+    private func buildStatusItem() {
+        refreshIcon()
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -281,12 +334,14 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(fix)
         }
         menu.addItem(.separator())
-        for module in modules {
+        // a module that wants attention (an update is available) comes first
+        let ordered = modules.filter { $0.attention != nil } + modules.filter { $0.attention == nil }
+        for module in ordered {
             let line = NSMenuItem(title: "\(module.title): \(module.statusLine)", action: nil, keyEquivalent: "")
             line.isEnabled = false
             menu.addItem(line)
             for action in module.actions {
-                let item = NSMenuItem(title: "   \(action.title)    \(action.hint)", action: #selector(runAction(_:)), keyEquivalent: "")
+                let item = NSMenuItem(title: action.hint.isEmpty ? "   \(action.title)" : "   \(action.title)    \(action.hint)", action: #selector(runAction(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = ActionBox(action)
                 menu.addItem(item)

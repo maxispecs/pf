@@ -1,3 +1,4 @@
+import { normalizeIcon } from './icon.ts';
 import { LogoAlign, LogoFit, normalizeLogoAlign, normalizeLogoFit } from './logo.ts';
 import { type LineStats, parseLineStats } from './gitChanges.ts';
 import { MainPackage, NO_VERSIONS, VersionsState, parseVersionsState } from './versions.ts';
@@ -52,6 +53,8 @@ export interface CardSnapshot {
 	changeLines: LineStats | null;
 	color: string;
 	logo: CardLogo | null;
+	/** The codicon drawn in the logo's place while there is no logo image (`bgTone.icon`); '' = the name's first letter. */
+	icon: string;
 	agents: CardAgent[];
 	/** The last commits (`git log`); only the Source Control card draws them, the Explorer card draws `agents`. */
 	commits: CardCommit[];
@@ -70,6 +73,8 @@ export interface FreshCard {
 	changeLines?: LineStats | null;
 	color: string;
 	logo: CardLogo | null | undefined;
+	/** Read from the repo config, so always known. */
+	icon: string;
 	agents: CardAgent[] | undefined;
 	commits: CardCommit[] | undefined;
 	actions: CardActions | undefined;
@@ -87,6 +92,7 @@ export function composeSnapshot(fresh: FreshCard, cached: CardSnapshot | undefin
 		changeLines: fresh.changes !== undefined ? fresh.changeLines ?? null : cached?.changeLines ?? null,
 		color: fresh.color,
 		logo: fresh.logo !== undefined ? fresh.logo : cached?.logo ?? null,
+		icon: fresh.icon,
 		agents: fresh.agents ?? cached?.agents ?? [],
 		commits: fresh.commits ?? cached?.commits ?? [],
 		actions: fresh.actions ?? cached?.actions ?? NO_ACTIONS,
@@ -114,7 +120,9 @@ export function parseSnapshot(raw: unknown): CardSnapshot | undefined {
 	// A snapshot from before the main package existed has none.
 	const main = s.main && typeof s.main.label === 'string' && s.main.label && typeof s.main.version === 'string' && s.main.version ? { label: s.main.label, version: s.main.version } : null;
 	const changeLines = parseLineStats(s.changeLines);
-	return { name: s.name, version, main, changes, changeLines, color: s.color, logo, agents: s.agents, commits, actions: s.actions, versions: parseVersionsState(s.versions) };
+	// A snapshot from before the icon existed has none.
+	const icon = normalizeIcon(s.icon);
+	return { name: s.name, version, main, changes, changeLines, color: s.color, logo, icon, agents: s.agents, commits, actions: s.actions, versions: parseVersionsState(s.versions) };
 }
 
 /** Escapes a value for a double-quoted HTML attribute. */

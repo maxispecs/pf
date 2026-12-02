@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { ALL_SURFACES, Surface, normalizeStrength, normalizeSurfaces, parseHex } from './color.ts';
 import { LogoAlign, LogoFit, LogoLocation, normalizeLogoAlign, normalizeLogoFit, normalizeLogoLocations, normalizeTitlePrefix } from './logo.ts';
+import { normalizeIcon } from './icon.ts';
 import { normalizeHex } from './presets.ts';
 import { applyTone } from './apply.ts';
 import { VersionsPlacement, normalizePlacement } from './versions.ts';
@@ -21,6 +22,8 @@ export interface BgToneConfig {
 	logoAlign: LogoAlign;
 	logoLocations: LogoLocation[];
 	titleEmoji: string;
+	/** A codicon name drawn where the logo would be while the repo has no logo image ('' = the first letter). */
+	icon: string;
 	showLastAgent: boolean;
 	showLastCommits: boolean;
 	showActions: boolean;
@@ -53,6 +56,7 @@ export function readConfig(): BgToneConfig {
 		logoAlign: normalizeLogoAlign(getValue<unknown>('logoAlign', undefined)),
 		logoLocations: normalizeLogoLocations(getValue<unknown>('logoLocations', undefined)),
 		titleEmoji: normalizeTitlePrefix(getValue<unknown>('titleEmoji', '')),
+		icon: normalizeIcon(getValue<unknown>('icon', '')),
 		// Personal, not repo data: a VS Code setting.
 		showLastAgent: vscode.workspace.getConfiguration('bgTone').get<boolean>('showLastAgent', true) !== false,
 		showLastCommits: vscode.workspace.getConfiguration('bgTone').get<boolean>('showLastCommits', true) !== false,

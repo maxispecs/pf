@@ -32,6 +32,8 @@ export interface ServicePaths {
   binary: string;
   infoPlist: string;
   serviceJson: string;
+  /** The script the menu's "Update pf" opens in Terminal (`updateCommandText`). */
+  updateCommand: string;
   log: string;
   launchAgent: string;
 }
@@ -47,6 +49,7 @@ export function servicePaths(): ServicePaths {
     binary: path.join(app, 'Contents', 'MacOS', EXECUTABLE),
     infoPlist: path.join(app, 'Contents', 'Info.plist'),
     serviceJson: path.join(dir, 'service.json'),
+    updateCommand: path.join(dir, 'update.command'),
     log: path.join(dir, 'service.log'),
     launchAgent: path.join(agents, `${LABEL}.plist`),
   };
@@ -163,6 +166,37 @@ export function serviceConfig(env: NodeJS.ProcessEnv = process.env, modules: Ser
 }
 
 const configText = (): string => JSON.stringify(serviceConfig(), null, 2) + '\n';
+
+/** A word for a POSIX shell: single quotes, with an embedded quote closed, escaped and reopened. */
+export function shellQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * `update.command`, next to `service.json`: what the menu's "Update pf" opens in Terminal. A plain `pf update` (it asks
+ * its usual questions) with the PATH and the pf the service was configured with. It is a script of its own, and
+ * opened by Terminal, so the update is not a child of the service it may rebuild and restart. The app never
+ * builds a shell line; pf writes this one, from the same values as `service.json`.
+ */
+export function updateCommandText(pf: string[], pathEnv: string): string {
+  return `#!/bin/sh
+# Written by pf (pf service install / pf update): the "Update pf" item of the pulpfixer menu bar icon runs this in Terminal.
+PATH=${shellQuote(pathEnv)}
+export PATH
+${[...pf, 'update'].map(shellQuote).join(' ')}
+code=$?
+printf '\\n'
+if [ "$code" -eq 0 ]; then printf 'Done. You can close this window.\\n'; else printf 'pf update exited with %s.\\n' "$code"; fi
+exit "$code"
+`;
+}
+
+/** Write `service.json` and `update.command` (both from the same facts, so they never disagree). */
+export function writeServiceConfig(paths: ServicePaths): void {
+  const cfg = serviceConfig();
+  writeAtomic(paths.serviceJson, JSON.stringify(cfg, null, 2) + '\n', 0o600);
+  writeAtomic(paths.updateCommand, updateCommandText(cfg.pf, cfg.path), 0o700);
+}
 
 /**
  * Identifies the service this pf ships: every Swift file and image (name and content), the plists and the config schema.
@@ -367,7 +401,7 @@ async function buildAndLoad(version?: string): Promise<BuildFailure | null> {
   await unload();
   fs.rmSync(paths.app, { recursive: true, force: true });
   fs.renameSync(staged, paths.app);
-  writeAtomic(paths.serviceJson, configText(), 0o600);
+  writeServiceConfig(paths);
   writeAtomic(paths.launchAgent, launchAgentPlist(paths.binary, paths.log));
   const failed = await load(paths);
   if (failed) {
@@ -424,7 +458,7 @@ export async function installService(opts: InstallOptions = {}): Promise<number>
 export async function uninstallService(opts: { yes?: boolean; dryRun?: boolean } = {}): Promise<number> {
   const c = out();
   const paths = servicePaths();
-  const present = [paths.app, paths.serviceJson, paths.log, paths.launchAgent, ...legacyLeftovers()].filter((p) => fs.existsSync(p));
+  const present = [paths.app, paths.serviceJson, paths.updateCommand, paths.log, paths.launchAgent, ...legacyLeftovers()].filter((p) => fs.existsSync(p));
   if (!present.length) {
     say(c.dim('the pulpfixer service is not installed'));
     return 0;
@@ -449,6 +483,7 @@ export async function uninstallService(opts: { yes?: boolean; dryRun?: boolean }
   fs.rmSync(paths.launchAgent, { force: true });
   fs.rmSync(paths.app, { recursive: true, force: true });
   fs.rmSync(paths.serviceJson, { force: true });
+  fs.rmSync(paths.updateCommand, { force: true });
   fs.rmSync(paths.log, { force: true });
   removeLegacy();
   say(`${c.green('✔')} removed`);
@@ -462,7 +497,7 @@ export async function uninstallService(opts: { yes?: boolean; dryRun?: boolean }
 export function refreshService(): string | null {
   const paths = servicePaths();
   if (!fs.existsSync(paths.binary)) return null;
-  writeAtomic(paths.serviceJson, configText(), 0o600);
+  writeServiceConfig(paths);
   if (process.platform !== 'darwin') return 'saved';
   const kicked = capture(['launchctl', 'kickstart', '-k', `${domain()}/${LABEL}`], { timeout: 10_000 });
   return kicked.ok ? 'the service was restarted' : 'saved; restart it with pf service restart';
@@ -571,7 +606,8 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
   }
   // "loaded" is not enough: launchd can hold the job and never run it (`launchctl print` says `state = not running`)
   const running = isRunning();
-  if (current === wanted && running) {
+  const haveCommand = fs.existsSync(paths.updateCommand);
+  if (current === wanted && running && haveCommand) {
     r.ok('pulpfixer service is current and running');
     return 0;
   }
@@ -580,7 +616,7 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
     r.info(opts.check ? `the pulpfixer service ${what}: pf update restarts it` : `would ${running ? 'refresh the pulpfixer service config and restart it' : 'restart the pulpfixer service (it is not running)'}`);
     return 0;
   }
-  if (current !== wanted) writeAtomic(paths.serviceJson, wanted, 0o600);
+  if (current !== wanted || !haveCommand) writeServiceConfig(paths);
   const failed = await ensureRunning(paths);
   if (failed) {
     r.fail(`pulpfixer service: not running (${failed.split('\n')[0]})`);

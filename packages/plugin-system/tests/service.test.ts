@@ -17,6 +17,9 @@ import {
   serviceConfig,
   servicePaths,
   serviceResources,
+  shellQuote,
+  updateCommandText,
+  writeServiceConfig,
   serviceSourceDir,
   serviceSources,
   sourceStamp,
@@ -68,16 +71,16 @@ function oldSwitcher(): void {
 
 // ---- names and files ----
 
-test('the service sources ship with the package: core, switcher module and main', () => {
+test('the service sources ship with the package: core, switcher and updates modules and main', () => {
   const names = serviceSources().map((f) => path.basename(f));
-  assert.deepEqual(names, ['main.swift', 'service.swift', 'switcher.swift']);
+  assert.deepEqual(names, ['main.swift', 'service.swift', 'switcher.swift', 'updates.swift']);
   const core = fs.readFileSync(path.join(serviceSourceDir(), 'service.swift'), 'utf8');
   assert.match(core, /protocol ServiceModule/);
   assert.match(core, /RegisterEventHotKey/);
   assert.match(core, /NSStatusItem|statusItem/);
   // top-level code lives in main.swift only
   assert.match(fs.readFileSync(path.join(serviceSourceDir(), 'main.swift'), 'utf8'), /app\.run\(\)/);
-  for (const f of ['service.swift', 'switcher.swift']) assert.doesNotMatch(fs.readFileSync(path.join(serviceSourceDir(), f), 'utf8'), /app\.run\(\)/);
+  for (const f of ['service.swift', 'switcher.swift', 'updates.swift']) assert.doesNotMatch(fs.readFileSync(path.join(serviceSourceDir(), f), 'utf8'), /app\.run\(\)/);
   // no module uses a shell
   for (const f of serviceSources()) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /\/bin\/(ba|z)?sh/);
 });
@@ -107,6 +110,7 @@ test('servicePaths follow PF_HOME and PF_LAUNCH_AGENTS_DIR, and the app is calle
     assert.equal(p.app, '/pfhome/service/pulpfixer.app');
     assert.equal(p.binary, '/pfhome/service/pulpfixer.app/Contents/MacOS/pulpfixer');
     assert.equal(p.serviceJson, '/pfhome/service/service.json');
+    assert.equal(p.updateCommand, '/pfhome/service/update.command');
     assert.equal(p.log, '/pfhome/service/service.log');
     assert.equal(p.launchAgent, `/agents/${LABEL}.plist`);
     const old = legacyPaths();
@@ -139,7 +143,7 @@ test('service.json is schema 2 and holds the modules with their options', () => 
   assert.equal(SERVICE_SCHEMA, 2);
   assert.equal(cfg.path, '/x:/y');
   assert.ok(cfg.pf.length >= 1);
-  assert.deepEqual(Object.keys(cfg.modules), ['switcher']);
+  assert.deepEqual(Object.keys(cfg.modules), ['switcher', 'updates']);
   const hotkey = (cfg.modules.switcher as { hotkey: { modifiers: string[]; keyCode: number; text: string } }).hotkey;
   assert.equal(typeof hotkey.keyCode, 'number');
   assert.ok(hotkey.modifiers.length >= 1);
@@ -147,13 +151,69 @@ test('service.json is schema 2 and holds the modules with their options', () => 
 });
 
 test('a module is listed in the registry with its options (the hotkey as modifier names and a key code)', () => {
-  assert.deepEqual(SERVICE_MODULES.map((m) => m.id), ['switcher']);
+  assert.deepEqual(SERVICE_MODULES.map((m) => m.id), ['switcher', 'updates']);
   const parsed = parseHotkey('option+space');
   assert.ok('hotkey' in parsed);
   const mods = modulesConfig();
   assert.deepEqual(mods.switcher, { hotkey: { modifiers: parsed.hotkey.modifiers, keyCode: parsed.hotkey.keyCode, text: 'option+space' } });
   // another module is one more entry
   assert.deepEqual(modulesConfig([...SERVICE_MODULES, { id: 'x', summary: 'x', config: () => ({ a: 1 }) }]).x, { a: 1 });
+});
+
+// ---- the updates module ----
+
+test('the updates module checks on a schedule, badges the menu bar icon and opens the update in Terminal', () => {
+  assert.equal(modulesConfig().updates!.intervalMinutes, 360);
+  const dir = serviceSourceDir();
+  const updates = fs.readFileSync(path.join(dir, 'updates.swift'), 'utf8');
+  // asks pf (never the registry itself); `--check` makes an older pf report instead of update
+  assert.match(updates, /"update", "--check", "--status", "--json"/);
+  assert.match(updates, /Timer\.scheduledTimer\(withTimeInterval: interval, repeats: true\)/);
+  assert.match(updates, /update\.command/);
+  assert.match(updates, /"\/usr\/bin\/open", "-a", "Terminal"/);
+  assert.doesNotMatch(updates, /URLSession|install -g|"--yes"/);
+  const core = fs.readFileSync(path.join(dir, 'service.swift'), 'utf8');
+  assert.match(core, /"updates": \{ UpdatesModule\(\) \}/);
+  assert.match(core, /var attention: String\?/);
+  assert.match(core, /moduleAttentionChanged/);
+  assert.match(core, /badgedIcon/);
+  assert.match(core, /isTemplate = true/);
+});
+
+test('shellQuote keeps every character literal', () => {
+  assert.equal(shellQuote('plain'), `'plain'`);
+  assert.equal(shellQuote(`it's $HOME \`x\``), `'it'\\''s $HOME \`x\`'`);
+});
+
+test('update.command runs pf update with the configured pf and PATH', () => {
+  const text = updateCommandText(['/opt/node bin/node', '/x/it\'s/pf.js'], '/a:/b c');
+  assert.match(text, /^#!\/bin\/sh\n/);
+  assert.match(text, /^PATH='\/a:\/b c'$/m);
+  assert.match(text, /^'\/opt\/node bin\/node' '\/x\/it'\\''s\/pf\.js' 'update'$/m);
+  assert.doesNotMatch(text, /--yes/);
+});
+
+test('the config step writes service.json and an executable update.command, and uninstall lists it', { skip: process.platform !== 'darwin' }, async () => {
+  await withHome(async () => {
+    const p = servicePaths();
+    write(p.binary, 'binary');
+    writeServiceConfig(p);
+    assert.ok(fs.existsSync(p.serviceJson));
+    const mode = fs.statSync(p.updateCommand).mode & 0o777;
+    assert.equal(mode, 0o700);
+    assert.match(fs.readFileSync(p.updateCommand, 'utf8'), /'update'/);
+    // a real uninstall would unload the real launchd job: only the plan is run
+    write(p.launchAgent, '<plist/>');
+    const chunks: string[] = [];
+    const orig = process.stdout.write;
+    (process.stdout as { write: unknown }).write = (c: string) => (chunks.push(String(c)), true);
+    try {
+      assert.equal(await uninstallService({ dryRun: true }), 0);
+    } finally {
+      (process.stdout as { write: unknown }).write = orig;
+    }
+    assert.match(chunks.join(''), /update\.command/);
+  });
 });
 
 test('sourceStamp covers every Swift file, the plists and the schema', () => {
@@ -210,7 +270,7 @@ test('pf service status --json lists the modules and whether the service runs', 
     const json = JSON.parse(chunks.join('')) as { installed: boolean; running: boolean; modules: { id: string }[]; legacy: string[] };
     assert.equal(json.installed, false);
     assert.equal(json.running, false);
-    assert.deepEqual(json.modules.map((m) => m.id), ['switcher']);
+    assert.deepEqual(json.modules.map((m) => m.id), ['switcher', 'updates']);
     assert.deepEqual(json.legacy, []);
   });
 });

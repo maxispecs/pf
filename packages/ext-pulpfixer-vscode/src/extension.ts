@@ -3,6 +3,7 @@ import { applyTone, hasWorkspace } from './apply.ts';
 import { colorFromName, parseHex } from './color.ts';
 import { mergePalette } from './presets.ts';
 import { LogoService, pickLogoPath } from './logoService.ts';
+import { pickIcon } from './iconUi.ts';
 import { readConfig, updateBgTone } from './settings.ts';
 import { onDidChangeRepoConfig, watchRepoConfig } from './store.ts';
 import { SettingsPanel, SETTINGS_PANEL_TYPE } from './settingsPanel.ts';
@@ -62,12 +63,13 @@ export function activate(context: vscode.ExtensionContext): void {
 		statusItem.text = color ? `$(symbol-color) ${color}` : '$(symbol-color) Tone';
 		// Hover menu: command links are only honored for a trusted MarkdownString that lists them.
 		const tooltip = new vscode.MarkdownString(undefined, true);
-		tooltip.isTrusted = { enabledCommands: ['bgTone.setColor', 'bgTone.openSettings', 'bgTone.pickLogo', 'bgTone.clear'] };
+		tooltip.isTrusted = { enabledCommands: ['bgTone.setColor', 'bgTone.openSettings', 'bgTone.pickLogo', 'bgTone.pickIcon', 'bgTone.clear'] };
 		tooltip.supportThemeIcons = true;
 		tooltip.appendMarkdown('**Background Tone**\n\n');
 		tooltip.appendMarkdown('[$(settings-gear) Open full settings](command:bgTone.openSettings)\n\n');
 		tooltip.appendMarkdown('[$(symbol-color) Pick color](command:bgTone.setColor)\n\n');
 		tooltip.appendMarkdown('[$(file-media) Choose repo logo](command:bgTone.pickLogo)\n\n');
+		tooltip.appendMarkdown('[$(symbol-misc) Choose repo icon](command:bgTone.pickIcon)\n\n');
 		tooltip.appendMarkdown('[$(clear-all) Clear tone](command:bgTone.clear)');
 		statusItem.tooltip = tooltip;
 	};
@@ -134,6 +136,8 @@ export function activate(context: vscode.ExtensionContext): void {
 		vscode.commands.registerCommand('bgTone.openSettings', (tab?: unknown) => openSettings(context, logos, actions, versions, tab === 'actions' || tab === 'versions' ? tab : undefined)),
 		vscode.commands.registerCommand('bgTone.pickLogo', () => pickLogo(context)),
 		vscode.commands.registerCommand('bgTone.clearLogo', () => clearLogo(context)),
+		vscode.commands.registerCommand('bgTone.pickIcon', () => chooseIcon(context)),
+		vscode.commands.registerCommand('bgTone.clearIcon', () => clearIcon(context)),
 		vscode.commands.registerCommand('bgTone.randomize', () => randomize(context)),
 		vscode.commands.registerCommand('bgTone.clear', () => clear(context)),
 		vscode.commands.registerCommand('bgTone.editActions', () => editActions(actions)),
@@ -209,6 +213,24 @@ async function clearLogo(context: vscode.ExtensionContext): Promise<void> {
 		return;
 	}
 	await updateBgTone(context, 'logo', undefined);
+}
+
+/** The fallback icon: a codicon drawn in the logo's place while the repo has no logo image. */
+async function chooseIcon(context: vscode.ExtensionContext): Promise<void> {
+	if (!ensureWorkspace()) {
+		return;
+	}
+	const icon = await pickIcon(context.extensionUri, readConfig().icon);
+	if (icon !== undefined) {
+		await updateBgTone(context, 'icon', icon === '' ? undefined : icon);
+	}
+}
+
+async function clearIcon(context: vscode.ExtensionContext): Promise<void> {
+	if (!ensureWorkspace()) {
+		return;
+	}
+	await updateBgTone(context, 'icon', undefined);
 }
 
 type ColorPickItem = vscode.QuickPickItem & {

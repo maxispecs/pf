@@ -8,7 +8,7 @@ import { out } from '@pulpfixer/kit/ui/palette';
 import { confirm, reporter } from '@pulpfixer/kit/ui/prompt';
 import { compareVersions, readJson, readText, takeFlag } from '@pulpfixer/kit/util';
 import { displayVersion } from '@pulpfixer/kit/version';
-import { fetchLatest } from '../update/check.js';
+import { cachedCheckedAt, cachedLatest, fetchLatest, updateStatus, type UpdateStatus } from '../update/check.js';
 import { updateSuiteFeatures } from '@pulpfixer/plugin-system';
 import { updatePlugins } from '../plugins/manage.js';
 import { retireStackSkills, updateSkills } from '../skills/manage.js';
@@ -120,13 +120,49 @@ async function refreshAddons(check: boolean, dryRun: boolean, features = true, y
   return plugins || stack || skills || extensions;
 }
 
+/**
+ * `pf update --status [--json] [--cached]`: is there a newer pf? Changes nothing. It asks the registry (and keeps the
+ * answer in `state.json`, like `pf update`), or with `--cached` only reads the last answer, which is what the pulpfixer
+ * service uses to see that an update it opened has finished. With `--json` it prints an `UpdateStatus` and exits 0
+ * whenever it could print one (an unreachable registry is the `error` field); without it, a line, and 1 on an error.
+ */
+export function updateStatusCommand(current: string, opts: { cached: boolean; json: boolean }): number {
+  let status: UpdateStatus;
+  if (opts.cached) {
+    status = updateStatus(current, cachedLatest(), cachedCheckedAt());
+  } else {
+    const found = fetchLatest();
+    const now = Date.now();
+    if (found.version) {
+      writeHomeFile('state.json', JSON.stringify({ checkedAt: now, latest: found.version }));
+      status = updateStatus(current, found.version, now);
+    } else {
+      status = updateStatus(current, cachedLatest(), cachedCheckedAt(), found.error ?? 'registry unreachable');
+    }
+  }
+  if (opts.json) {
+    process.stdout.write(JSON.stringify(status) + '\n');
+    return 0;
+  }
+  const c = out();
+  if (status.error) process.stdout.write(`${c.red('✖')} could not reach ${REGISTRY_URL}: ${status.error}\n`);
+  else if (status.available) process.stdout.write(`${c.yellow('!')} v${status.latest} is available (you have v${status.current})\n`);
+  else process.stdout.write(`${c.green('✔')} pf v${status.current} is the latest\n`);
+  return status.error ? 1 : 0;
+}
+
 export const updateCommand: Command = {
   name: 'update',
   summary: 'Update pf, its plugins, suite extensions, installed skills and this repo\'s copies of the version and pnpm helpers from cellars',
   group: 'Tools',
-  usage: 'pf update [--check] [--yes] [--dry-run]',
+  usage: 'pf update [--check] [--yes] [--dry-run]  |  pf update --status [--json] [--cached]',
   async run(ctx, args) {
     const rest = [...args];
+    if (takeFlag(rest, '--status')) {
+      // before anything else: a status only reads, whatever other flag came with it (the service passes --check too,
+      // so a pf that predates --status reports instead of updating)
+      return updateStatusCommand(ctx.version, { cached: takeFlag(rest, '--cached'), json: takeFlag(rest, '--json') });
+    }
     const check = takeFlag(rest, '--check');
     const yes = takeFlag(rest, '--yes', '-y');
     const dryRun = takeFlag(rest, '--dry-run', '-n');

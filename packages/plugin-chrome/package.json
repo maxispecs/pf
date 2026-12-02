@@ -1,6 +1,6 @@
 {
   "name": "@pulpfixer/plugin-chrome",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "pf Chrome plugin: list and focus Google Chrome windows and tabs (pf chrome), the data of the switcher's Chrome category",
   "license": "MIT",
   "type": "module",
@@ -24,6 +24,6 @@
     "registry": "https://cellars.staging.pangenea.com/"
   },
   "keywords": [
-    "cellars:category=plugins"
+    "cellars:category=integrations"
   ]
 }

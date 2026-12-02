@@ -16,6 +16,7 @@ export const REPO_KEYS = [
 	'logoAlign',
 	'logoLocations',
 	'titleEmoji',
+	'icon',
 	'palette',
 ] as const;
 

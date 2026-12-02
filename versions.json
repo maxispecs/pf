@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "4.7",
+    "version": "4.11",
     "since": "2026-12-02"
   },
   "categories": {
@@ -46,15 +46,15 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.55",
+      "version": "2.58",
       "since": "2026-12-02",
       "type": "node",
       "featured": "regular",
       "category": "sdk"
     },
     "packages/ext-pulpfixer-vscode": {
-      "version": "2.23",
-      "since": "2026-12-01",
+      "version": "2.24",
+      "since": "2026-12-02",
       "type": "node",
       "category": "integrations",
       "featured": "regular"
@@ -72,8 +72,8 @@
       "category": "plugins"
     },
     "packages/plugin-chrome": {
-      "version": "1.0",
-      "since": "2026-12-01",
+      "version": "1.1",
+      "since": "2026-12-02",
       "type": "node",
       "category": "integrations"
     },
@@ -116,7 +116,7 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.19",
+      "version": "1.21",
       "since": "2026-12-02",
       "type": "node",
       "category": "system",
@@ -141,7 +141,7 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "8.4",
+      "version": "8.6",
       "since": "2026-12-02",
       "type": "node",
       "featured": "main"

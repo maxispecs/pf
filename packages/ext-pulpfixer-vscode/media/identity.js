@@ -73,19 +73,37 @@
 		// Sizing is a whitelist of class names: only these values ever reach the class attribute.
 		const fit = state.logoFit === 'height' ? 'height' : 'contain';
 		const align = state.logoAlign === 'left' || state.logoAlign === 'right' ? state.logoAlign : 'center';
-		const key = state.logoSrc ? ['img', state.logoSrc, fit, align].join(':') : 'letter:' + letter;
+		// Without an image the chosen codicon stands in (the name is checked, it becomes a class), else the first letter.
+		const icon = !state.logoSrc && typeof state.icon === 'string' && ICON_NAME.test(state.icon) ? state.icon : '';
+		const key = state.logoSrc ? ['img', state.logoSrc, fit, align].join(':') : icon ? 'icon:' + icon : 'letter:' + letter;
 		if (key === logoKey && logoEl) {
 			return logoEl;
 		}
-		const logo = h('div', state.logoSrc ? 'logo fit-' + fit + ' align-' + align : 'logo');
-		logo.title = 'Repo logo. To change it, drag an image from the Explorer here and hold Shift while you drop it.';
+		const logo = h('div', state.logoSrc ? 'logo fit-' + fit + ' align-' + align : 'logo logo-empty');
 		if (state.logoSrc) {
+			logo.title = 'Repo logo. To change it, drag an image from the Explorer here and hold Shift while you drop it.';
 			const img = document.createElement('img');
 			img.src = state.logoSrc;
 			img.alt = '';
 			logo.append(img);
 		} else {
-			logo.textContent = letter;
+			// No logo yet: a click picks an icon (a dropped image still becomes the logo).
+			logo.title = (icon ? 'Repo icon' : 'No repo logo') + '. Click to choose an icon, or drag an image from the Explorer here and hold Shift while you drop it.';
+			logo.tabIndex = 0;
+			logo.setAttribute('role', 'button');
+			logo.setAttribute('aria-label', 'Choose a repo icon');
+			logo.addEventListener('click', () => vscode.postMessage({ type: 'chooseIcon' }));
+			logo.addEventListener('keydown', event => {
+				if (event.key === 'Enter' || event.key === ' ') {
+					event.preventDefault();
+					vscode.postMessage({ type: 'chooseIcon' });
+				}
+			});
+			if (icon) {
+				logo.append(h('span', 'codicon codicon-' + icon));
+			} else {
+				logo.textContent = letter;
+			}
 		}
 		logoKey = key;
 		logoEl = logo;

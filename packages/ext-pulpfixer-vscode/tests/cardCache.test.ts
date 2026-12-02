@@ -11,6 +11,7 @@ const cached: CardSnapshot = {
 	changeLines: { added: 10, removed: 2 },
 	color: '#111111',
 	logo: { uri: 'file:///repo/logo.svg', mtime: 1, fit: 'height', align: 'left' },
+	icon: 'rocket',
 	agents: [{ title: 'Fix login', status: 'success', updatedAt: 5 }],
 	commits: [{ hash: 'abc1234', title: 'Fix login bug', updatedAt: 6 }],
 	actions: { buttons: [{ id: 'dev', label: 'Run', icon: 'play' }], canEdit: true, hint: '' },
@@ -36,7 +37,7 @@ function memento(initial?: unknown) {
 }
 
 test('composeSnapshot keeps the cached parts that have not loaded yet', () => {
-	const s = composeSnapshot({ name: 'new', version: '3.6', main: null, changes: undefined, color: '#222222', logo: undefined, agents: undefined, commits: undefined, actions: undefined, versions: undefined }, cached);
+	const s = composeSnapshot({ name: 'new', version: '3.6', main: null, changes: undefined, color: '#222222', logo: undefined, icon: '', agents: undefined, commits: undefined, actions: undefined, versions: undefined }, cached);
 	assert.equal(s.name, 'new');
 	assert.equal(s.version, '3.6');
 	assert.equal(s.changes, 4);
@@ -50,7 +51,7 @@ test('composeSnapshot keeps the cached parts that have not loaded yet', () => {
 });
 
 test('composeSnapshot: a loaded "nothing" replaces the cache', () => {
-	const s = composeSnapshot({ name: 'n', version: '', main: null, changes: null, color: '', logo: null, agents: [], commits: [], actions: NO_ACTIONS, versions: NO_VERSIONS }, cached);
+	const s = composeSnapshot({ name: 'n', version: '', main: null, changes: null, color: '', logo: null, icon: '', agents: [], commits: [], actions: NO_ACTIONS, versions: NO_VERSIONS }, cached);
 	assert.equal(s.logo, null);
 	assert.deepEqual(s.agents, []);
 	assert.deepEqual(s.commits, []);
@@ -59,13 +60,13 @@ test('composeSnapshot: a loaded "nothing" replaces the cache', () => {
 });
 
 test('composeSnapshot without a cache falls back to empty parts', () => {
-	const s = composeSnapshot({ name: 'n', version: '', main: null, changes: null, color: '', logo: undefined, agents: undefined, commits: undefined, actions: undefined, versions: undefined }, undefined);
-	assert.deepEqual(s, { name: 'n', version: '', main: null, changes: null, changeLines: null, color: '', logo: null, agents: [], commits: [], actions: NO_ACTIONS, versions: NO_VERSIONS });
+	const s = composeSnapshot({ name: 'n', version: '', main: null, changes: null, color: '', logo: undefined, icon: '', agents: undefined, commits: undefined, actions: undefined, versions: undefined }, undefined);
+	assert.deepEqual(s, { name: 'n', version: '', main: null, changes: null, changeLines: null, color: '', logo: null, icon: '', agents: [], commits: [], actions: NO_ACTIONS, versions: NO_VERSIONS });
 });
 
 test('the main package is taken from the fresh state (never the cache) and survives a round trip', () => {
 	const withMain = { ...cached, main: { label: 'pulpfixer', version: '7.27' } };
-	const s = composeSnapshot({ name: 'n', version: '3.83', main: null, changes: undefined, color: '', logo: undefined, agents: undefined, commits: undefined, actions: undefined, versions: undefined }, withMain);
+	const s = composeSnapshot({ name: 'n', version: '3.83', main: null, changes: undefined, color: '', logo: undefined, icon: '', agents: undefined, commits: undefined, actions: undefined, versions: undefined }, withMain);
 	assert.equal(s.main, null);
 	assert.deepEqual(parseSnapshot(withMain)?.main, { label: 'pulpfixer', version: '7.27' });
 	// A snapshot from before the main package, or a malformed one, has none.
@@ -110,4 +111,16 @@ test('CardCache loads from the memento and writes only a changed snapshot', () =
 
 test('escapeAttribute makes JSON safe inside a double-quoted attribute', () => {
 	assert.equal(escapeAttribute('{"a":"<b>&"}'), '{&quot;a&quot;:&quot;&lt;b&gt;&amp;&quot;}');
+});
+
+test('composeSnapshot takes the icon from the fresh values, never from the cache', () => {
+	const s = composeSnapshot({ name: 'n', version: '', main: null, changes: undefined, color: '', logo: undefined, icon: 'database', agents: undefined, commits: undefined, actions: undefined, versions: undefined }, cached);
+	assert.equal(s.icon, 'database');
+});
+
+test('parseSnapshot keeps a valid icon and drops anything else (an old snapshot has none)', () => {
+	assert.equal(parseSnapshot(cached)?.icon, 'rocket');
+	assert.equal(parseSnapshot({ ...cached, icon: undefined })?.icon, '');
+	assert.equal(parseSnapshot({ ...cached, icon: 'x" onload="y' })?.icon, '');
+	assert.equal(parseSnapshot({ ...cached, icon: 5 })?.icon, '');
 });
