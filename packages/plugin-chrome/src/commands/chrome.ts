@@ -3,6 +3,7 @@ import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, table } from '@pulpfixer/kit/ui/text';
 import { takeFlag, takeOption } from '@pulpfixer/kit/util';
 import { checkId, focusChrome, focusPin, listChrome, pinChrome, unpinChrome, type ChromeError } from '../chrome.js';
+import { withIcons } from '../icons.js';
 import { checkPinId } from '../pins.js';
 
 const USAGE = `Usage:
@@ -20,7 +21,9 @@ const USAGE = `Usage:
 
 macOS only: pf asks Chrome through AppleScript, so macOS asks once whether this app may control Google Chrome.
 Titles and sites are shown, never full URLs (a pin keeps its URL in ~/.pf/chrome/pins.json, readable by you only).
-Chrome is never started by listing.`;
+Chrome is never started by listing.
+--json also gives each tab and pin the path of its site's icon, a small PNG pf copies out of Chrome's own favicon
+cache into ~/.pf/chrome/icons/ (read only, nothing is fetched from the network; PF_CHROME_ICONS=0 turns it off).`;
 
 function problem(e: ChromeError | { error: string; hint?: string; code?: number }, code?: number): number {
   process.stderr.write(`${badgeLabel('error', err())} ${e.error}\n`);
@@ -33,7 +36,8 @@ function runWindows(json: boolean): number {
   if ('error' in got) return problem(got);
   if (got.pinsError) process.stderr.write(`${badgeLabel('warning', err())} pinned tabs are not shown: ${got.pinsError}\n`);
   if (json) {
-    process.stdout.write(JSON.stringify(got, null, 2) + '\n');
+    // the panel's data: each tab and pin also carries the path of its site's icon (kept from Chrome's favicon cache)
+    process.stdout.write(JSON.stringify(withIcons(got), null, 2) + '\n');
     return 0;
   }
   const c = out();
@@ -111,7 +115,7 @@ function runPins(json: boolean): number {
   const got = listChrome();
   if ('error' in got) return problem(got);
   if (got.pinsError) return problem({ error: got.pinsError, hint: 'pf leaves a pins file it did not write alone: fix or remove it' });
-  const pins = got.pins ?? [];
+  const pins = (json ? withIcons(got).pins : got.pins) ?? [];
   if (json) {
     process.stdout.write(JSON.stringify({ schema: got.schema, running: got.running, pins }, null, 2) + '\n');
     return 0;

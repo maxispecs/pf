@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "4.14",
+    "version": "4.15",
     "since": "2026-12-02"
   },
   "categories": {
@@ -46,7 +46,7 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.59",
+      "version": "2.60",
       "since": "2026-12-02",
       "type": "node",
       "featured": "regular",
@@ -72,7 +72,7 @@
       "category": "plugins"
     },
     "packages/plugin-chrome": {
-      "version": "1.1",
+      "version": "1.2",
       "since": "2026-12-02",
       "type": "node",
       "category": "integrations"
@@ -116,7 +116,7 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.22",
+      "version": "1.23",
       "since": "2026-12-02",
       "type": "node",
       "category": "system",
@@ -141,7 +141,7 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "8.7",
+      "version": "8.8",
       "since": "2026-12-02",
       "type": "node",
       "featured": "main"

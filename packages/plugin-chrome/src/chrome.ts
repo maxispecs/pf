@@ -16,6 +16,8 @@ export interface ChromeTab {
   host: string;
   /** The pin this tab is (pins added to the list only): the pin id, or null. Never a URL. */
   pinned?: string | null;
+  /** The site's icon: the absolute path of a small PNG pf kept under `~/.pf/chrome/icons/` (additive, `withIcons` only, never for incognito). */
+  icon?: string;
 }
 
 /** A pinned tab as the panel sees it: title and site, never the URL. */
@@ -27,6 +29,8 @@ export interface ChromePinView {
   pinnedAt: number;
   /** Where the pin is open now, or null (Chrome closed, or the tab is gone: Enter opens the page again). */
   open: { window: string; tab: string } | null;
+  /** The site's icon, as on a tab (additive). */
+  icon?: string;
 }
 
 export interface ChromeWindow {

@@ -93,6 +93,8 @@ struct ChromeTab: Decodable {
     let host: String
     /// the id of the pin this tab is (`pf chrome pin`), absent or null when it is not pinned
     let pinned: String?
+    /// the site's icon: a PNG pf copied out of Chrome's favicon cache (absent from an older pf, for incognito, or when Chrome has none)
+    let icon: String?
 }
 
 /// Where a pinned tab is open now.
@@ -108,6 +110,7 @@ struct ChromePin: Decodable {
     let host: String
     /// nil when Chrome has no tab for it: Enter opens the page again
     let open: ChromePinOpen?
+    let icon: String?
 }
 
 struct ChromeWindow: Decodable {
@@ -150,6 +153,28 @@ let chromeIcon: NSImage = {
     if #available(macOS 11.0, *), let globe = NSImage(systemSymbolName: "globe", accessibilityDescription: nil) { return globe }
     return NSImage(size: NSSize(width: 32, height: 32))
 }()
+
+var faviconTiles: [String: NSImage] = [:]
+
+/// A site's icon on a light rounded tile, the size of the other rows' icons. Only a PNG pf kept under
+/// `chrome/icons/` is drawn (the path comes from pf's JSON); nil for anything else, and the row keeps the Chrome icon.
+func faviconTile(_ path: String?) -> NSImage? {
+    guard let path = path, path.hasPrefix("/"), path.hasSuffix(".png"), path.contains("/chrome/icons/") else { return nil }
+    if let cached = faviconTiles[path] { return cached }
+    guard let icon = NSImage(contentsOfFile: path), icon.size.width > 0, icon.size.height > 0 else { return nil }
+    let size: CGFloat = 32
+    let tile = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+        NSColor(white: 1, alpha: 0.92).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+        let side: CGFloat = 20
+        NSGraphicsContext.current?.imageInterpolation = .high
+        icon.draw(in: NSRect(x: (size - side) / 2, y: (size - side) / 2, width: side, height: side), from: .zero, operation: .sourceOver, fraction: 1)
+        return true
+    }
+    if faviconTiles.count > 300 { faviconTiles.removeAll() }
+    faviconTiles[path] = tile
+    return tile
+}
 
 /// What a row of the panel stands for.
 enum Row {
@@ -444,7 +469,7 @@ final class ChromeCell: NSView {
         }
         // only a tab that is not incognito can be pinned
         if !window.incognito, shownTab != nil { how.append(ChromeCell.hint(isPinned ? "\u{2318}P unpins" : "\u{2318}P pins")) }
-        self.init(heading: heading, host: host, dim: window.incognito, how: how, index: index)
+        self.init(heading: heading, host: host, dim: window.incognito, how: how, index: index, icon: window.incognito ? nil : shownTab?.icon)
     }
 
     /// A pinned tab: where it is open now, or that Enter opens its page again.
@@ -455,13 +480,14 @@ final class ChromeCell: NSView {
         if pin.open != nil { how.append(ChromeCell.hint("open in Chrome")) }
         else { how.append(ChromeCell.hint("not open: opens the page again")) }
         how.append(ChromeCell.hint("\u{2318}P unpins"))
-        self.init(heading: heading, host: pin.title.isEmpty ? "" : pin.host, dim: false, how: how, index: index)
+        self.init(heading: heading, host: pin.title.isEmpty ? "" : pin.host, dim: false, how: how, index: index, icon: pin.icon)
     }
 
-    init(heading: String, host: String, dim: Bool, how: NSAttributedString, index: Int) {
+    init(heading: String, host: String, dim: Bool, how: NSAttributedString, index: Int, icon iconPath: String? = nil) {
         super.init(frame: .zero)
         let icon = NSImageView()
-        icon.image = chromeIcon
+        // the site's own icon when pf has one, else the Chrome app icon
+        icon.image = faviconTile(iconPath) ?? chromeIcon
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.alphaValue = dim ? 0.55 : 1
         icon.translatesAutoresizingMaskIntoConstraints = false
