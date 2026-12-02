@@ -144,7 +144,7 @@ body.logo-drop .logo { outline: 2px dashed var(--vscode-focusBorder); outline-of
 .act .codicon { font-size: 16px; }
 /* Beside the name: the name gives way (ellipsis), the buttons keep their size. */
 .actions-inline { flex: none; flex-wrap: nowrap; margin-top: 0; }
-/* Narrow view (set by identity.js when the name or the version line would not fit): smaller buttons. */
+/* Narrow view (set by identity.js when the title would not fit; the version line does not count): smaller buttons. */
 /* The title goes and the card becomes two rows beside the logo: the buttons, then the versions and commit info. */
 .card.compact {
 	display: grid;

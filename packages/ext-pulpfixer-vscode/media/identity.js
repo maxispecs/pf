@@ -246,30 +246,18 @@
 		fitCard();
 	}
 
-	/** Below this many characters of the name (four letters and the ellipsis) the buttons get smaller. */
-	const NAME_MIN_CHARS = 5;
-
-	/** The width the name column wants: a few letters of the name and the whole version line. */
-	function wantedInfoWidth(name, meta) {
-		let want = 0;
-		const chars = name ? name.textContent.length : 0;
-		if (chars) {
-			want = Math.min(name.scrollWidth, (name.scrollWidth / chars) * NAME_MIN_CHARS);
-		}
-		if (meta && meta.children.length) {
-			const gap = parseFloat(getComputedStyle(meta).columnGap) || 0;
-			let line = gap * (meta.children.length - 1);
-			for (const child of meta.children) {
-				line += child.scrollWidth;
-			}
-			want = Math.max(want, line);
-		}
-		return Math.ceil(want);
+	/**
+	 * The width the info column wants: the whole title, and nothing else. The version and commit-count line does not
+	 * count (it is usually the wider one, and it clips on its own), so the layout only changes when the title no
+	 * longer fits.
+	 */
+	function wantedInfoWidth(name) {
+		return name ? Math.ceil(name.scrollWidth) : 0;
 	}
 
 	/**
-	 * Smaller action buttons when the card is too narrow for the name and the version line. Always measured with
-	 * the full-size buttons, so the result does not depend on the previous one.
+	 * The compact layout (title hidden, smaller buttons) when the card is too narrow for the title. Always measured
+	 * with the full-size buttons, so the result does not depend on the previous one.
 	 */
 	function fitCard() {
 		const card = root.querySelector('.card');
@@ -281,7 +269,7 @@
 		if (!info || !card.querySelector('.actions-inline')) {
 			return;
 		}
-		if (info.clientWidth < wantedInfoWidth(card.querySelector('.name'), card.querySelector('.meta'))) {
+		if (info.clientWidth < wantedInfoWidth(card.querySelector('.name'))) {
 			card.classList.add('compact');
 		}
 	}
