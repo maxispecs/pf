@@ -42,6 +42,7 @@ import {
   readActivity,
   recordActivity,
 } from '../src/switcher/activity.js';
+import { MAX_CACHED_LOGOS, cacheLogos, logoConfig, logoKey } from '../src/switcher/logos.js';
 import { CLOSE_MAX_AGE_MS, closeDir, closeFileName, closeRequestText, requestClose } from '../src/switcher/close.js';
 
 const tmp = (name: string): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `pf-${name}-`)));
@@ -513,4 +514,100 @@ test('usedAgo', () => {
   assert.equal(usedAgo('2026-12-01T11:55:00Z', now), '5m ago');
   assert.equal(usedAgo('2026-12-01T09:00:00Z', now), '3h ago');
   assert.equal(usedAgo('2026-11-29T12:00:00Z', now), '2d ago');
+});
+
+// ---- logo cache ----
+
+const win = (folder: string, logo: string | null): Parameters<typeof cacheLogos>[0][number] => ({
+  path: folder,
+  name: path.basename(folder),
+  color: NEUTRAL_COLOR,
+  logo,
+  active: false,
+  lastUsed: null,
+  agents: NO_AGENTS,
+  open: true,
+});
+
+test('cacheLogos copies a logo, refreshes it when it changes and survives the repo losing it', () => {
+  const root = tmp('logocache');
+  const dir = path.join(root, 'cache');
+  const repo = path.join(root, 'repo');
+  write(path.join(repo, 'pulpfixer.json'), JSON.stringify({ bgTone: { logo: 'l.png' } }));
+  const src = path.join(repo, 'l.png');
+  write(src, Buffer.from([1, 2, 3]));
+
+  const first = [win(repo, src)];
+  cacheLogos(first, dir);
+  const cached = first[0]!.logo!;
+  assert.equal(cached, path.join(dir, logoKey(repo) + '.png'));
+  assert.deepEqual([...fs.readFileSync(cached)], [1, 2, 3]);
+  assert.equal(fs.statSync(cached).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+
+  // changed logo: the copy follows
+  write(src, Buffer.from([9, 9, 9, 9]));
+  const second = [win(repo, src)];
+  cacheLogos(second, dir);
+  assert.deepEqual([...fs.readFileSync(second[0]!.logo!)], [9, 9, 9, 9]);
+
+  // the repo no longer has it (branch switch): the last copy is used
+  fs.rmSync(src);
+  const third = [win(repo, null)];
+  cacheLogos(third, dir);
+  assert.equal(third[0]!.logo, cached);
+  assert.deepEqual([...fs.readFileSync(cached)], [9, 9, 9, 9]);
+
+  // an unreadable config keeps it too
+  write(path.join(repo, 'pulpfixer.json'), '{ "bgTone": ');
+  const fourth = [win(repo, null)];
+  cacheLogos(fourth, dir);
+  assert.equal(fourth[0]!.logo, cached);
+
+  // a readable config with no logo drops the copy
+  write(path.join(repo, 'pulpfixer.json'), JSON.stringify({ bgTone: { color: '#fff' } }));
+  const fifth = [win(repo, null)];
+  cacheLogos(fifth, dir);
+  assert.equal(fifth[0]!.logo, null);
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('cacheLogos leaves a folder with no logo and no copy alone, and replaces a copy of another type', () => {
+  const root = tmp('logocache2');
+  const dir = path.join(root, 'cache');
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  const none = [win(repo, null)];
+  cacheLogos(none, dir);
+  assert.equal(none[0]!.logo, null);
+  assert.equal(fs.existsSync(dir), false);
+
+  write(path.join(repo, 'a.png'), Buffer.from([1]));
+  write(path.join(repo, 'b.svg'), '<svg/>');
+  cacheLogos([win(repo, path.join(repo, 'a.png'))], dir);
+  const swapped = [win(repo, path.join(repo, 'b.svg'))];
+  cacheLogos(swapped, dir);
+  assert.equal(swapped[0]!.logo, path.join(dir, logoKey(repo) + '.svg'));
+  assert.deepEqual(fs.readdirSync(dir), [logoKey(repo) + '.svg']);
+});
+
+test('logoConfig tells a logo, none and an unreadable config apart; the cache is pruned past its limit', () => {
+  const root = tmp('logocfg');
+  const set = path.join(root, 'set');
+  const none = path.join(root, 'none');
+  const bad = path.join(root, 'bad');
+  write(path.join(set, 'pulpfixer.json'), JSON.stringify({ bgTone: { logo: 'x.png' } }));
+  write(path.join(none, 'pulpfixer.json'), JSON.stringify({ id: 'a' }));
+  write(path.join(bad, 'pulpfixer.json'), '{');
+  assert.equal(logoConfig(set), 'set');
+  assert.equal(logoConfig(none), 'none');
+  assert.equal(logoConfig(bad), 'unknown');
+  assert.equal(logoConfig(path.join(root, 'missing')), 'unknown');
+
+  const dir = path.join(root, 'cache');
+  for (let i = 0; i < MAX_CACHED_LOGOS + 1; i++) write(path.join(dir, `${String(i).padStart(32, '0')}.png`), 'x');
+  const png = path.join(set, 'x.png');
+  write(png, Buffer.from([1]));
+  cacheLogos([win(set, png)], dir);
+  assert.deepEqual(fs.readdirSync(dir), [logoKey(set) + '.png']);
 });

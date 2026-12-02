@@ -10,6 +10,7 @@ import { refreshService } from '../service/install.js';
 import { activityFile, cleanActivityPath, recordActivity } from '../switcher/activity.js';
 import { closeDir, requestClose } from '../switcher/close.js';
 import { findNotes, listNotes, pinNote, pinsFile, unpinNote } from '../switcher/notes.js';
+import { cacheLogos } from '../switcher/logos.js';
 import { cursorStoragePath, listWindows, switcherJson } from '../switcher/windows.js';
 
 const USAGE = `Usage:
@@ -99,6 +100,7 @@ function runRecord(args: string[]): number {
 function runList(json: boolean, openOnly: boolean): number {
   const got = listWindows(undefined, undefined, { recent: !openOnly });
   if ('error' in got) return problem(got.error, 1, got.hint);
+  cacheLogos(got.windows);
   if (json) {
     process.stdout.write(JSON.stringify(switcherJson(got.windows), null, 2) + '\n');
     return 0;
