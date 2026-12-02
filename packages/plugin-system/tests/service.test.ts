@@ -154,10 +154,18 @@ test('a module is listed in the registry with its options (the hotkey as modifie
   assert.deepEqual(SERVICE_MODULES.map((m) => m.id), ['switcher', 'updates']);
   const parsed = parseHotkey('option+space');
   assert.ok('hotkey' in parsed);
-  const mods = modulesConfig();
-  assert.deepEqual(mods.switcher, { hotkey: { modifiers: parsed.hotkey.modifiers, keyCode: parsed.hotkey.keyCode, text: 'option+space' } });
-  // another module is one more entry
-  assert.deepEqual(modulesConfig([...SERVICE_MODULES, { id: 'x', summary: 'x', config: () => ({ a: 1 }) }]).x, { a: 1 });
+  // an empty PF_HOME: whether the chrome feature was enabled on this machine must not matter
+  const prevHome = process.env.PF_HOME;
+  process.env.PF_HOME = tmp('modules-home');
+  try {
+    const mods = modulesConfig();
+    assert.deepEqual(mods.switcher, { hotkey: { modifiers: parsed.hotkey.modifiers, keyCode: parsed.hotkey.keyCode, text: 'option+space' } });
+    // another module is one more entry
+    assert.deepEqual(modulesConfig([...SERVICE_MODULES, { id: 'x', summary: 'x', config: () => ({ a: 1 }) }]).x, { a: 1 });
+  } finally {
+    if (prevHome === undefined) delete process.env.PF_HOME;
+    else process.env.PF_HOME = prevHome;
+  }
 });
 
 // ---- the updates module ----

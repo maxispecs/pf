@@ -45,7 +45,7 @@ scripts/install.sh --dry-run      # show what would happen
 |---------|--------------|
 | `pf` | Menu: this repo's commands, or the fallback menu outside a repo. Includes the agent |
 | `pf troubleshoot [prompt]` (`pf t`) | Troubleshoot this repo's deployment: pf reads how it deploys, links its registered AWS profile (wizard), checks the credentials, then starts the agent with scoped AWS access and fix actions you approve one call at a time. `--agent`, `--profile`, `--link`, `--dry-run` |
-| `pf agent [prompt]` | Open the coding agent (Claude Code, Codex or Cursor) with pf's tools and skills. `--agent`, `--profile`, `--dry-run`. `pf agent use [id]` sets the default |
+| `pf agent [prompt]` | Open the coding agent (Claude Code, Codex or Cursor) with pf's tools and skills. `--agent`, `--profile`, `--dry-run`. `pf agent use [id]` sets the default. `pf agent usage [--since 7d] [--by agent\|model\|repo\|day] [--json]` shows the tokens spent by the runs pf could count |
 | `pf profile [list\|show\|use\|add\|remove\|check]` | Project profiles: which AWS account a repo uses and what the agent may read there. See [Profiles](#profiles-and-aws-access-for-the-agent) |
 | `pf aws [grants\|revoke]` | AWS access the agent was granted: list it, end it |
 | `pf list` | The same list, static (for scripts and agents) |

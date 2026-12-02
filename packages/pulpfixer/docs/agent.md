@@ -113,6 +113,18 @@ Claude's `--allowedTools` and `--mcp-config` take every following argument, so t
 
 `pf_run`, `pf_bump` and `pf_deploy_staging` are not on the list, so Claude asks you before each call.
 
+### Token usage (`pf agent usage`)
+
+```bash
+pf agent usage                       # totals per agent
+pf agent usage --since 7d --by repo  # last week, per repo folder (--by agent|model|repo|day)
+pf agent usage --json                # { schema: 1, by, total, groups } for scripts
+```
+
+`--since` takes `24h`, `7d`, `2w`, `3m` (30-day months) or a date. The table shows runs, input, output, cached (cache reads and writes), total tokens and the cost the CLI reported.
+
+pf counts the tasks that exit on their own (`pf rp --deploy`, and any other run in print mode with stream-json events). Their closing line shows the tokens (`agent finished in 41s, 6 turns, 58k tokens (50k cached), $0.42`), and each run adds one line to `~/.pf/agent/usage.jsonl` (mode 0600): time, agent, model, repo folder, the four counts, turns, cost, duration and whether it ended in error. Never a prompt or an answer. A run that stopped with an error is counted, since its tokens were spent. **Not counted:** an interactive session (the CLI owns the terminal and tells pf nothing), Codex (no event stream), and the one-shot text calls (`pf repo commit` messages). The input counts are what the CLI reports: Claude's `usage` and Cursor's `usage` in the final result event; a CLI that sends none leaves the run out of the log.
+
 ## The tools
 
 | Tool | What it does | Read-only | Approval |
