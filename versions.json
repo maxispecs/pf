@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "4.13",
+    "version": "4.14",
     "since": "2026-12-02"
   },
   "categories": {
@@ -116,7 +116,7 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.21",
+      "version": "1.22",
       "since": "2026-12-02",
       "type": "node",
       "category": "system",
