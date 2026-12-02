@@ -75,7 +75,7 @@
       "version": "1.0",
       "since": "2026-12-01",
       "type": "node",
-      "category": "plugins"
+      "category": "integrations"
     },
     "packages/plugin-cri": {
       "version": "1.1",
