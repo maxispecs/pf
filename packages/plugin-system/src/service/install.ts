@@ -11,7 +11,8 @@ import { confirm, reporter } from '@pulpfixer/kit/ui/prompt';
 import { badgeLabel } from '@pulpfixer/kit/ui/text';
 import { interactive, which } from '@pulpfixer/kit/util';
 import { legacyLeftovers, removeLegacy, stopLegacy } from './legacy.js';
-import { SERVICE_MODULES, modulesConfig, type ServiceModuleDef } from './modules.js';
+import { featureRecorded } from '../suitestate.js';
+import { SERVICE_MODULES, SETTINGS_LINKS, modulesConfig, type ServiceModuleDef } from './modules.js';
 
 /**
  * Installing the pulpfixer service: a small native macOS menu bar app (`assets/service/*.swift`) that pf compiles
@@ -26,10 +27,19 @@ export const LABEL = 'com.pulpfixer.service';
 export const SERVICE_SCHEMA = 2;
 export const EXECUTABLE = 'pulpfixer';
 
+/**
+ * The designated requirement the app is signed with. macOS keeps a permission (Automation for Chrome) against it. An
+ * ad hoc signature without one is `cdhash H"..."`, which changes with every compile, so each rebuild made macOS forget
+ * the grant; this one names the app and survives a rebuild. Part of `binaryStamp`: changing it rebuilds.
+ */
+export const SIGN_REQUIREMENT = `designated => identifier "${LABEL}"`;
+
 export interface ServicePaths {
   dir: string;
   app: string;
   binary: string;
+  /** The images and font the app draws with, kept outside the signed app so a new icon is a file copy, not a rebuild. */
+  resources: string;
   infoPlist: string;
   serviceJson: string;
   /** The script the menu's "Update pf" opens in Terminal (`updateCommandText`). */
@@ -47,6 +57,7 @@ export function servicePaths(): ServicePaths {
     dir,
     app,
     binary: path.join(app, 'Contents', 'MacOS', EXECUTABLE),
+    resources: path.join(dir, 'resources'),
     infoPlist: path.join(app, 'Contents', 'Info.plist'),
     serviceJson: path.join(dir, 'service.json'),
     updateCommand: path.join(dir, 'update.command'),
@@ -75,7 +86,9 @@ export function serviceSources(dir: string = serviceSourceDir()): string[] {
 
 /**
  * The resource files of the service (`assets/service/*.png`: the menu bar icon, `menubar.png` and `menubar@2x.png`,
- * made by `scripts/menubar-icon.mjs`; `codicon.ttf`, the icon font of the window switcher, copied by `scripts/codicons.mjs`), sorted. They are copied into the app's `Contents/Resources`.
+ * made by `scripts/menubar-icon.mjs`; `codicon.ttf`, the icon font of the window switcher, copied by `scripts/codicons.mjs`), sorted.
+ * They are copied into `~/.pf/service/resources` (`writeServiceResources`), not into the app: the app is signed, and a
+ * change to them must not mean a rebuild.
  */
 export function serviceResources(dir: string = serviceSourceDir()): string[] {
   try {
@@ -140,8 +153,12 @@ export interface ServiceConfig {
   cursor: string | null;
   /** PATH the service gives pf and cursor (a LaunchAgent starts with a bare one). */
   path: string;
-  /** Stamp of the sources this app was compiled from (`sourceStamp`): `pf update` rebuilds when it differs. */
+  /** Stamp of the code this app was compiled from (`binaryStamp`): `pf update` rebuilds only when it differs. */
   build: string;
+  /** Stamp of the resources next to it (`dataStamp`): when it differs they are copied and the service restarted, no rebuild. */
+  data: string;
+  /** System Settings panes the app may open to ask for a permission (`SETTINGS_LINKS`). */
+  links: Record<string, string>;
   /** Every module this pf knows and its options. */
   modules: Record<string, Record<string, unknown>>;
 }
@@ -160,7 +177,9 @@ export function serviceConfig(env: NodeJS.ProcessEnv = process.env, modules: Ser
     pf: pfArgv(),
     cursor: which('cursor'),
     path: env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-    build: sourceStamp(),
+    build: binaryStamp(),
+    data: dataStamp(),
+    links: { ...SETTINGS_LINKS },
     modules: modulesConfig(modules),
   };
 }
@@ -191,18 +210,53 @@ exit "$code"
 `;
 }
 
-/** Write `service.json` and `update.command` (both from the same facts, so they never disagree). */
+/** Is every resource of this pf in `~/.pf/service/resources`, byte for byte, and nothing else there? */
+export function resourcesCurrent(paths: ServicePaths, dir: string = serviceSourceDir()): boolean {
+  try {
+    const wanted = serviceResources(dir);
+    const have = fs.readdirSync(paths.resources).filter((f) => !f.endsWith('.tmp')).sort();
+    if (have.join('\0') !== wanted.map((f) => path.basename(f)).join('\0')) return false;
+    return wanted.every((f) => fs.readFileSync(f).equals(fs.readFileSync(path.join(paths.resources, path.basename(f)))));
+  } catch {
+    return false;
+  }
+}
+
+/** Copy the resources next to the app (a file at a time, atomically, 0600) and drop what this pf no longer ships. Never touches the signed app. */
+export function writeServiceResources(paths: ServicePaths, dir: string = serviceSourceDir()): void {
+  fs.mkdirSync(paths.resources, { recursive: true, mode: 0o700 });
+  const wanted = serviceResources(dir);
+  for (const f of wanted) {
+    const target = path.join(paths.resources, path.basename(f));
+    const bytes = fs.readFileSync(f);
+    try {
+      if (fs.readFileSync(target).equals(bytes)) continue;
+    } catch {
+      // missing: written below
+    }
+    const tmp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, bytes, { mode: 0o600 });
+    fs.renameSync(tmp, target);
+  }
+  const keep = new Set(wanted.map((f) => path.basename(f)));
+  for (const f of fs.readdirSync(paths.resources)) if (!keep.has(f)) fs.rmSync(path.join(paths.resources, f), { force: true });
+}
+
+/** Write `service.json`, `update.command` and the resources (all from the same facts, so they never disagree). */
 export function writeServiceConfig(paths: ServicePaths): void {
+  writeServiceResources(paths);
   const cfg = serviceConfig();
   writeAtomic(paths.serviceJson, JSON.stringify(cfg, null, 2) + '\n', 0o600);
   writeAtomic(paths.updateCommand, updateCommandText(cfg.pf, cfg.path), 0o700);
 }
 
 /**
- * Identifies the service this pf ships: every Swift file and image (name and content), the plists and the config schema.
- * Empty when the sources are missing.
+ * Identifies the executable this pf ships: every Swift file (name and content), the plists, the signing requirement
+ * and the config schema. `pf update` compiles the app again only when this differs: a rebuild makes a new binary, and
+ * macOS asks again for the permissions it had. Images and the font are not in it (`dataStamp`), nor is anything in
+ * `service.json`. Empty when the sources are missing.
  */
-export function sourceStamp(dir: string = serviceSourceDir()): string {
+export function binaryStamp(dir: string = serviceSourceDir()): string {
   try {
     const files = serviceSources(dir);
     if (!files.length) return '';
@@ -213,19 +267,39 @@ export function sourceStamp(dir: string = serviceSourceDir()): string {
       h.update(fs.readFileSync(f));
       h.update('\0');
     }
-    for (const f of serviceResources(dir)) {
-      h.update(path.basename(f));
-      h.update('\0');
-      h.update(fs.readFileSync(f));
-      h.update('\0');
-    }
     h.update(infoPlist('x'));
     h.update(launchAgentPlist('x', 'x'));
+    h.update(SIGN_REQUIREMENT);
     h.update(String(SERVICE_SCHEMA));
     return h.digest('hex').slice(0, 12);
   } catch {
     return '';
   }
+}
+
+/** Identifies the images and the font (name and content): a change is copied next to the app, no rebuild. Empty when there are none. */
+export function dataStamp(dir: string = serviceSourceDir()): string {
+  try {
+    const files = serviceResources(dir);
+    if (!files.length) return '';
+    const h = createHash('sha256');
+    for (const f of files) {
+      h.update(path.basename(f));
+      h.update('\0');
+      h.update(fs.readFileSync(f));
+      h.update('\0');
+    }
+    return h.digest('hex').slice(0, 12);
+  } catch {
+    return '';
+  }
+}
+
+/** The designated requirement of the signed app, or '' when it cannot be read. */
+export function designatedRequirement(app: string): string {
+  const r = capture(['codesign', '-d', '-r-', app], { timeout: 15_000 });
+  const line = `${r.stdout}\n${r.stderr}`.split('\n').find((l) => l.startsWith('designated =>'));
+  return line?.trim() ?? '';
 }
 
 const uid = (): number => (typeof process.getuid === 'function' ? process.getuid() : 0);
@@ -315,7 +389,7 @@ async function load(paths: ServicePaths): Promise<string | null> {
 
 /** What to try when launchd has the service loaded but never runs it (macOS can block an unidentified background item). */
 export const NOT_RUNNING_HINT =
-  'launchd has it loaded but it is not running. macOS may be blocking it: System Settings > General > Login Items & Extensions > "Allow in the Background", turn pulpfixer on, then pf service restart. The log is ~/.pf/service/service.log';
+  `launchd has it loaded but it is not running. macOS may be blocking it: System Settings > General > Login Items & Extensions > "Allow in the Background", turn pulpfixer on, then pf service restart. Open the pane: open '${SETTINGS_LINKS.loginItems}'. The log is ~/.pf/service/service.log`;
 
 /** Wait until launchd reports the process running (it is spawned shortly after a bootstrap or kickstart). */
 async function waitRunning(ms = 4000): Promise<boolean> {
@@ -390,12 +464,17 @@ async function buildAndLoad(version?: string): Promise<BuildFailure | null> {
     return { message: 'compiling the service failed', hint: (build.stderr || build.stdout).trim().split('\n').slice(-6).join('\n') };
   }
   fs.writeFileSync(path.join(staged, 'Contents', 'Info.plist'), infoPlist(version ?? '1.0'));
-  const resources = serviceResources();
-  if (resources.length) {
-    fs.mkdirSync(path.join(staged, 'Contents', 'Resources'), { recursive: true });
-    for (const f of resources) fs.copyFileSync(f, path.join(staged, 'Contents', 'Resources', path.basename(f)));
+  // the images and the font are not in the app (they would be sealed into its signature): `writeServiceConfig` copies them next to it
+  // Ad hoc, but with a requirement that names the app instead of the hash of this compile, so macOS keeps the
+  // permissions the app was given when it is rebuilt.
+  const signed = capture(['codesign', '--force', '--sign', '-', '--identifier', LABEL, '--requirements', `=${SIGN_REQUIREMENT}`, staged], { timeout: 30_000 });
+  if (!signed.ok) {
+    fs.rmSync(staged, { recursive: true, force: true });
+    return { message: 'signing the service failed', hint: (signed.stderr || signed.stdout).trim().split('\n').slice(-4).join('\n') };
   }
-  capture(['codesign', '--force', '--sign', '-', staged], { timeout: 30_000 });
+  // an app signed with a cdhash (an older pf) loses its permissions once, when the new one replaces it
+  const hadApp = fs.existsSync(paths.binary);
+  const wasStable = hadApp && designatedRequirement(paths.app).includes(`identifier "${LABEL}"`);
 
   await stopLegacy();
   await unload();
@@ -413,6 +492,9 @@ async function buildAndLoad(version?: string): Promise<BuildFailure | null> {
     if (notRunning) return { message: 'the service was installed but is not running', hint: notRunning };
   }
   removeLegacy();
+  if (hadApp && !wasStable && featureRecorded('chrome')) {
+    say(out().dim('  the app was compiled again: macOS may ask once more to let pulpfixer control Google Chrome (or use the link in the switcher). Later rebuilds keep it.'));
+  }
   return null;
 }
 
@@ -570,7 +652,7 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
     return 0;
   }
 
-  const now = sourceStamp();
+  const now = binaryStamp();
   let have = '';
   try {
     have = (JSON.parse(fs.readFileSync(paths.serviceJson, 'utf8')) as { build?: string }).build ?? '';
@@ -607,22 +689,24 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
   // "loaded" is not enough: launchd can hold the job and never run it (`launchctl print` says `state = not running`)
   const running = isRunning();
   const haveCommand = fs.existsSync(paths.updateCommand);
-  if (current === wanted && running && haveCommand) {
+  const haveResources = resourcesCurrent(paths);
+  if (current === wanted && running && haveCommand && haveResources) {
     r.ok('pulpfixer service is current and running');
     return 0;
   }
   if (opts.check || opts.dryRun) {
     const what = !running ? 'is not running' : 'config needs a refresh';
-    r.info(opts.check ? `the pulpfixer service ${what}: pf update restarts it` : `would ${running ? 'refresh the pulpfixer service config and restart it' : 'restart the pulpfixer service (it is not running)'}`);
+    r.info(opts.check ? `the pulpfixer service ${what}: pf update restarts it (no rebuild)` : `would ${running ? 'refresh the pulpfixer service config and restart it (no rebuild)' : 'restart the pulpfixer service (it is not running)'}`);
     return 0;
   }
-  if (current !== wanted || !haveCommand) writeServiceConfig(paths);
+  // the executable is kept as it is (so macOS keeps its permissions): only the files next to it are written
+  if (current !== wanted || !haveCommand || !haveResources) writeServiceConfig(paths);
   const failed = await ensureRunning(paths);
   if (failed) {
     r.fail(`pulpfixer service: not running (${failed.split('\n')[0]})`);
-    if (failed === NOT_RUNNING_HINT) r.info('check System Settings > General > Login Items & Extensions > "Allow in the Background": pulpfixer on, then pf service restart');
+    if (failed === NOT_RUNNING_HINT) r.info(`check System Settings > General > Login Items & Extensions > "Allow in the Background": pulpfixer on, then pf service restart (open '${SETTINGS_LINKS.loginItems}')`);
     return 1;
   }
-  r.ok(running ? 'refreshed the pulpfixer service' : 'the pulpfixer service was not running: started it');
+  r.ok(running ? 'refreshed the pulpfixer service (not rebuilt)' : 'the pulpfixer service was not running: started it');
   return 0;
 }

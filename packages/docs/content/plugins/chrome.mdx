@@ -31,7 +31,7 @@ Window and tab ids are Chrome's own, digits only; take them from `pf chrome wind
 
 ## Permission
 
-The first time Chrome is asked, macOS shows *"... wants to control Google Chrome"* (Automation). Allow it. Which app is named depends on who runs pf: your terminal (or Cursor) for the commands above, and **pulpfixer** for the switcher panel. If it was refused, allow it in System Settings, Privacy & Security, Automation; the panel's Chrome category says so when it cannot read Chrome. The service app is signed ad hoc by `swiftc`, so macOS can ask again after the service is rebuilt (`pf update` does that when pf ships new sources).
+The first time Chrome is asked, macOS shows *"... wants to control Google Chrome"* (Automation). Allow it. Which app is named depends on who runs pf: your terminal (or Cursor) for the commands above, and **pulpfixer** for the switcher panel. If it was refused, allow it in System Settings, Privacy & Security, Automation; the panel's Chrome category says so when it cannot read Chrome. When the switcher cannot read Chrome because Automation is off, the Chrome category shows **Open Automation settings** (Enter or a click opens the pane; the menu bar icon's **Permissions** items do too). The service app is signed ad hoc with a requirement that names it, not one compile, and `pf update` rebuilds it only when its Swift code changed, so the permission normally survives updates; an app built by an older pf asks once more.
 
 ## Pinned tabs
 

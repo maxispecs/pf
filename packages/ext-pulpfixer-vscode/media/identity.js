@@ -148,15 +148,15 @@
 		const name = h('div', 'name', state.name);
 		info.append(name);
 		// The line below the name: the version and, beside it, the files with uncommitted changes. The versions are
-		// the main packages' when the repo has any (the stack version then sits beside them in a badge, and with several
-		// mains each version carries its package name), else the stack's.
+		// the main packages' when the repo has any (the stack version then sits beside them in a badge; with several
+		// mains only the versions are shown, in the versions pane's order, the package name in each tooltip), else the stack's.
 		const hasChanges = typeof state.changes === 'number' && state.changes > 0;
 		const mains = (Array.isArray(state.mains) ? state.mains : []).filter(m => m && typeof m.label === 'string' && typeof m.version === 'string' && m.version);
 		if (mains.length || state.version || hasChanges) {
 			const meta = h('div', 'meta');
 			if (mains.length) {
 				for (const main of mains) {
-					const version = h('span', 'version', (mains.length > 1 ? main.label + ' ' : '') + 'v' + main.version);
+					const version = h('span', 'version', 'v' + main.version);
 					version.title = main.label + ' version ' + main.version;
 					meta.append(version);
 				}

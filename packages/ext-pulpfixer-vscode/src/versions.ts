@@ -154,7 +154,8 @@ export function mainPackages(file: VersionsFile | undefined): MainPackage[] {
 	if (!file) {
 		return [];
 	}
-	const paths = Object.keys(file.featured).filter(p => file.featured[p] === 'main');
+	// Same order as the main rows at the top of the versions pane (alphabetical by path).
+	const paths = Object.keys(file.featured).filter(p => file.featured[p] === 'main' && file.packages[p]).sort((a, b) => a.localeCompare(b));
 	const labels = shortLabels(paths);
 	return paths.map(path => ({ label: labels.get(path) ?? path, version: file.packages[path].version }));
 }

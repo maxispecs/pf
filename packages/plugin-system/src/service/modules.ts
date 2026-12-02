@@ -29,6 +29,29 @@ export function currentHotkey(): Hotkey {
 /** Minutes between two registry checks of the `updates` module (the app clamps anything below 15; 0 = only from the menu). */
 export const UPDATE_CHECK_MINUTES = 360;
 
+/**
+ * The panel's tunables (`modules.switcher.ui` in `service.json`). The app has the same defaults and clamps what it
+ * reads, so changing one is a pf update and a restart of the service, never a rebuild (a rebuild would make macOS forget
+ * the permissions the app was given).
+ */
+export const SWITCHER_UI = { maxPinnedOnTop: 5, maxChromeTabs: 40, maxRows: 8, width: 580 } as const;
+
+/** Only a link that opens a System Settings pane is ever opened by the app. */
+export const SETTINGS_LINK_PREFIX = 'x-apple.systempreferences:';
+
+/**
+ * Where the service sends the user to give it a permission (`links` in `service.json`). Data and not code, so macOS
+ * moving a pane is a pf update, not a rebuild.
+ */
+export const SETTINGS_LINKS = {
+  /** Privacy & Security > Automation: whether pulpfixer may control Google Chrome. */
+  automation: `${SETTINGS_LINK_PREFIX}com.apple.preference.security?Privacy_Automation`,
+  /** General > Login Items & Extensions: "Allow in the Background". */
+  loginItems: `${SETTINGS_LINK_PREFIX}com.apple.LoginItems-Settings.extension`,
+  /** Privacy & Security > Accessibility (the service does not ask for it today). */
+  accessibility: `${SETTINGS_LINK_PREFIX}com.apple.preference.security?Privacy_Accessibility`,
+} as const;
+
 export const SERVICE_MODULES: ServiceModuleDef[] = [
   {
     id: 'switcher',
@@ -36,7 +59,7 @@ export const SERVICE_MODULES: ServiceModuleDef[] = [
     config() {
       const h = currentHotkey();
       // `chrome` only once `pf suite enable chrome` was run: the panel then asks `pf chrome windows --json` for its Chrome category
-      return { hotkey: { modifiers: h.modifiers, keyCode: h.keyCode, text: h.text }, ...(featureRecorded('chrome') ? { chrome: true } : {}) };
+      return { hotkey: { modifiers: h.modifiers, keyCode: h.keyCode, text: h.text }, ...(featureRecorded('chrome') ? { chrome: true } : {}), ui: { ...SWITCHER_UI } };
     },
   },
   {

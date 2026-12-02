@@ -137,6 +137,9 @@ struct ChromeList: Decodable {
 }
 
 let supportedChromeSchema = 1
+let chromeBundleId = "com.google.Chrome"
+/// errAEEventNotPermitted: the user turned Automation off for this app
+let chromeNotPermitted: OSStatus = -1743
 
 /// A Chrome id is the digits pf printed: nothing else is ever put on a command line.
 func isChromeId(_ s: String) -> Bool {
@@ -247,9 +250,9 @@ final class TintRowView: NSTableRowView {
 }
 
 /// The codicon font of the pulpfixer extension, shipped in this app's Resources (`codicon.ttf`, made by
-/// `scripts/codicons.mjs`). Read from the bundle only; nil when it is missing, and the row keeps its letter.
+/// `scripts/codicons.mjs`). Read from `resources/` next to the app (`resourceURL`); nil when it is missing, and the row keeps its letter.
 let codiconDescriptor: CTFontDescriptor? = {
-    guard let url = Bundle.main.url(forResource: "codicon", withExtension: "ttf"),
+    guard let url = resourceURL("codicon", "ttf"),
           let list = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] else { return nil }
     return list.first
 }()
@@ -453,10 +456,10 @@ final class NoteCell: NSView {
 /// A Chrome window (its visible tab and how many tabs it has), one tab found by a search, or a pinned tab. A pinned
 /// tab says so, and `⌘P` pins or unpins the one the row stands for.
 final class ChromeCell: NSView {
-    private static let small = NSFont.systemFont(ofSize: 11.5)
+    private static let small = NSFont.systemFont(ofSize: 11)
 
     private static func pinned() -> NSAttributedString {
-        NSAttributedString(string: "\u{2605} pinned", attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.systemOrange])
+        NSAttributedString(string: "\u{2605} pinned", attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.systemOrange])
     }
 
     private static func hint(_ text: String) -> NSAttributedString {
@@ -521,18 +524,20 @@ final class ChromeCell: NSView {
 
         let title = NSMutableAttributedString(
             string: heading,
-            attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor])
+            attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor])
         if !host.isEmpty {
             title.append(NSAttributedString(
                 string: "   " + host,
-                attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor]))
+                attributes: [.font: NSFont.systemFont(ofSize: 10.5), .foregroundColor: NSColor.tertiaryLabelColor]))
         }
         let name = NSTextField(labelWithAttributedString: title)
         name.lineBreakMode = .byTruncatingTail
+        name.maximumNumberOfLines = 1
         name.translatesAutoresizingMaskIntoConstraints = false
 
         let sub = NSTextField(labelWithAttributedString: how)
         sub.lineBreakMode = .byTruncatingTail
+        sub.maximumNumberOfLines = 1
         sub.translatesAutoresizingMaskIntoConstraints = false
 
         let key = NSTextField(labelWithString: index < 9 ? "\u{2318}\(index + 1)" : "")
@@ -657,7 +662,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     var loadingChrome = false
     /// what the Chrome category says while it has no rows (loading, Chrome not running, or why Chrome could not be read)
     var chromeMessage = "Loading Chrome windows..."
-    let maxChromeTabs = 40
+    let maxChromeTabs: Int
     var message = "Loading Cursor windows..."
     var query = ""
     var category: Category = .active
@@ -665,7 +670,9 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     var loadingNotes = false
     var openedFromCursor = false
     /// pinned notes shown above the windows in Active (the rest stay in Notes)
-    let maxPinnedOnTop = 5
+    let maxPinnedOnTop: Int
+    /// rows shown before the list scrolls, and the panel's width (`modules.switcher.ui`, clamped)
+    let maxRows: Int
     /// notes of the vaults that matched `foundQuery` (`pf switcher notes find`): any note can be pinned from the search
     var foundNotes: [NoteItem] = []
     var foundQuery = ""
@@ -683,12 +690,23 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     let table = NSTableView()
     let scroll = NSScrollView()
     let rowHeight: CGFloat = 52
-    let width: CGFloat = 580
+    let width: CGFloat
+    /// Chrome could not be read because the user refused (or has not allowed) Automation: the panel then offers the link to the pane
+    var chromeDenied = false
+    /// what Enter or a click does when the list is empty and the status line has a way out (the permission link)
+    var statusAction: (title: String, run: () -> Void)?
+    let statusLink = NSButton()
     let headerHeight: CGFloat = 86
 
-    init(config: ServiceConfig, chrome: Bool) {
+    init(config: ServiceConfig, chrome: Bool, ui: SwitcherUI?) {
         self.config = config
         self.chromeEnabled = chrome
+        // the same defaults as pf's `SWITCHER_UI`; a value outside a sane range is ignored
+        func pick(_ v: Int?, _ fallback: Int, _ range: ClosedRange<Int>) -> Int { v.map { range.contains($0) ? $0 : fallback } ?? fallback }
+        maxPinnedOnTop = pick(ui?.maxPinnedOnTop, 5, 0...20)
+        maxChromeTabs = pick(ui?.maxChromeTabs, 40, 5...200)
+        maxRows = pick(ui?.maxRows, 8, 3...16)
+        width = CGFloat(pick(ui?.width, 580, 400...1000))
         panel = SwitcherPanel(
             contentRect: NSRect(x: 0, y: 0, width: width, height: headerHeight + rowHeight),
             styleMask: [.borderless], backing: .buffered, defer: false)
@@ -731,6 +749,14 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         status.alignment = .center
         status.translatesAutoresizingMaskIntoConstraints = false
 
+        // a link-looking button under the status line (the permission pane); hidden unless `statusAction` is set
+        statusLink.isBordered = false
+        statusLink.setButtonType(.momentaryChange)
+        statusLink.target = self
+        statusLink.action = #selector(statusLinkClicked)
+        statusLink.isHidden = true
+        statusLink.translatesAutoresizingMaskIntoConstraints = false
+
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("row"))
         col.resizingMask = .autoresizingMask
         table.addTableColumn(col)
@@ -770,7 +796,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         hint.textColor = .tertiaryLabelColor
         hint.translatesAutoresizingMaskIntoConstraints = false
 
-        for v in [field, pills, hint, rule, scroll, status] { blur.addSubview(v) }
+        for v in [field, pills, hint, rule, scroll, status, statusLink] { blur.addSubview(v) }
         NSLayoutConstraint.activate([
             field.topAnchor.constraint(equalTo: blur.topAnchor, constant: 16),
             field.leadingAnchor.constraint(equalTo: blur.leadingAnchor, constant: 24),
@@ -788,7 +814,9 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
             scroll.trailingAnchor.constraint(equalTo: blur.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: blur.bottomAnchor, constant: -4),
             status.centerXAnchor.constraint(equalTo: blur.centerXAnchor),
-            status.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+            status.centerYAnchor.constraint(equalTo: scroll.centerYAnchor, constant: -12),
+            statusLink.centerXAnchor.constraint(equalTo: blur.centerXAnchor),
+            statusLink.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 4),
             status.leadingAnchor.constraint(greaterThanOrEqualTo: blur.leadingAnchor, constant: 24),
         ])
     }
@@ -830,7 +858,8 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     }
 
     func resize() {
-        let rows = max(1, min(shown.count, 8))
+        // an empty list that offers a link needs room for the line and the link
+        let rows = max(shown.isEmpty && statusAction != nil ? 2 : 1, min(shown.count, maxRows))
         let height = headerHeight + CGFloat(rows) * rowHeight + 6
         var frame = panel.frame
         frame.origin.y += frame.height - height
@@ -872,10 +901,15 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         let argv = config.pf + ["chrome", "windows", "--json"]
         let path = config.path
         DispatchQueue.global(qos: .userInitiated).async {
-            let data = run(argv, path: path)
+            // -1743: the user refused Automation for this app. Asked before pf runs (and again when pf fails), so the panel can say so
+            // and link to the pane; it never asks (no dialog from here), pf's own call does that the first time.
+            let refused = automationStatus(bundleId: chromeBundleId) == chromeNotPermitted
+            let data = refused ? nil : run(argv, path: path)
             let list = data.flatMap { try? JSONDecoder().decode(ChromeList.self, from: $0) }
+            let deniedNow = refused || (list == nil && automationStatus(bundleId: chromeBundleId) == chromeNotPermitted)
             DispatchQueue.main.async {
                 self.loadingChrome = false
+                self.chromeDenied = deniedNow
                 if let list = list, list.schema == supportedChromeSchema {
                     self.chromeWindows = list.windows
                     self.chromePins = list.pins ?? []
@@ -883,9 +917,13 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
                 } else {
                     self.chromeWindows = []
                     self.chromePins = []
-                    self.chromeMessage = list == nil
-                        ? "Could not read Chrome: allow pulpfixer in System Settings > Privacy & Security > Automation"
-                        : "Update pf: this helper is older than pf"
+                    if deniedNow {
+                        self.chromeMessage = "pulpfixer is not allowed to control Google Chrome"
+                    } else {
+                        self.chromeMessage = list == nil
+                            ? "Could not read Chrome: allow pulpfixer in System Settings > Privacy & Security > Automation"
+                            : "Update pf: this helper is older than pf"
+                    }
                 }
                 self.applyFilterKeepingSelection()
             }
@@ -1066,6 +1104,22 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         }
         status.stringValue = empty
         status.isHidden = !shown.isEmpty
+        // a refused permission has a way out: the link opens the pane (Enter does too)
+        if shown.isEmpty && query.isEmpty && category == .chrome && chromeDenied {
+            statusAction = (title: "Open Automation settings  \u{21A9}", run: { [weak self] in self?.openAutomationSettings() })
+        } else {
+            statusAction = nil
+        }
+        if let action = statusAction {
+            statusLink.attributedTitle = NSAttributedString(string: action.title, attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: NSColor.linkColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+            ])
+            statusLink.isHidden = false
+        } else {
+            statusLink.isHidden = true
+        }
         resize()
         if !shown.isEmpty {
             // in Active the first window is the one that was active; from inside Cursor that is the one you are in, so
@@ -1104,7 +1158,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         notesPill.isHidden = noteVaults.isEmpty
         notesPill.update("\(Category.notes.title) \(notes.count)", selected: !searching && category == .notes)
         chromePill.isHidden = !chromeEnabled
-        chromePill.update("\(Category.chrome.title) \(chromeWindows.count)", selected: !searching && category == .chrome)
+        chromePill.update("\(Category.chrome.title) \(chromeDenied ? "!" : String(chromeWindows.count))", selected: !searching && category == .chrome)
     }
 
     /// Left and right arrows: Active, Recent, Notes, Chrome (those that exist), no wrap. Only with nothing typed, so the arrows still move the caret.
@@ -1118,6 +1172,17 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
             applyFilter()
         }
         return true
+    }
+
+    // MARK: permissions
+
+    @objc func statusLinkClicked() { statusAction?.run() }
+
+    /// Open Privacy & Security > Automation (the link comes from `service.json`). The panel steps aside so the pane is in front; the next
+    /// time it opens it asks again, so the message is gone once the permission was given.
+    func openAutomationSettings() {
+        panel.orderOut(nil)
+        openSettings(config, "automation")
     }
 
     // MARK: choosing
@@ -1301,7 +1366,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         case #selector(NSResponder.moveLeft(_:)):
             return switchCategory(-1)
         case #selector(NSResponder.insertNewline(_:)):
-            choose(table.selectedRow)
+            if shown.isEmpty, let action = statusAction { action.run() } else { choose(table.selectedRow) }
         case #selector(NSResponder.cancelOperation(_:)):
             hide(restoreFocus: true)
         case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteForward(_:)):
@@ -1336,7 +1401,7 @@ final class SwitcherModule: ServiceModule {
             statusLine = "no hotkey in service.json (pf service install)"
             return statusLine
         }
-        let panel = Switcher(config: config, chrome: options.chrome ?? false)
+        let panel = Switcher(config: config, chrome: options.chrome ?? false, ui: options.ui)
         let registered = HotkeyCenter.shared.register(hotkey, owner: id) { panel.toggle() }
         if registered != noErr {
             statusLine = "could not register \(hotkey.text) (another app may use it: pf switcher config set <hotkey>)"

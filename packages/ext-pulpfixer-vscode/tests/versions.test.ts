@@ -228,6 +228,9 @@ test('a legacy featured array is read as promoted and a write drops it; odd valu
 	assert.deepEqual(two.featured, { a: 'main', b: 'main' });
 	assert.deepEqual(mainPackages(two), [{ label: 'a', version: '1.0' }, { label: 'b', version: '2.0' }]);
 	assert.deepEqual(versionsState(two, { stackDone: false, canBump: true }).rows.map(r => [r.label, r.level]), [['a', 'main'], ['b', 'main'], ['stack', undefined], ['c', undefined]]);
+	// The card lists them in the pane's order (by path), whatever order the file has them in.
+	const swapped = parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"b":{"version":"2.0","featured":"main"},"a":{"version":"1.0","featured":"main"}}}')!;
+	assert.deepEqual(mainPackages(swapped).map(m => m.label), ['a', 'b']);
 });
 
 test('categories group the rows in file order, with the promoted block still first', () => {

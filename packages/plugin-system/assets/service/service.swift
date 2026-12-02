@@ -19,6 +19,15 @@ struct HotkeySpec: Decodable {
     let text: String
 }
 
+/// The switcher panel's tunables (`modules.switcher.ui`). Every field is optional: the app has the same defaults (`SwitcherUI.resolved`),
+/// so pf can change a number without the app being compiled again (a new binary makes macOS forget its permissions).
+struct SwitcherUI: Decodable {
+    let maxPinnedOnTop: Int?
+    let maxChromeTabs: Int?
+    let maxRows: Int?
+    let width: Int?
+}
+
 /// What `service.json` may hold for one module. A module reads the fields it knows; a field it does not know is ignored.
 struct ModuleOptions: Decodable {
     let hotkey: HotkeySpec?
@@ -26,6 +35,8 @@ struct ModuleOptions: Decodable {
     let chrome: Bool?
     /// updates: minutes between two checks of the registry (0: only when asked from the menu)
     let intervalMinutes: Int?
+    /// the switcher: panel sizes and limits
+    let ui: SwitcherUI?
 }
 
 struct ServiceConfig: Decodable {
@@ -37,6 +48,10 @@ struct ServiceConfig: Decodable {
     let path: String
     /// Stamp of the Swift sources this app was compiled from.
     let build: String
+    /// Stamp of the images and font next to the app (`resources/`); informational.
+    let data: String?
+    /// System Settings panes to open when a permission is missing (`automation`, `loginItems`); only `x-apple.systempreferences:` links are opened.
+    let links: [String: String]?
     let modules: [String: ModuleOptions]
 }
 
@@ -51,6 +66,14 @@ func serviceFolder() -> URL {
     Bundle.main.bundleURL.deletingLastPathComponent()
 }
 
+/// A resource the app draws with (an image, the icon font). pf keeps them in `resources/` next to the app, not inside it, so a
+/// new icon does not mean compiling the app again; the app's own `Contents/Resources` is the fallback.
+func resourceURL(_ name: String, _ ext: String) -> URL? {
+    let outside = serviceFolder().appendingPathComponent("resources").appendingPathComponent("\(name).\(ext)")
+    if FileManager.default.fileExists(atPath: outside.path) { return outside }
+    return Bundle.main.url(forResource: name, withExtension: ext)
+}
+
 func loadServiceConfig() -> (ServiceConfig?, String?) {
     let url = serviceFolder().appendingPathComponent("service.json")
     guard let data = try? Data(contentsOf: url) else { return (nil, "cannot read \(url.path)") }
@@ -58,6 +81,31 @@ func loadServiceConfig() -> (ServiceConfig?, String?) {
         return (nil, "\(url.path) is not a config this build understands")
     }
     return (cfg, nil)
+}
+
+// MARK: - Permissions
+
+/// Used when `service.json` has no link (an older one); the same panes pf writes.
+let defaultSettingsLinks: [String: String] = [
+    "automation": "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
+    "loginItems": "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+]
+let settingsLinkPrefix = "x-apple.systempreferences:"
+
+/// Open a System Settings pane by its key in `links`. Only a string that starts with `x-apple.systempreferences:` is opened, whatever the
+/// config holds. Returns false when there is nothing to open.
+@discardableResult
+func openSettings(_ config: ServiceConfig?, _ key: String) -> Bool {
+    guard let text = config?.links?[key] ?? defaultSettingsLinks[key], text.hasPrefix(settingsLinkPrefix), let url = URL(string: text) else { return false }
+    return NSWorkspace.shared.open(url)
+}
+
+/// Whether this app may send Apple events to the app with this bundle id, without asking the user: `noErr` yes, -1743 the user said no,
+/// -1744 not asked yet, -600 the app is not running.
+func automationStatus(bundleId: String) -> OSStatus {
+    let target = NSAppleEventDescriptor(bundleIdentifier: bundleId)
+    guard let desc = target.aeDesc else { return -600 }
+    return AEDeterminePermissionToAutomateTarget(desc, 0x2A2A2A2A, 0x2A2A2A2A, false)
 }
 
 // MARK: - Shared helpers
@@ -248,14 +296,14 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: menu bar
 
-    /// The logo as a template image (`menubar.png` 18 px and `menubar@2x.png` 36 px in Contents/Resources, both 18 pt
+    /// The logo as a template image (`menubar.png` 18 px and `menubar@2x.png` 36 px in `resources/` next to the app, both 18 pt
     /// tall), so macOS tints it for light, dark and highlighted bars. Nil when the files are missing: the caller then
     /// falls back to a system symbol.
     private func menuBarIcon() -> NSImage? {
         let points = NSSize(width: 18, height: 18)
         let img = NSImage(size: points)
         for name in ["menubar", "menubar@2x"] {
-            guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
+            guard let url = resourceURL(name, "png"),
                   let data = try? Data(contentsOf: url),
                   let rep = NSBitmapImageRep(data: data) else { continue }
             rep.size = points
@@ -353,6 +401,19 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(line)
         }
         menu.addItem(.separator())
+        // permissions the app may be missing: each opens its System Settings pane
+        let perms = NSMenuItem(title: "Permissions", action: nil, keyEquivalent: "")
+        perms.isEnabled = false
+        menu.addItem(perms)
+        if config?.modules["switcher"]?.chrome == true {
+            let automation = NSMenuItem(title: "   Control Google Chrome (Automation)...", action: #selector(openAutomation), keyEquivalent: "")
+            automation.target = self
+            menu.addItem(automation)
+        }
+        let loginItems = NSMenuItem(title: "   Allow in the Background (Login Items)...", action: #selector(openLoginItems), keyEquivalent: "")
+        loginItems.target = self
+        menu.addItem(loginItems)
+        menu.addItem(.separator())
         let restart = NSMenuItem(title: "Restart pulpfixer", action: #selector(restart), keyEquivalent: "")
         restart.target = self
         menu.addItem(restart)
@@ -369,6 +430,9 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func runAction(_ sender: NSMenuItem) {
         (sender.representedObject as? ActionBox)?.action.run()
     }
+
+    @objc private func openAutomation() { openSettings(config, "automation") }
+    @objc private func openLoginItems() { openSettings(config, "loginItems") }
 
     /// launchd restarts a process that exits with an error (KeepAlive), which also reloads `service.json`.
     @objc private func restart() {

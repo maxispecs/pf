@@ -7,10 +7,15 @@ import { parseHotkey } from '@pulpfixer/kit/hotkey';
 import { serviceCommand } from '../src/commands/service.js';
 import { switcherCommand } from '../src/commands/switcher.js';
 import { legacyLeftovers, legacyPaths, LEGACY_LABEL, removeLegacy } from '../src/service/legacy.js';
-import { SERVICE_MODULES, modulesConfig } from '../src/service/modules.js';
+import { SERVICE_MODULES, SETTINGS_LINKS, SETTINGS_LINK_PREFIX, SWITCHER_UI, modulesConfig } from '../src/service/modules.js';
 import {
   LABEL,
   SERVICE_SCHEMA,
+  SIGN_REQUIREMENT,
+  binaryStamp,
+  dataStamp,
+  resourcesCurrent,
+  writeServiceResources,
   infoPlist,
   launchAgentPlist,
   legacyPlan,
@@ -22,7 +27,6 @@ import {
   writeServiceConfig,
   serviceSourceDir,
   serviceSources,
-  sourceStamp,
   uninstallService,
   updateService,
 } from '../src/service/install.js';
@@ -96,7 +100,9 @@ test('the menu bar icon ships as a 18 pt template image at 1x and 2x, and the ap
   assert.deepEqual(size('menubar.png'), [18, 18]);
   assert.deepEqual(size('menubar@2x.png'), [36, 36]);
   const core = fs.readFileSync(path.join(serviceSourceDir(), 'service.swift'), 'utf8');
-  assert.match(core, /forResource: name, withExtension: "png"/);
+  // read from resources/ next to the app (a new icon is a file copy, not a rebuild), the app's own Resources as the fallback
+  assert.match(core, /resourceURL\(name, "png"\)/);
+  assert.match(core, /appendingPathComponent\("resources"\)/);
   assert.match(core, /isTemplate = true/);
 });
 
@@ -109,6 +115,7 @@ test('servicePaths follow PF_HOME and PF_LAUNCH_AGENTS_DIR, and the app is calle
     assert.equal(LABEL, 'com.pulpfixer.service');
     assert.equal(p.app, '/pfhome/service/pulpfixer.app');
     assert.equal(p.binary, '/pfhome/service/pulpfixer.app/Contents/MacOS/pulpfixer');
+    assert.equal(p.resources, '/pfhome/service/resources');
     assert.equal(p.serviceJson, '/pfhome/service/service.json');
     assert.equal(p.updateCommand, '/pfhome/service/update.command');
     assert.equal(p.log, '/pfhome/service/service.log');
@@ -147,7 +154,35 @@ test('service.json is schema 2 and holds the modules with their options', () => 
   const hotkey = (cfg.modules.switcher as { hotkey: { modifiers: string[]; keyCode: number; text: string } }).hotkey;
   assert.equal(typeof hotkey.keyCode, 'number');
   assert.ok(hotkey.modifiers.length >= 1);
-  assert.equal(cfg.build, sourceStamp());
+  assert.equal(cfg.build, binaryStamp());
+  assert.equal(cfg.data, dataStamp());
+  assert.deepEqual(cfg.links, { ...SETTINGS_LINKS });
+});
+
+test('service.json carries the permission links and the panel limits, so changing them never rebuilds the app', () => {
+  for (const link of Object.values(SETTINGS_LINKS)) assert.ok(link.startsWith(SETTINGS_LINK_PREFIX), link);
+  const ui = (serviceConfig().modules.switcher as { ui: Record<string, number> }).ui;
+  assert.deepEqual(ui, { ...SWITCHER_UI });
+  // the Swift side only opens a System Settings link, and keeps the same defaults and clamps what it reads
+  const core = fs.readFileSync(path.join(serviceSourceDir(), 'service.swift'), 'utf8');
+  assert.match(core, /hasPrefix\(settingsLinkPrefix\)/);
+  assert.match(core, /settingsLinkPrefix = "x-apple\.systempreferences:"/);
+  const swift = fs.readFileSync(path.join(serviceSourceDir(), 'switcher.swift'), 'utf8');
+  assert.match(swift, /pick\(ui\?\.maxPinnedOnTop, 5, /);
+  assert.match(swift, /pick\(ui\?\.maxChromeTabs, 40, /);
+  assert.match(swift, /pick\(ui\?\.maxRows, 8, /);
+  assert.match(swift, /pick\(ui\?\.width, 580, /);
+});
+
+test('the panel links to the Automation pane when Chrome refuses, and Enter follows the link', () => {
+  const swift = fs.readFileSync(path.join(serviceSourceDir(), 'switcher.swift'), 'utf8');
+  assert.match(swift, /automationStatus/);
+  assert.match(swift, /chromeNotPermitted: OSStatus = -1743/);
+  assert.match(swift, /openSettings\(config, "automation"\)/);
+  assert.match(swift, /if shown\.isEmpty, let action = statusAction \{ action\.run\(\) \}/);
+  const core = fs.readFileSync(path.join(serviceSourceDir(), 'service.swift'), 'utf8');
+  assert.match(core, /AEDeterminePermissionToAutomateTarget/);
+  assert.match(core, /openSettings\(config, "loginItems"\)/);
 });
 
 test('a module is listed in the registry with its options (the hotkey as modifier names and a key code)', () => {
@@ -159,7 +194,7 @@ test('a module is listed in the registry with its options (the hotkey as modifie
   process.env.PF_HOME = tmp('modules-home');
   try {
     const mods = modulesConfig();
-    assert.deepEqual(mods.switcher, { hotkey: { modifiers: parsed.hotkey.modifiers, keyCode: parsed.hotkey.keyCode, text: 'option+space' } });
+    assert.deepEqual(mods.switcher, { hotkey: { modifiers: parsed.hotkey.modifiers, keyCode: parsed.hotkey.keyCode, text: 'option+space' }, ui: { ...SWITCHER_UI } });
     // another module is one more entry
     assert.deepEqual(modulesConfig([...SERVICE_MODULES, { id: 'x', summary: 'x', config: () => ({ a: 1 }) }]).x, { a: 1 });
   } finally {
@@ -224,24 +259,91 @@ test('the config step writes service.json and an executable update.command, and 
   });
 });
 
-test('sourceStamp covers every Swift file, the plists and the schema', () => {
-  const stamp = sourceStamp();
+test('binaryStamp covers every Swift file, the plists, the signing requirement and the schema, and nothing else', () => {
+  const stamp = binaryStamp();
   assert.match(stamp, /^[0-9a-f]{12}$/);
-  assert.equal(sourceStamp(), stamp);
+  assert.equal(binaryStamp(), stamp);
+  assert.match(SIGN_REQUIREMENT, /^designated => identifier "com\.pulpfixer\.service"$/);
   const copy = tmp('stamp');
   for (const f of [...serviceSources(), ...serviceResources()]) write(path.join(copy, path.basename(f)), fs.readFileSync(f));
-  assert.equal(sourceStamp(copy), stamp);
-  // an image counts too: a new icon rebuilds the app
+  assert.equal(binaryStamp(copy), stamp);
+  // an image or the font is data: a new icon must not compile the app again (a new binary makes macOS forget its permissions)
   write(path.join(copy, 'menubar.png'), 'other');
-  assert.notEqual(sourceStamp(copy), stamp);
+  write(path.join(copy, 'codicon.ttf'), 'other');
+  assert.equal(binaryStamp(copy), stamp);
   write(path.join(copy, 'menubar.png'), fs.readFileSync(path.join(serviceSourceDir(), 'menubar.png')));
-  // a change in any one file, or a new file, changes the stamp
+  write(path.join(copy, 'codicon.ttf'), fs.readFileSync(path.join(serviceSourceDir(), 'codicon.ttf')));
+  // a change in any one Swift file, or a new file, changes the stamp
   write(path.join(copy, 'switcher.swift'), fs.readFileSync(path.join(copy, 'switcher.swift'), 'utf8') + '\n// edit\n');
-  const changed = sourceStamp(copy);
+  const changed = binaryStamp(copy);
   assert.notEqual(changed, stamp);
   write(path.join(copy, 'extra.swift'), '// module\n');
-  assert.notEqual(sourceStamp(copy), changed);
-  assert.equal(sourceStamp(path.join(copy, 'missing')), '');
+  assert.notEqual(binaryStamp(copy), changed);
+  assert.equal(binaryStamp(path.join(copy, 'missing')), '');
+});
+
+test('dataStamp covers the images and the font only', () => {
+  const stamp = dataStamp();
+  assert.match(stamp, /^[0-9a-f]{12}$/);
+  const copy = tmp('datastamp');
+  for (const f of [...serviceSources(), ...serviceResources()]) write(path.join(copy, path.basename(f)), fs.readFileSync(f));
+  assert.equal(dataStamp(copy), stamp);
+  write(path.join(copy, 'switcher.swift'), '// not data\n');
+  assert.equal(dataStamp(copy), stamp);
+  write(path.join(copy, 'menubar.png'), 'other');
+  assert.notEqual(dataStamp(copy), stamp);
+  assert.equal(dataStamp(path.join(copy, 'missing')), '');
+});
+
+test('the resources go next to the app, not into it, and are checked byte for byte', async () => {
+  await withHome(async () => {
+    const p = servicePaths();
+    assert.equal(resourcesCurrent(p), false);
+    writeServiceResources(p);
+    assert.equal(resourcesCurrent(p), true);
+    assert.deepEqual(fs.readdirSync(p.resources), serviceResources().map((f) => path.basename(f)));
+    assert.equal(fs.statSync(path.join(p.resources, 'menubar.png')).mode & 0o777, 0o600);
+    assert.ok(!fs.existsSync(p.app));
+    // a damaged copy and a leftover are both noticed, and writing again puts it right
+    fs.writeFileSync(path.join(p.resources, 'menubar.png'), 'broken');
+    assert.equal(resourcesCurrent(p), false);
+    write(path.join(p.resources, 'old.png'), 'old');
+    writeServiceResources(p);
+    assert.equal(resourcesCurrent(p), true);
+    assert.ok(!fs.existsSync(path.join(p.resources, 'old.png')));
+  });
+});
+
+test('writeServiceConfig writes the resources too', { skip: process.platform !== 'darwin' }, async () => {
+  await withHome(async () => {
+    const p = servicePaths();
+    write(p.binary, 'binary');
+    writeServiceConfig(p);
+    assert.equal(resourcesCurrent(p), true);
+    assert.equal(JSON.parse(fs.readFileSync(p.serviceJson, 'utf8')).data, dataStamp());
+  });
+});
+
+test('pf update --check reports that a changed icon only needs a refresh, never a rebuild', { skip: process.platform !== 'darwin' }, async () => {
+  await withHome(async () => {
+    const p = servicePaths();
+    write(p.binary, 'binary');
+    write(p.launchAgent, launchAgentPlist(p.binary, p.log));
+    // the config of this pf, but without the resources copied yet: same binary stamp, so no rebuild
+    write(p.serviceJson, JSON.stringify(serviceConfig(), null, 2) + '\n');
+    const chunks: string[] = [];
+    const orig = process.stderr.write;
+    (process.stderr as { write: unknown }).write = (c: string) => (chunks.push(String(c)), true);
+    try {
+      assert.equal(await updateService({ check: true }), 0);
+    } finally {
+      (process.stderr as { write: unknown }).write = orig;
+    }
+    const text = chunks.join('');
+    assert.doesNotMatch(text, /ships a newer one/);
+    assert.equal(fs.readFileSync(p.binary, 'utf8'), 'binary');
+    assert.ok(!fs.existsSync(p.resources));
+  });
 });
 
 // ---- pf service ----
