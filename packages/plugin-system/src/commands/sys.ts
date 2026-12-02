@@ -129,7 +129,7 @@ export const sysCommand: Command = {
       }
       return applyPreset(target, { yes, dryRun });
     }
-    if (sub === 'update') return updateSuiteFeatures({ check: check, dryRun, offline, yes });
+    if (sub === 'update') return updateSuiteFeatures({ check, dryRun, offline });
     if (sub === 'capture') {
       const app = rest[0];
       if (!app) {
