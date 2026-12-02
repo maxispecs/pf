@@ -266,12 +266,13 @@
 		}
 		card.classList.remove('compact');
 		const info = card.querySelector('.info');
-		if (!info || !card.querySelector('.actions-inline')) {
-			return;
+		let compact = false;
+		if (info && card.querySelector('.actions-inline')) {
+			compact = info.clientWidth < wantedInfoWidth(card.querySelector('.name'));
+			card.classList.toggle('compact', compact);
 		}
-		if (info.clientWidth < wantedInfoWidth(card.querySelector('.name'))) {
-			card.classList.add('compact');
-		}
+		// The page too (the commit rows are outside the card): the compact view drops the line counts.
+		document.body.classList.toggle('compact', compact);
 	}
 
 	let fitFrame = 0;
