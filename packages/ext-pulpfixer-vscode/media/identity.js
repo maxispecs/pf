@@ -147,22 +147,28 @@
 		const info = h('div', 'info');
 		const name = h('div', 'name', state.name);
 		info.append(name);
-		// The line below the name: the version and, beside it, the files with uncommitted changes. The version is the
-		// main package's when the repo has one (the stack version then sits beside it in a badge), else the stack's.
+		// The line below the name: the version and, beside it, the files with uncommitted changes. The versions are
+		// the main packages' when the repo has any (the stack version then sits beside them in a badge, and with several
+		// mains each version carries its package name), else the stack's.
 		const hasChanges = typeof state.changes === 'number' && state.changes > 0;
-		const main = state.main && typeof state.main.version === 'string' && state.main.version ? state.main : null;
-		const headline = main ? main.version : state.version;
-		if (headline || hasChanges) {
+		const mains = (Array.isArray(state.mains) ? state.mains : []).filter(m => m && typeof m.label === 'string' && typeof m.version === 'string' && m.version);
+		if (mains.length || state.version || hasChanges) {
 			const meta = h('div', 'meta');
-			if (headline) {
-				const version = h('span', 'version', 'v' + headline);
-				version.title = main ? main.label + ' version ' + main.version : 'Stack version ' + state.version;
-				meta.append(version);
-				if (main && state.version) {
-					const badge = h('span', 'stack-badge', state.version);
-					badge.title = 'Stack version ' + state.version;
-					meta.append(badge);
+			if (mains.length) {
+				for (const main of mains) {
+					const version = h('span', 'version', (mains.length > 1 ? main.label + ' ' : '') + 'v' + main.version);
+					version.title = main.label + ' version ' + main.version;
+					meta.append(version);
 				}
+			} else if (state.version) {
+				const version = h('span', 'version', 'v' + state.version);
+				version.title = 'Stack version ' + state.version;
+				meta.append(version);
+			}
+			if (mains.length && state.version) {
+				const badge = h('span', 'stack-badge', state.version);
+				badge.title = 'Stack version ' + state.version;
+				meta.append(badge);
 			}
 			if (hasChanges) {
 				const label = state.changes + (state.changes === 1 ? ' uncommitted file' : ' uncommitted files') + linesText(state.changeLines) + ' - click to commit them';

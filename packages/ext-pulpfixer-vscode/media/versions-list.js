@@ -33,7 +33,7 @@
 	const LEVELS = {
 		regular: { icon: 'star-half', name: 'featured', hint: 'listed first in its category' },
 		promoted: { icon: 'star-full', name: 'promoted', hint: 'listed under the stack' },
-		main: { icon: 'verified-filled', name: 'main', hint: 'on top of the list, its version leads the card' },
+		main: { icon: 'verified-filled', name: 'main', hint: 'on top of the list, its version leads the card (any number of packages can be main)' },
 	};
 
 	/** The row's feature level when it is one of the three (the page never trusts a saved value), else undefined. */

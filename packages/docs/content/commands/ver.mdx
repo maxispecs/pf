@@ -14,7 +14,7 @@ pf ver bump packages/pulpfixer minor
 pf ver bump packages/kit packages/pulpfixer minor   # several targets, the stack minor rises once
 pf ver feature packages/kit    # feature a package: first inside its category, in bold in the editor
 pf ver feature --level promoted packages/kit   # promoted: in the block under the stack
-pf ver feature --level main packages/pulpfixer # main: on top of the list (one only)
+pf ver feature --level main packages/pulpfixer # main: on top of the list (any number of packages)
 pf ver category core --color '#4aa3ff'   # create a category (the color is optional)
 pf ver categorize core kit aws           # put packages in it
 pf ver init                    # create versions.json, or add newly found packages
@@ -43,7 +43,7 @@ A repo with many packages can group them. A **category** is a name with an optio
 | `pf ver categorize <category> <package>...` | Put packages in a category |
 | `pf ver categorize --none <package>...` | Take packages out of their category |
 
-Categories change no version. `pf ver` lists the main package, the stack, the promoted packages (whatever their category), then one group per category in the `categories` order (its regular featured packages first), then the packages with none. The list gets a CATEGORY column and a package's name takes its category color; the interactive list has a header per group, and the [pulpfixer extension](/plugins/pulpfixer-vscode#versions)'s Versions view tints each group with its color. `list --json` has `category` on each package and a `categories` array. Needs CLI revision 9 or newer.
+Categories change no version. `pf ver` lists the main packages, the stack, the promoted packages (whatever their category), then one group per category in the `categories` order (its regular featured packages first), then the packages with none. The list gets a CATEGORY column and a package's name takes its category color; the interactive list has a header per group, and the [pulpfixer extension](/plugins/pulpfixer-vscode#versions)'s Versions view tints each group with its color. `list --json` has `category` on each package and a `categories` array. Needs CLI revision 9 or newer.
 
 **Cellars project tabs.** A node package's category also travels with its publish: `pf ver sync` (and every bump) writes the keyword `cellars:category=<name>` first in the package's `keywords` and removes it when the package has no category (or one `versions.json` does not define). Other keywords stay as they are, and `categorize` alone writes no manifest, so run `pf ver sync` before publishing. The [cellars](https://cellars.staging.pangenea.com/) registry turns each category found among a project's packages into a tab on the project page, after its own sections. Only the name travels, not the order or the color. Needs CLI revision 11 or newer.
 
@@ -55,9 +55,9 @@ A big repo gets a long list, so `pf ver feature` marks the packages that matter,
 |-------|-------------|------|
 | `regular` | first inside its own category group | `☆` |
 | `promoted` | in a block right under the stack row | `★` |
-| `main` | on top of the list, above the stack row (only one: a new main makes the old one promoted) | `◆` |
+| `main` | on top of the list, above the stack row (any number of packages, sorted by path) | `◆` |
 
-`pf ver unfeature <package>...` takes packages out of every level. `list --json` has `featured` (true for any level) and `level` on each package, and a top-level `main`. The main package's version is also what the [pulpfixer extension](/plugins/pulpfixer-vscode#versions)'s Repo Identity card leads with, with the stack version in a badge beside it. A top-level `featured` array from an older CLI (revision 9 or older) is read as promoted and dropped the next time the file is written. Needs CLI revision 10 or newer.
+`pf ver unfeature <package>...` takes packages out of every level. `list --json` has `featured` (true for any level) and `level` on each package, a top-level `main` (the first main's path) and `mains` (all of them). The main packages' versions are also what the [pulpfixer extension](/plugins/pulpfixer-vscode#versions)'s Repo Identity card leads with (with several, each version carries its package name), with the stack version in a badge beside them. A top-level `featured` array from an older CLI (revision 9 or older) is read as promoted and dropped the next time the file is written. Needs CLI revision 10 or newer (several mains and `mains`: revision 12).
 
 ## Rules of thumb
 

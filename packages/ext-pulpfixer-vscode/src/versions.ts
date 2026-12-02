@@ -30,7 +30,7 @@ interface Entry {
 /**
  * How prominent a package is (the `featured` key of its entry, the ver CLI's `feature --level`): `regular` lists it
  * first inside its own category group, `promoted` in the block under the stack row, `main` on top of the list
- * (one package at most; it is also the version the Repo Identity card shows first).
+ * (any number of packages; their versions are also what the Repo Identity card shows first).
  */
 export type FeatureLevel = 'regular' | 'promoted' | 'main';
 export const FEATURE_LEVELS: readonly FeatureLevel[] = ['regular', 'promoted', 'main'];
@@ -47,7 +47,7 @@ export interface VersionsFile {
 	/**
 	 * The feature level of each featured package (its `featured` key). A top-level `featured` array from before the
 	 * levels counts as `promoted` for its packages (and is migrated into the entries, so the next write drops the
-	 * array). A second `main` is read as `promoted`: the CLI refuses such a file, the pane only shows it.
+	 * array). Any number of packages can be `main`.
 	 */
 	featured: Record<string, FeatureLevel>;
 	/** The `categories` object (the ver CLI's `category`) in file order. A malformed one (or a bad color) is dropped, not an error. */
@@ -128,12 +128,10 @@ export function parseVersionsFile(text: string | null): VersionsFile | undefined
 		}
 	}
 	const featured: Record<string, FeatureLevel> = {};
-	let hasMain = false;
 	for (const path of Object.keys(packages).sort((a, b) => a.localeCompare(b))) {
 		const level = packages[path].featured;
 		if (isFeatureLevel(level)) {
-			featured[path] = level === 'main' && hasMain ? 'promoted' : level;
-			hasMain ||= level === 'main';
+			featured[path] = level;
 		}
 	}
 	return {
@@ -145,19 +143,20 @@ export function parseVersionsFile(text: string | null): VersionsFile | undefined
 	};
 }
 
-/** The main package (the one at the `main` level): its short name and version, what the Repo Identity card leads with. */
+/** A main package (one at the `main` level): its short name and version, what the Repo Identity card leads with. */
 export interface MainPackage {
 	label: string;
 	version: string;
 }
 
-/** The main package of the file, or undefined when no package has the `main` level. */
-export function mainPackage(file: VersionsFile | undefined): MainPackage | undefined {
-	const path = file && Object.keys(file.featured).find(p => file.featured[p] === 'main');
-	if (!file || !path) {
-		return undefined;
+/** Every main package of the file (by path), or an empty list when no package has the `main` level. */
+export function mainPackages(file: VersionsFile | undefined): MainPackage[] {
+	if (!file) {
+		return [];
 	}
-	return { label: shortLabels([path]).get(path) ?? path, version: file.packages[path].version };
+	const paths = Object.keys(file.featured).filter(p => file.featured[p] === 'main');
+	const labels = shortLabels(paths);
+	return paths.map(path => ({ label: labels.get(path) ?? path, version: file.packages[path].version }));
 }
 
 /** `major.minor` after a bump: major gives `X+1.0`, minor gives `X.Y+1`. */
@@ -280,8 +279,8 @@ export type FeaturePlan = { ok: true; text: string; changed: boolean } | { ok: f
 
 /**
  * The new file text after giving a package a feature level (`null` takes it out), like the CLI's `feature --level` /
- * `unfeature`: the level is the `featured` key of the package's entry. Making a package `main` makes the previous
- * main `promoted` (there is one). No version changes. The stack cannot be featured.
+ * `unfeature`: the level is the `featured` key of the package's entry. Any number of packages can be `main`.
+ * No version changes. The stack cannot be featured.
  */
 export function planFeature(text: string | null, target: unknown, level: unknown): FeaturePlan {
 	const file = parseVersionsFile(text);
@@ -299,17 +298,10 @@ export function planFeature(text: string | null, target: unknown, level: unknown
 		return { ok: false, reason: 'the top-level "featured" key of versions.json is not a list of package paths (fix it with the ver CLI)' };
 	}
 	const before = file.featured[target] ?? null;
-	// A second main in the file reads as promoted: compare with what the entry says, so a stray value gets fixed too.
+	// Compare with what the entry says, so a stray value gets fixed too.
 	const written = isFeatureLevel(file.packages[target].featured) ? file.packages[target].featured : null;
 	if (before === level && written === level) {
 		return { ok: true, text: text as string, changed: false };
-	}
-	if (level === 'main') {
-		for (const [path, other] of Object.entries(file.packages)) {
-			if (path !== target && other.featured === 'main') {
-				other.featured = 'promoted';
-			}
-		}
 	}
 	if (level === null) {
 		delete file.packages[target].featured;

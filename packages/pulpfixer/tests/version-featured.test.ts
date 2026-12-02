@@ -50,13 +50,26 @@ test('feature sets a level on the package and unfeature clears it', () => {
   assert.match(ver(root, 'unfeature', 'kit').out, /not featured/);
 });
 
-test('a new main demotes the old one to promoted, and only one main is allowed', () => {
+test('several packages can be main: a new main leaves the others alone', () => {
   const root = repo({}, { api: { featured: 'main' } });
   const r = ver(root, 'feature', '--level', 'main', 'web');
   assert.equal(r.code, 0);
   assert.equal(read(root).packages['packages/web'].featured, 'main');
-  assert.equal(read(root).packages['packages/api'].featured, 'promoted');
-  assert.equal(ver(root, 'feature', '--level', 'main', 'kit', 'zed').code, 1);
+  assert.equal(read(root).packages['packages/api'].featured, 'main');
+  assert.equal(ver(root, 'feature', '--level', 'main', 'kit', 'zed').code, 0);
+  for (const name of ['api', 'kit', 'web', 'zed']) assert.equal(read(root).packages[`packages/${name}`].featured, 'main');
+  const json = listed(root);
+  assert.deepEqual(json.mains, ['packages/api', 'packages/kit', 'packages/web', 'packages/zed']);
+  assert.equal(json.main, 'packages/api');
+  // With nothing else featured, every main leads and the stack row follows them.
+  assert.deepEqual(paths(root), ['api', 'kit', 'web', 'zed']);
+  const out = ver(root, 'list').out;
+  const rows = out.split('\n').filter((l) => /(◆|^)\s*(stack|packages\/)/.test(l) && !/bump/.test(l));
+  assert.match(rows[3]!, /◆ packages\/zed/);
+  assert.match(rows[4]!, /stack/);
+  const commands = out.split('Bump commands')[1]!.split('\n').filter((l) => / bump (packages\/\w+|stack) minor/.test(l));
+  assert.match(commands[3]!, /packages\/zed/);
+  assert.match(commands[4]!, /stack/);
 });
 
 test('refuses a bad level, --level on unfeature, the stack, and a dry run writes nothing', () => {
@@ -74,7 +87,7 @@ test('refuses a bad level, --level on unfeature, the stack, and a dry run writes
   assert.equal(ver(root, 'feature', '--level', 'main', 'kit', '--dry-run').code, 0);
   assert.equal(fs.readFileSync(path.join(root, 'versions.json'), 'utf8'), before);
   assert.equal(ver(repo({}, { kit: { featured: 'huge' } }), 'list').code, 1);
-  assert.equal(ver(repo({}, { kit: { featured: 'main' }, web: { featured: 'main' } }), 'list').code, 1);
+  assert.equal(ver(repo({}, { kit: { featured: 'main' }, web: { featured: 'main' } }), 'list').code, 0);
 });
 
 test('order: main, promoted, then each category with its regular packages first', () => {

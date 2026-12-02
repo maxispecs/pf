@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 // Revision of this CLI, bumped whenever it changes. `--cli-version` prints it so the /ver skill
 // can tell whether a repo's copy is older than the skill's. Copies without it count as 0.
-const CLI_VERSION = 11;
+const CLI_VERSION = 12;
 const MANIFEST = 'versions.json';
 // Events a repo can hook into through the "hooks" key of versions.json.
 const HOOK_EVENTS = ['postSync', 'preCommit'];
@@ -47,7 +47,7 @@ Commands:
                           Feature packages at a level (default regular):
                             regular   first inside its own category group
                             promoted  in the block right after the stack row
-                            main      on top of the list (only one; the old main becomes promoted)
+                            main      on top of the list, above the stack row (any number of packages)
                           Stored as "featured" on each package of versions.json.
                           Does not change any version.
   unfeature <target> [<target> ...]
@@ -758,8 +758,8 @@ function loadCategories(manifest) {
 
 const FEATURE_LEVELS = ['regular', 'promoted', 'main'];
 
-// Validates the featured levels: each package's optional "featured" is one of FEATURE_LEVELS, and at most
-// one package is "main". A legacy top-level "featured" array (an ordered list of paths, from before the
+// Validates the featured levels: each package's optional "featured" is one of FEATURE_LEVELS (any number
+// of packages can be "main"). A legacy top-level "featured" array (an ordered list of paths, from before the
 // levels) is migrated in memory: its packages become "promoted" (an explicit level wins) and the key is
 // dropped, so the next write stores the levels on the packages. Returns the level of each package.
 function loadFeatured(manifest) {
@@ -782,18 +782,14 @@ function loadFeatured(manifest) {
     }
     levels.set(rel, pkg.featured);
   }
-  const mains = [...levels].filter(([, level]) => level === 'main').map(([rel]) => rel);
-  if (mains.length > 1) {
-    throw new CliError(`Invalid ${MANIFEST}: only one package can be "main" (found ${mains.join(', ')})`);
-  }
   return levels;
 }
 
-// Packages as [rel, pkg, level, category]: the main package first, then the promoted ones (sorted), then
+// Packages as [rel, pkg, level, category]: the main packages first (sorted), then the promoted ones (sorted), then
 // one group per category in the "categories" order (a group lists its regular featured packages first, then
 // the others, each sorted), then the packages with no (or an undefined) category. `level` is "main",
 // "promoted", "regular" or null; `category` is the defined category's name or null. The stack row goes
-// between the main package and the rest (the callers place it).
+// between the main packages and the rest (the callers place it).
 function orderedPackages(manifest) {
   const known = new Set(loadCategories(manifest).map((x) => x.name));
   const categoryOf = (pkg) => (known.has(pkg.category) ? pkg.category : null);
@@ -988,7 +984,9 @@ function cmdList(root, flags) {
         since: manifest.stack.since ?? null,
         commands: { minor: cmd('stack', 'minor'), major: cmd('stack', 'major') },
       },
+      // `main` is the first main package (kept for older readers), `mains` lists them all.
       main: packages.find((p) => p.level === 'main')?.path ?? null,
+      mains: packages.filter((p) => p.level === 'main').map((p) => p.path),
       categories,
       packages,
       warnings,
@@ -1015,7 +1013,7 @@ function cmdList(root, flags) {
     cell(p.type, colorType(p.type)), cell(p.version, c.bold),
     sinceCell(p.since), cell(p.name ?? '-', c.dim),
   ], p);
-  // The main package sits on top, above the stack row.
+  // The main packages sit on top, above the stack row.
   const rows = [
     header(anyCategories ? ['TARGET', 'TYPE', 'VERSION', 'SINCE', 'NAME', 'CATEGORY'] : ['TARGET', 'TYPE', 'VERSION', 'SINCE', 'NAME']),
     ...packages.filter((p) => p.level === 'main').map(packageRow),
@@ -1136,7 +1134,7 @@ function cmdBump(root, positional, flags) {
 }
 
 // Features packages at a level (--level, default regular) or takes them out of the levels. Only each
-// package's "featured" key changes (and the previous main's, which becomes promoted): no version,
+// package's "featured" key changes: no version,
 // since, stack bump, native sync or hook is involved.
 function cmdFeature(root, positional, flags, on) {
   const verb = on ? 'feature' : 'unfeature';
@@ -1153,21 +1151,11 @@ function cmdFeature(root, positional, flags, on) {
     if (!rel) throw new CliError(`The stack cannot be ${verb}d: only packages can.`);
     if (!rels.includes(rel)) rels.push(rel);
   }
-  if (on && level === 'main' && rels.length > 1) throw new CliError('Only one package can be main.');
   const rows = [];
   const name = (l) => (l === 'regular' ? 'featured' : l);
   for (const rel of rels) {
     const pkg = manifest.packages[rel];
     const before = pkg.featured ?? null;
-    if (on && level === 'main') {
-      // One main: the previous one stays featured, one level down.
-      for (const [other, otherPkg] of Object.entries(manifest.packages)) {
-        if (other !== rel && otherPkg.featured === 'main') {
-          otherPkg.featured = 'promoted';
-          rows.push([cell(other, c.cyan), cell('main -> promoted', c.green)]);
-        }
-      }
-    }
     const next = on ? level : null;
     if (next) pkg.featured = next;
     else delete pkg.featured;
@@ -1472,7 +1460,7 @@ function buildInteractiveView(root, flags, status, columns, hover, stackMinorDon
     target: rel, level, category, type: pkg.type, version: pkg.version, since: pkg.since ?? '-',
     name: readNative(root, rel, pkg.type).name ?? '-',
   }));
-  // The main package sits on top, above the stack row.
+  // The main packages sit on top, above the stack row.
   const rows = [
     ...packageRows.filter((r) => r.level === 'main'),
     { target: 'stack', level: null, type: 'stack', version: manifest.stack.version, since: manifest.stack.since ?? '-', name: stackName(root) },

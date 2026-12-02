@@ -10,7 +10,7 @@ import {
 	parseVersionsState,
 	pendingChanges,
 	planBump,
-	mainPackage,
+	mainPackages,
 	planFeature,
 	previewBump,
 	shortLabels,
@@ -177,9 +177,9 @@ test('feature levels order the rows: main, stack, promoted, then each category w
 		['aws', undefined],
 		['db', undefined],
 	]);
-	assert.deepEqual(mainPackage(file), { label: 'zed', version: '3.1' });
-	assert.equal(mainPackage(parseVersionsFile(FILE)), undefined);
-	assert.equal(mainPackage(undefined), undefined);
+	assert.deepEqual(mainPackages(file), [{ label: 'zed', version: '3.1' }]);
+	assert.deepEqual(mainPackages(parseVersionsFile(FILE)), []);
+	assert.deepEqual(mainPackages(undefined), []);
 	// Without categories the regular packages still come first among the rest.
 	const plain = parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"a":{"version":"1.0"},"b":{"version":"1.0","featured":"regular"}}}')!;
 	assert.deepEqual(versionsState(plain, { stackDone: false, canBump: true }).rows.map(r => r.label), ['stack', 'b', 'a']);
@@ -209,9 +209,11 @@ test('a legacy featured array is read as promoted and a write drops it; odd valu
 	assert.deepEqual(parseVersionsFile('{"stack":{"version":"1.0"},"featured":"kit"}')?.featured, {});
 	assert.deepEqual(parseVersionsFile('{"stack":{"version":"1.0"},"featured":[1]}')?.featured, {});
 	assert.deepEqual(parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"a":{"version":"1.0","featured":"huge"}}}')?.featured, {});
-	// A second main (the CLI refuses it) reads as promoted.
-	const two = parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"a":{"version":"1.0","featured":"main"},"b":{"version":"1.0","featured":"main"}}}')!;
-	assert.deepEqual(two.featured, { a: 'main', b: 'promoted' });
+	// Several mains are allowed: all of them lead the list and the card.
+	const two = parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"a":{"version":"1.0","featured":"main"},"b":{"version":"2.0","featured":"main"},"c":{"version":"1.0"}}}')!;
+	assert.deepEqual(two.featured, { a: 'main', b: 'main' });
+	assert.deepEqual(mainPackages(two), [{ label: 'a', version: '1.0' }, { label: 'b', version: '2.0' }]);
+	assert.deepEqual(versionsState(two, { stackDone: false, canBump: true }).rows.map(r => [r.label, r.level]), [['a', 'main'], ['b', 'main'], ['stack', undefined], ['c', undefined]]);
 });
 
 test('categories group the rows in file order, with the promoted block still first', () => {
@@ -391,7 +393,7 @@ test('planFeature sets, changes and clears the level on the entry, like the CLI'
 	assert.equal(planFeature(doc(), 'packages/a', null).ok && (planFeature(doc(), 'packages/a', null) as { changed: boolean }).changed, false);
 });
 
-test('planFeature: a new main demotes the old one to promoted', () => {
+test('planFeature: a new main leaves the other mains alone', () => {
 	const text = JSON.stringify({
 		stack: { version: '1.0' },
 		packages: {
@@ -402,7 +404,7 @@ test('planFeature: a new main demotes the old one to promoted', () => {
 	const plan = planFeature(text, 'packages/b', 'main');
 	const next = plan.ok ? JSON.parse(plan.text) : {};
 	assert.equal(next.packages['packages/b'].featured, 'main');
-	assert.equal(next.packages['packages/a'].featured, 'promoted');
+	assert.equal(next.packages['packages/a'].featured, 'main');
 	assert.equal(planFeature(plan.ok ? plan.text : '', 'packages/b', 'main').ok && (planFeature(plan.ok ? plan.text : '', 'packages/b', 'main') as { changed: boolean }).changed, false);
 });
 

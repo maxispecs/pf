@@ -43,10 +43,10 @@ export interface CardSnapshot {
 	/** The repo's stack version (`versions.json`), shown small beside the name; empty when the repo has none. */
 	version: string;
 	/**
-	 * The main package (`versions.json`, the `main` feature level), or null. With one, the card leads with its
-	 * version and shows the stack version (`version`) in a badge beside it.
+	 * The main packages (`versions.json`, the `main` feature level), possibly none. With any, the card leads with
+	 * their versions and shows the stack version (`version`) in a badge beside them.
 	 */
-	main: MainPackage | null;
+	mains: MainPackage[];
 	/** Files with uncommitted changes (`git status`), shown beside the version; null when unknown (no git, no repo). */
 	changes: number | null;
 	/** Lines added and removed across those files (tracked changes against HEAD, plus the lines of new files); null when unknown. */
@@ -67,7 +67,7 @@ export interface CardSnapshot {
 export interface FreshCard {
 	name: string;
 	version: string;
-	main: MainPackage | null;
+	mains: MainPackage[];
 	changes: number | null | undefined;
 	/** Loaded together with `changes`; left out where the count is. */
 	changeLines?: LineStats | null;
@@ -87,7 +87,7 @@ export function composeSnapshot(fresh: FreshCard, cached: CardSnapshot | undefin
 	return {
 		name: fresh.name,
 		version: fresh.version,
-		main: fresh.main,
+		mains: fresh.mains,
 		changes: fresh.changes !== undefined ? fresh.changes : cached?.changes ?? null,
 		changeLines: fresh.changes !== undefined ? fresh.changeLines ?? null : cached?.changeLines ?? null,
 		color: fresh.color,
@@ -98,6 +98,18 @@ export function composeSnapshot(fresh: FreshCard, cached: CardSnapshot | undefin
 		actions: fresh.actions ?? cached?.actions ?? NO_ACTIONS,
 		versions: fresh.versions ?? cached?.versions ?? NO_VERSIONS,
 	};
+}
+
+/** The well-formed entries of a list of main packages (a label and a version, both text). */
+function parseMains(raw: unknown[]): MainPackage[] {
+	const out: MainPackage[] = [];
+	for (const item of raw) {
+		const m = item as Partial<MainPackage> | null;
+		if (m && typeof m.label === 'string' && m.label && typeof m.version === 'string' && m.version) {
+			out.push({ label: m.label, version: m.version });
+		}
+	}
+	return out;
 }
 
 /** Accepts only a well-formed snapshot (workspaceState may hold one written by an older version). */
@@ -117,12 +129,13 @@ export function parseSnapshot(raw: unknown): CardSnapshot | undefined {
 	const version = typeof s.version === 'string' ? s.version : '';
 	const changes = typeof s.changes === 'number' && Number.isInteger(s.changes) && s.changes >= 0 ? s.changes : null;
 	const commits = Array.isArray(s.commits) ? s.commits : [];
-	// A snapshot from before the main package existed has none.
-	const main = s.main && typeof s.main.label === 'string' && s.main.label && typeof s.main.version === 'string' && s.main.version ? { label: s.main.label, version: s.main.version } : null;
+	// A snapshot from before the main packages existed has none; one from before there could be several has `main`.
+	const old = s as { main?: unknown; mains?: unknown };
+	const mains = parseMains(Array.isArray(old.mains) ? old.mains : old.main ? [old.main] : []);
 	const changeLines = parseLineStats(s.changeLines);
 	// A snapshot from before the icon existed has none.
 	const icon = normalizeIcon(s.icon);
-	return { name: s.name, version, main, changes, changeLines, color: s.color, logo, icon, agents: s.agents, commits, actions: s.actions, versions: parseVersionsState(s.versions) };
+	return { name: s.name, version, mains, changes, changeLines, color: s.color, logo, icon, agents: s.agents, commits, actions: s.actions, versions: parseVersionsState(s.versions) };
 }
 
 /** Escapes a value for a double-quoted HTML attribute. */

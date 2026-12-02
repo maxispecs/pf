@@ -40,8 +40,8 @@ customization keys are left alone.
   reorder and remove them, and pick each package's category; the same edits as the tag buttons of the Versions
   list, written to `versions.json`, the rest lands in the repo's `pulpfixer.json`).
 - **Version**: the Repo Identity card shows the repo's stack version (from `versions.json`, as kept by
-  `pnpm ver`) on the line below the name; a repo without that file shows none. When a package is featured as **main**
-  (`pf ver feature --level main <package>`), the card shows that package's version instead and the stack version in a
+  `pnpm ver`) on the line below the name; a repo without that file shows none. When packages are featured as **main**
+  (`pf ver feature --level main <package>...`), the card shows their versions instead (several: each with its package name) and the stack version in a
   badge beside it. Beside it the card shows how many files
   have uncommitted changes (`git status`, untracked files included), hidden at zero or outside a git repo, followed by
   the lines they add and remove (`+120 −14`: tracked files against `HEAD`, staged and unstaged together, plus the lines
@@ -49,7 +49,7 @@ customization keys are left alone.
   `+added −removed` pair (`git log --numstat`; a merge commit shows none). The number is a link: it asks for a commit message, then
   stages everything (`git add -A`) and commits (hooks run; nothing is pushed). Only in a trusted workspace.
 - **Versions**: in a repo with a `versions.json`, Source Control lists the stack and every package with its version and
-  two `[+]` buttons, like `pf v` (featured packages, the `featured` level the CLI's `feature --level` writes on each package, have bold names: the main one (at most one) is on top of the list, the promoted ones come under the stack, a regular featured one is first inside its category; the star at the left of a package row, one shape per level, opens a picker for its level and edits that key; when `versions.json` has `categories` (the CLI's `category` / `categorize`), the rest are grouped by category under a small header each, in the order of the `categories` object, and a category's `color` tints its rows; the tag at the right of a package row picks its category, and the tag button in the view toolbar (the card's Versions title in card mode, or *pulpfixer: Manage Version Categories...*) adds, recolors, renames, reorders and removes categories, writing the same `categories` / `category` keys as the CLI's `category` / `categorize`) (the one before the version bumps major, the one after it minor; hover shows the
+  two `[+]` buttons, like `pf v` (featured packages, the `featured` level the CLI's `feature --level` writes on each package, have bold names: the main ones (any number) are on top of the list, the promoted ones come under the stack, a regular featured one is first inside its category; the star at the left of a package row, one shape per level, opens a picker for its level and edits that key; when `versions.json` has `categories` (the CLI's `category` / `categorize`), the rest are grouped by category under a small header each, in the order of the `categories` object, and a category's `color` tints its rows; the tag at the right of a package row picks its category, and the tag button in the view toolbar (the card's Versions title in card mode, or *pulpfixer: Manage Version Categories...*) adds, recolors, renames, reorders and removes categories, writing the same `categories` / `category` keys as the CLI's `category` / `categorize`) (the one before the version bumps major, the one after it minor; hover shows the
   result). A package bump also raises the stack minor, but only once until the next commit (the stack counts as
   already bumped when its version differs from `HEAD:versions.json`, so a bump made in a terminal counts too; a click
   on the stack itself always bumps it). A click edits `versions.json` (same format as the `ver` CLI) and runs

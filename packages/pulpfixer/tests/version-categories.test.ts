@@ -144,7 +144,7 @@ test('a bump keeps categories and the package category', () => {
   assert.equal(ver(root, 'feature', 'aws').code, 0);
   assert.deepEqual(Object.keys(read(root)), ['stack', 'categories', 'packages']);
   assert.equal(read(root).packages['packages/aws'].featured, 'regular');
-  assert.equal(ver(root, '--cli-version').out.trim(), '11');
+  assert.equal(ver(root, '--cli-version').out.trim(), '12');
 });
 
 test('the colors in list follow the terminal: 24-bit when it says so, plain without color', () => {

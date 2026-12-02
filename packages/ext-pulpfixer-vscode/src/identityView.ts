@@ -10,7 +10,7 @@ import { isPfRepo } from './store.ts';
 import { VERSIONS_FILE, parseStackVersion } from './stackVersion.ts';
 import { manageCategories, pickCategory } from './categoriesUi.ts';
 import { pickFeatureLevel } from './featuredUi.ts';
-import { MainPackage, NO_VERSIONS, VersionsState, mainPackage, parseVersionsFile } from './versions.ts';
+import { MainPackage, NO_VERSIONS, VersionsState, mainPackages, parseVersionsFile } from './versions.ts';
 import { VersionsService, hasVersionsFile } from './versionsService.ts';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
@@ -83,16 +83,16 @@ function stackVersion(): string {
 	}
 }
 
-/** The main package from the repo's versions.json (read fresh, like the stack version); null without one. */
-function mainVersion(): MainPackage | null {
+/** The main packages from the repo's versions.json (read fresh, like the stack version); none without any. */
+function mainVersions(): MainPackage[] {
 	const folder = primaryFolder();
 	if (folder?.uri.scheme !== 'file') {
-		return null;
+		return [];
 	}
 	try {
-		return mainPackage(parseVersionsFile(fs.readFileSync(path.join(folder.uri.fsPath, VERSIONS_FILE), 'utf8'))) ?? null;
+		return mainPackages(parseVersionsFile(fs.readFileSync(path.join(folder.uri.fsPath, VERSIONS_FILE), 'utf8')));
 	} catch {
-		return null;
+		return [];
 	}
 }
 
@@ -399,7 +399,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 			{
 				name: repoName(),
 				version: stackVersion(),
-				main: mainVersion(),
+				mains: mainVersions(),
 				changes,
 				changeLines,
 				color: config.enabled && /^#[0-9a-f]{6}$/i.test(config.color) ? config.color : '',
