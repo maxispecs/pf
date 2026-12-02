@@ -15,6 +15,7 @@ import {
 	previewBump,
 	shortLabels,
 	stackBumpedSinceHead,
+	targetPath,
 	versionFileCandidates,
 	versionsState,
 } from '../src/versions.ts';
@@ -114,6 +115,19 @@ test('isTarget accepts only the stack and own package keys', () => {
 	assert.equal(isTarget(file, 'stack'), true);
 	assert.equal(isTarget(file, 'packages/kit'), true);
 	assert.equal(isTarget(file, 'constructor'), false);
+});
+
+test('targetPath gives the folder a name click shows, never one outside the repo', () => {
+	const file = parseVersionsFile(FILE)!;
+	assert.equal(targetPath(file, 'packages/kit'), 'packages/kit');
+	assert.equal(targetPath(file, 'stack'), 'versions.json');
+	assert.equal(targetPath(file, 'packages/none'), undefined);
+	assert.equal(targetPath(file, 5), undefined);
+	const odd = parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"./":{"version":"1.0"},"../out":{"version":"1.0"},"/etc":{"version":"1.0"},"apps//web/":{"version":"1.0"}}}')!;
+	assert.equal(targetPath(odd, './'), '');
+	assert.equal(targetPath(odd, '../out'), undefined);
+	assert.equal(targetPath(odd, '/etc'), undefined);
+	assert.equal(targetPath(odd, 'apps//web/'), 'apps/web');
 });
 
 test('stackBumpedSinceHead compares the stack with HEAD', () => {

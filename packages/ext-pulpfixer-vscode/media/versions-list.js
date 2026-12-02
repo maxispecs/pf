@@ -165,7 +165,19 @@
 			// Left-aligned and cut from the left (see .ver-name): the end of a path is the name that matters.
 			const name = h('span', 'ver-name');
 			name.append(h('bdi', undefined, row.label));
-			name.title = row.target + (kind ? ' (' + LEVELS[kind].name + ')' : '') + (row.category ? ' (' + row.category + ')' : '') + (row.since ? ' (since ' + row.since + ')' : '');
+			name.title = row.target + (kind ? ' (' + LEVELS[kind].name + ')' : '') + (row.category ? ' (' + row.category + ')' : '') + (row.since ? ' (since ' + row.since + ')' : '')
+				+ ' - click to show ' + (row.target === 'stack' ? 'versions.json' : 'the folder') + ' in Files';
+			// A click shows the package in the Files view; only the target leaves the page, the extension finds the folder.
+			name.classList.add('ver-name-link');
+			name.setAttribute('role', 'button');
+			name.tabIndex = 0;
+			name.addEventListener('click', () => post({ type: 'reveal', target: row.target }));
+			name.addEventListener('keydown', event => {
+				if (event.key === 'Enter' || event.key === ' ') {
+					event.preventDefault();
+					post({ type: 'reveal', target: row.target });
+				}
+			});
 			const control = h('span', 'ver-control');
 			control.append(plus(row, 'major', v.canBump, post), h('span', 'ver-version', row.version), plus(row, 'minor', v.canBump, post));
 			// The stack cannot be featured: an empty slot keeps the rows lined up.

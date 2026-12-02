@@ -12,10 +12,11 @@
 // Active list before anything is typed, and a search finds any note of those vaults by name, so it can be pinned (Cmd+P).
 //
 // Type to filter (the search covers all categories), up/down arrows and Enter to switch, Esc or a click elsewhere to
-// close, Cmd+1...9 to jump, Cmd+P on a note or a Chrome tab to pin or unpin it.
+// close, Cmd+1...9 to jump, Cmd+P on a note or a Chrome tab to pin or unpin it, Delete (nothing typed) or Cmd+Delete on
+// an open window in Active to close that Cursor window (`pf switcher close <folder>`: the pulpfixer extension in that window closes it).
 // No logic about repos or vaults lives here: pf gathers the data and keeps the order. The only commands this
 // module runs are `pf switcher list --json`, `pf switcher notes --json`, `pf switcher notes find --json <text>`, `cursor <folder>` (or `open -a Cursor <folder>`),
-// `pf switcher record <folder>`, `pf switcher notes pin|unpin <absolute note path>`, `open <obsidian://open link>` and,
+// `pf switcher record <folder>`, `pf switcher close <folder>`, `pf switcher notes pin|unpin <absolute note path>`, `open <obsidian://open link>` and,
 // with the Chrome category on, `pf chrome windows --json`, `pf chrome focus <window id> [--tab <tab id>]`,
 // `pf chrome focus --pin <pin id>` and `pf chrome pin <window id> <tab id>` / `pf chrome unpin <pin id>`, all
 // without a shell. A folder or note path must be an absolute path that pf itself printed, a link must be one pf built,
@@ -583,12 +584,19 @@ final class PillView: NSView {
 final class SwitcherPanel: NSPanel {
     var onCommandDigit: ((Int) -> Bool)?
     var onCommandPin: (() -> Bool)?
+    var onCommandDelete: (() -> Bool)?
     var onResignKey: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Command-Delete closes the selected window even with a search typed (a plain Delete then edits the text)
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.keyCode == 51 || event.keyCode == 117,
+           onCommandDelete?() == true {
+            return true
+        }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            let ch = event.charactersIgnoringModifiers, let n = Int(ch), n >= 1, n <= 9,
            onCommandDigit?(n - 1) == true {
@@ -636,6 +644,8 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     var foundNotes: [NoteItem] = []
     var foundQuery = ""
     var findWork: DispatchWorkItem?
+    /// something was typed since the panel opened: then Delete only edits the text, even once the field is empty again
+    var typedSinceOpen = false
 
     let panel: SwitcherPanel
     let field = NSTextField()
@@ -670,6 +680,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         panel.hidesOnDeactivate = false
         panel.onCommandDigit = { [weak self] i in self?.choose(i) ?? false }
         panel.onCommandPin = { [weak self] in self?.togglePin() ?? false }
+        panel.onCommandDelete = { [weak self] in self?.closeSelected() ?? false }
         panel.onResignKey = { [weak self] in self?.hide(restoreFocus: false) }
 
         let blur = NSVisualEffectView()
@@ -765,6 +776,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     func show() {
         openedFromCursor = NSWorkspace.shared.frontmostApplication?.localizedName == "Cursor"
         field.stringValue = ""
+        typedSinceOpen = false
         category = .active
         findWork?.cancel()
         foundNotes = []
@@ -1175,6 +1187,29 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         return true
     }
 
+    /// Delete (or Command-Delete): close the selected Cursor window. `pf switcher close <folder>` leaves a note that the
+    /// pulpfixer extension in that window acts on, so no Accessibility permission is needed (Cursor asks about unsaved
+    /// files itself). The row moves to Recent at once, since the folder stays in Cursor's history. Returns false (not
+    /// handled) on anything but an open window row.
+    func closeSelected() -> Bool {
+        guard panel.isVisible, table.selectedRow >= 0, table.selectedRow < shown.count,
+              case .window(let w) = shown[table.selectedRow], w.isOpen,
+              // only an absolute path that pf printed; never an option
+              w.path.hasPrefix("/") else { return false }
+        let at = table.selectedRow
+        let argv = config.pf + ["switcher", "close", w.path]
+        let path = config.path
+        DispatchQueue.global(qos: .userInitiated).async { _ = run(argv, path: path) }
+        if let i = all.firstIndex(where: { $0.path == w.path }) { all[i].open = false }
+        applyFilter()
+        if !shown.isEmpty {
+            let next = min(at, shown.count - 1)
+            table.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false)
+            table.scrollRowToVisible(next)
+        }
+        return true
+    }
+
     @objc func rowClicked() {
         if table.clickedRow >= 0 { choose(table.clickedRow) }
     }
@@ -1224,6 +1259,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     // MARK: field
 
     func controlTextDidChange(_ obj: Notification) {
+        if !field.stringValue.isEmpty { typedSinceOpen = true }
         applyFilter()
         scheduleFind()
     }
@@ -1242,6 +1278,10 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
             choose(table.selectedRow)
         case #selector(NSResponder.cancelOperation(_:)):
             hide(restoreFocus: true)
+        case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteForward(_:)):
+            // Delete closes the selected window in Active, while nothing was typed; otherwise it edits the text
+            guard field.stringValue.isEmpty, !typedSinceOpen, category == .active else { return false }
+            return closeSelected()
         default:
             return false
         }

@@ -42,6 +42,7 @@ import {
   readActivity,
   recordActivity,
 } from '../src/switcher/activity.js';
+import { CLOSE_MAX_AGE_MS, closeDir, closeFileName, closeRequestText, requestClose } from '../src/switcher/close.js';
 
 const tmp = (name: string): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `pf-${name}-`)));
 const write = (file: string, text: string | Buffer): void => {
@@ -456,6 +457,53 @@ test('pf switcher record logs a folder and refuses anything else with exit 2', a
     if (prev === undefined) delete process.env.PF_HOME;
     else process.env.PF_HOME = prev;
   }
+});
+
+test('pf switcher close leaves one private request per folder and refuses anything else with exit 2', async () => {
+  const home = tmp('clhome');
+  const folder = tmp('clfolder');
+  const prev = process.env.PF_HOME;
+  process.env.PF_HOME = home;
+  const origErr = process.stderr.write.bind(process.stderr);
+  const origOut = process.stdout.write.bind(process.stdout);
+  (process.stderr as { write: unknown }).write = () => true;
+  (process.stdout as { write: unknown }).write = () => true;
+  try {
+    for (const bad of [[], ['relative'], [path.join(folder, 'missing')], [folder, 'extra']]) {
+      assert.equal(await switcherCommand.run({} as never, ['close', ...bad]), 2, bad.join(' '));
+    }
+    assert.equal(await switcherCommand.run({} as never, ['close', folder, '--dry-run']), 0);
+    assert.equal(fs.existsSync(closeDir()), false, 'a dry run writes nothing');
+    assert.equal(await switcherCommand.run({} as never, ['close', folder]), 0);
+    assert.equal(await switcherCommand.run({} as never, ['close', folder]), 0);
+    assert.deepEqual(fs.readdirSync(closeDir()), [closeFileName(folder)]);
+    const file = path.join(closeDir(), closeFileName(folder));
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).path, folder);
+  } finally {
+    (process.stderr as { write: unknown }).write = origErr;
+    (process.stdout as { write: unknown }).write = origOut;
+    if (prev === undefined) delete process.env.PF_HOME;
+    else process.env.PF_HOME = prev;
+  }
+});
+
+test('a close request names its folder by hash and old unclaimed ones are swept', () => {
+  // pinned: the extension computes the same name (ext-pulpfixer-vscode/tests/closeRequests.test.ts)
+  assert.equal(closeFileName('/w/a'), '2d00e6ed0f99628437238afccb181601.json');
+  assert.notEqual(closeFileName('/w/a'), closeFileName('/w/b'));
+  assert.equal(closeFileName('/w/a'), closeFileName('/w/a'));
+  assert.equal(closeRequestText('/w/a', Date.UTC(2026, 11, 1, 12)), '{"at":"2026-12-01T12:00:00.000Z","path":"/w/a"}\n');
+
+  const dir = path.join(tmp('clsweep'), 'close');
+  const now = Date.now();
+  requestClose('/w/old', dir, now - 2 * CLOSE_MAX_AGE_MS);
+  const old = path.join(dir, closeFileName('/w/old'));
+  fs.utimesSync(old, (now - 2 * CLOSE_MAX_AGE_MS) / 1000, (now - 2 * CLOSE_MAX_AGE_MS) / 1000);
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'not ours');
+  const made = requestClose('/w/new', dir, now);
+  assert.equal(made.swept, 1);
+  assert.deepEqual(fs.readdirSync(dir).sort(), [closeFileName('/w/new'), 'notes.txt'].sort());
 });
 
 test('usedAgo', () => {

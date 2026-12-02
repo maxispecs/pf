@@ -4,7 +4,7 @@
  *
  * Only `versions.json` is edited here; `pf ver sync` then rewrites the manifests and runs the hooks.
  */
-import { parseStackVersion } from './stackVersion.ts';
+import { VERSIONS_FILE, parseStackVersion } from './stackVersion.ts';
 
 /** Where the Versions section shows (`bgTone.versions`): its own view in Source Control, inside the card there, or nowhere. */
 export type VersionsPlacement = 'view' | 'card' | 'off';
@@ -198,6 +198,25 @@ export function isVersionPart(value: unknown): value is VersionPart {
 /** True for `stack` or a package path of this file (own keys only). */
 export function isTarget(file: VersionsFile, target: unknown): target is string {
 	return typeof target === 'string' && (target === STACK_TARGET || has(file.packages, target));
+}
+
+/**
+ * What a click on a row's name shows in the Explorer: the package's folder (repo-relative, `/` separated, `''`
+ * for the repo root) or, for the stack, `versions.json`. `undefined` for an unknown target or a path that is not
+ * plainly inside the repo (absolute, `..`, a NUL): the click never reaches outside the workspace.
+ */
+export function targetPath(file: VersionsFile, target: unknown): string | undefined {
+	if (!isTarget(file, target)) {
+		return undefined;
+	}
+	if (target === STACK_TARGET) {
+		return VERSIONS_FILE;
+	}
+	if (target.includes('\0') || /^(?:[\\/]|[a-zA-Z]:)/.test(target)) {
+		return undefined;
+	}
+	const parts = target.replace(/\\/g, '/').split('/').filter(part => part !== '' && part !== '.');
+	return parts.includes('..') ? undefined : parts.join('/');
 }
 
 export type VersionChange = { target: string; from: string; to: string };

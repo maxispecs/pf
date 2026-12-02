@@ -8,6 +8,7 @@ import { takeFlag, takeOption } from '@pulpfixer/kit/util';
 import type { AgentsInfo } from '../switcher/agents.js';
 import { refreshService } from '../service/install.js';
 import { activityFile, cleanActivityPath, recordActivity } from '../switcher/activity.js';
+import { closeDir, requestClose } from '../switcher/close.js';
 import { findNotes, listNotes, pinNote, pinsFile, unpinNote } from '../switcher/notes.js';
 import { cursorStoragePath, listWindows, switcherJson } from '../switcher/windows.js';
 
@@ -16,6 +17,8 @@ const USAGE = `Usage:
                                          the open Cursor windows, most recently used first, then the folders in Cursor's history
                                          (the switcher searches those too and opens them in a new window), with tone color and logo
   pf switcher record <folder>            log that a folder was just used (the switcher runs it when you pick a row)
+  pf switcher close <folder> [--dry-run] ask the Cursor window of a folder to close (the Delete key in Active): the pulpfixer
+                                         extension in that window does it, so no Accessibility permission is needed
   pf switcher notes [--json]             the Notes category: notes pinned by pf, Obsidian's Bookmarks and the notes last open, in the
                                          Obsidian vaults the suite set up (pf suite enable obsidian)
   pf switcher notes find <text> [--json] any note of those vaults by name (the panel's search; pin one from there)
@@ -48,10 +51,11 @@ export function usedAgo(iso: string | null, now: number = Date.now()): string {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
-function runRecord(args: string[]): number {
-  if (args.length !== 1) return problem(`which folder? pf switcher record <folder>\n${USAGE}`, 2);
+/** The one folder argument of `record` / `close`: an absolute folder or `.code-workspace` file that exists, else a usage error (code 2). */
+function folderArg(sub: string, args: string[]): { folder: string } | { code: number } {
+  if (args.length !== 1) return { code: problem(`which folder? pf switcher ${sub} <folder>\n${USAGE}`, 2) };
   const folder = cleanActivityPath(args[0]);
-  if (!folder) return problem(`"${args[0]}" is not an absolute path`, 2);
+  if (!folder) return { code: problem(`"${args[0]}" is not an absolute path`, 2) };
   let usable = false;
   try {
     const st = fs.statSync(folder);
@@ -59,7 +63,31 @@ function runRecord(args: string[]): number {
   } catch {
     // missing
   }
-  if (!usable) return problem(`${folder} is not a folder or .code-workspace file`, 2);
+  if (!usable) return { code: problem(`${folder} is not a folder or .code-workspace file`, 2) };
+  return { folder };
+}
+
+function runClose(args: string[], dryRun: boolean): number {
+  const got = folderArg('close', args);
+  if ('code' in got) return got.code;
+  const c = out();
+  if (dryRun) {
+    process.stdout.write(`${c.dim('-')} would ask the Cursor window of ${c.bold(shortHome(got.folder))} to close\n`);
+    return 0;
+  }
+  try {
+    requestClose(got.folder);
+  } catch (e) {
+    return problem(`could not write in ${shortHome(closeDir())}: ${(e as Error).message}`);
+  }
+  process.stdout.write(`${c.green('✔')} asked the Cursor window of ${c.bold(shortHome(got.folder))} to close ${c.dim('(the pulpfixer extension in that window does it)')}\n`);
+  return 0;
+}
+
+function runRecord(args: string[]): number {
+  const got = folderArg('record', args);
+  if ('code' in got) return got.code;
+  const folder = got.folder;
   try {
     recordActivity(folder, 'switcher');
   } catch (e) {
@@ -179,16 +207,17 @@ export const switcherCommand: Command = {
   name: 'switcher',
   summary: 'The data and hotkey of the Cursor window switcher: windows with each project\'s logo and tone color (the panel is a pulpfixer service module)',
   group: 'Tools',
-  usage: 'pf switcher [list [--json] [--open-only] | record <folder> | notes [--json] [find <text> | pin|unpin <note> [--vault <name>]] | config [set <hotkey> | unset]]',
+  usage: 'pf switcher [list [--json] [--open-only] | record <folder> | close <folder> [--dry-run] | notes [--json] [find <text> | pin|unpin <note> [--vault <name>]] | config [set <hotkey> | unset]]',
   async run(_ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
     const openOnly = takeFlag(rest, '--open-only');
     const dryRun = takeFlag(rest, '--dry-run');
     const sub = rest.shift() ?? 'list';
-    const known = ['list', 'ls', 'record', 'notes', 'config'];
+    const known = ['list', 'ls', 'record', 'close', 'notes', 'config'];
     if (!known.includes(sub)) return problem(`unknown subcommand "${sub}"\n${USAGE}`, 2);
     if (sub === 'record') return runRecord(rest);
+    if (sub === 'close') return runClose(rest, dryRun);
     if (sub === 'notes') return runNotes(rest, json, dryRun);
     if (sub !== 'config') {
       const extra = rest.find((a) => a.startsWith('-')) ?? rest[0];

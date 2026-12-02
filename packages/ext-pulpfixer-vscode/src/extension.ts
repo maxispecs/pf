@@ -24,7 +24,8 @@ import { diffFeatured } from './actions.ts';
 import { CardCache } from './cardCache.ts';
 import { VersionsService } from './versionsService.ts';
 import { manageCategories } from './categoriesUi.ts';
-import { logFocus } from './windowLog.ts';
+import { loggablePath, logFocus, pfHome } from './windowLog.ts';
+import { watchCloseRequests } from './closeRequests.ts';
 
 const NO_COLOR_LABEL = 'No color';
 const CUSTOM_LABEL = 'Custom hex color...';
@@ -120,6 +121,7 @@ export function activate(context: vscode.ExtensionContext): void {
 				logWindowFocus();
 			}
 		}),
+		{ dispose: watchWindowClose() },
 
 		// Kept alive while hidden, so switching between Explorer and Source Control does not rebuild the card.
 		vscode.window.registerWebviewViewProvider(IDENTITY_CARD_VIEW, card, { webviewOptions: { retainContextWhenHidden: true } }),
@@ -175,6 +177,20 @@ function logWindowFocus(): void {
 	if (folder) {
 		logFocus(folder);
 	}
+}
+
+/**
+ * The pulpfixer window switcher closes a window with the Delete key by leaving a note for it (`pf switcher close`);
+ * this window closes itself when the note is for its folder. Cursor still asks about unsaved files.
+ */
+function watchWindowClose(): () => void {
+	const folder = loggablePath(windowPath());
+	if (!folder) {
+		return () => {};
+	}
+	return watchCloseRequests(folder, pfHome(), () => {
+		void vscode.commands.executeCommand('workbench.action.closeWindow');
+	});
 }
 
 export function deactivate(): void {

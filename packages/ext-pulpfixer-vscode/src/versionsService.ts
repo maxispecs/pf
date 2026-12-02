@@ -21,6 +21,7 @@ import {
 	planFeature,
 	parseVersionsFile,
 	stackBumpedSinceHead,
+	targetPath,
 	versionFileCandidates,
 	versionsState,
 } from './versions.ts';
@@ -152,6 +153,32 @@ export class VersionsService {
 			canBump: trusted,
 			hint: trusted ? '' : 'Trust this workspace to bump versions.',
 		});
+	}
+
+	/**
+	 * A click on a row's name: opens the Files (Explorer) view and selects the package's folder (the stack: its
+	 * `versions.json`). Read only, so it needs no trust. The page sends a target only; the path comes from
+	 * `versions.json` and must stay inside the workspace folder.
+	 */
+	async reveal(target: unknown): Promise<void> {
+		const folder = localFolder();
+		const file = this.current();
+		const relative = file ? targetPath(file, target) : undefined;
+		if (!folder || relative === undefined) {
+			return;
+		}
+		const root = folder.uri.fsPath;
+		const full = path.join(root, ...relative.split('/'));
+		if (!fs.existsSync(full)) {
+			void vscode.window.showWarningMessage(`pulpfixer: ${relative || 'the repo folder'} does not exist.`);
+			return;
+		}
+		// A symlink pointing out of the repo is not followed from here.
+		const inside = path.relative(fs.realpathSync(root), fs.realpathSync(full));
+		if (inside.startsWith('..') || path.isAbsolute(inside)) {
+			return;
+		}
+		await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(full));
 	}
 
 	/** Bumps one target. One at a time, so quick clicks cannot read the same file. Resolves true when the file changed. */

@@ -328,6 +328,9 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 				// Only a target and a part come from the page; both are checked against versions.json.
 				const { target, part } = m as { target?: unknown; part?: unknown };
 				void this.versions.bump(target, part).then(() => this.refresh());
+			} else if (m?.type === 'reveal') {
+				// Only a target comes from the page; the folder is looked up in versions.json and must stay in the repo.
+				void this.versions.reveal(m.target);
 			} else if (m?.type === 'feature') {
 				// Only a package path comes from the page; the picker and the levels are the extension's own.
 				void pickFeatureLevel(this.versions, m.target).then(() => this.refresh());
@@ -616,6 +619,8 @@ export class VersionsViewProvider implements vscode.WebviewViewProvider, vscode.
 			} else if (m?.type === 'bump') {
 				// Only a target and a part come from the page; both are checked against versions.json.
 				void this.versions.bump(m.target, m.part).then(() => this.refresh());
+			} else if (m?.type === 'reveal') {
+				void this.versions.reveal(m.target);
 			} else if (m?.type === 'feature') {
 				void pickFeatureLevel(this.versions, m.target).then(() => this.refresh());
 			} else if (m?.type === 'categorize') {
