@@ -145,6 +145,19 @@ body.logo-drop .logo { outline: 2px dashed var(--vscode-focusBorder); outline-of
 /* Beside the name: the name gives way (ellipsis), the buttons keep their size. */
 .actions-inline { flex: none; flex-wrap: nowrap; margin-top: 0; }
 /* Narrow view (set by identity.js when the name or the version line would not fit): smaller buttons. */
+/* The title goes and the card becomes two rows beside the logo: the buttons, then the versions and commit info. */
+.card.compact {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	grid-template-areas: 'logo actions' 'logo info';
+	align-items: center;
+	column-gap: 8px;
+	row-gap: 2px;
+}
+.card.compact .logo { grid-area: logo; }
+.card.compact .actions-inline { grid-area: actions; justify-self: start; max-width: 100%; flex-wrap: wrap; }
+.card.compact .info { grid-area: info; }
+.card.compact .name { display: none; }
 .card.compact .actions-inline { gap: 0; }
 .card.compact .act { width: 18px; height: 18px; border-radius: 4px; }
 .card.compact .act .codicon { font-size: 14px; }

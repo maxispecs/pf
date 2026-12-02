@@ -6,6 +6,7 @@ import type { ActionsService } from './actionsService.ts';
 import { CardActions, CardAgent, CardCache, CardCommit, CardSnapshot, composeSnapshot, escapeAttribute, NO_ACTIONS } from './cardCache.ts';
 import { primaryFolder, readConfig, repoName, updateBgTone } from './settings.ts';
 import { identityVisible } from './repoConfig.ts';
+import { ContextHold } from './contextHold.ts';
 import { isPfRepo } from './store.ts';
 import { VERSIONS_FILE, parseStackVersion } from './stackVersion.ts';
 import { manageCategories, pickCategory } from './categoriesUi.ts';
@@ -48,27 +49,39 @@ export async function updateIdentityContext(logos: LogoService): Promise<void> {
 	const hasFolder = !!vscode.workspace.workspaceFolders?.length;
 	// A repo set up with `pf rp` has a pulpfixer.json: show the card even before a logo or color is chosen.
 	const hasIdentity = identityVisible({ hasFolder, hasLogo: hasLogo || hasIcon, hasColor, pfRepo: isPfRepo() });
-	await vscode.commands.executeCommand(
-		'setContext',
-		'bgTone.cardVisible',
-		hasIdentity && config.logoLocations.includes('identityCard'),
-	);
-	await vscode.commands.executeCommand(
-		'setContext',
-		'bgTone.scmCardVisible',
-		hasIdentity && config.logoLocations.includes('scmCard'),
-	);
-	await vscode.commands.executeCommand(
-		'setContext',
-		'bgTone.versionsViewVisible',
-		hasFolder && config.versions === 'view' && hasVersionsFile(),
-	);
-	await vscode.commands.executeCommand(
-		'setContext',
-		'bgTone.itemVisible',
-		hasFolder && config.logoLocations.includes('explorerItem') && (hasLogo || hasIcon),
-	);
+	const wanted: Array<[string, boolean]> = [
+		['bgTone.cardVisible', hasIdentity && config.logoLocations.includes('identityCard')],
+		['bgTone.scmCardVisible', hasIdentity && config.logoLocations.includes('scmCard')],
+		['bgTone.versionsViewVisible', hasFolder && config.versions === 'view' && hasVersionsFile()],
+		['bgTone.itemVisible', hasFolder && config.logoLocations.includes('explorerItem') && (hasLogo || hasIcon)],
+	];
+	let recheck = false;
+	for (const [key, want] of wanted) {
+		// A key is only set when it changes, and a shown view is hidden only after it stayed unwanted for a while:
+		// adding or removing a view makes the editor re-divide the sidebar heights, so a file that is empty for a
+		// moment while it is rewritten must not make a pane blink out and the others resize.
+		const decision = contextHold.decide(key, want);
+		recheck = recheck || decision.recheck;
+		if (decision.changed) {
+			await vscode.commands.executeCommand('setContext', key, decision.value);
+		}
+	}
+	if (recheckTimer) {
+		clearTimeout(recheckTimer);
+		recheckTimer = undefined;
+	}
+	if (recheck) {
+		recheckTimer = setTimeout(() => {
+			recheckTimer = undefined;
+			void updateIdentityContext(logos);
+		}, VIEW_HIDE_GRACE_MS + 100);
+	}
 }
+
+/** How long a shown view stays when its `when` key turns false (see `ContextHold`). */
+const VIEW_HIDE_GRACE_MS = 3000;
+const contextHold = new ContextHold(VIEW_HIDE_GRACE_MS);
+let recheckTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** The stack version from the repo's versions.json (read fresh: it is a tiny local file); empty without one. */
 function stackVersion(): string {

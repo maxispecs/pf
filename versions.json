@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "4.16",
+    "version": "4.17",
     "since": "2026-12-02"
   },
   "categories": {
@@ -53,7 +53,7 @@
       "category": "sdk"
     },
     "packages/ext-pulpfixer-vscode": {
-      "version": "2.26",
+      "version": "2.27",
       "since": "2026-12-02",
       "type": "node",
       "category": "integrations",
