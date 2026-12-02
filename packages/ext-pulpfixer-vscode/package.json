@@ -1,6 +1,6 @@
 {
   "name": "@pulpfixer/ext-pulpfixer-vscode",
-  "version": "2.25.0",
+  "version": "2.26.0",
   "description": "pf suite extension: pulpfixer for Cursor and VS Code (Background Tone, the Repo Identity card, action buttons, versions; a .vsix that pf suite enable cursor installs). Settings live in the repo's pulpfixer.json.",
   "license": "MIT",
   "type": "module",

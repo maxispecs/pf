@@ -86,6 +86,7 @@ body.logo-drop .logo { outline: 2px dashed var(--vscode-focusBorder); outline-of
 .lines { display: inline-flex; flex: none; gap: 4px; font-size: 0.9em; font-variant-numeric: tabular-nums; text-decoration: none; }
 .lines-added { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green, #388a34)); }
 .lines-removed { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red, #f14c4c)); }
+.lines-plain .lines-added, .lines-plain .lines-removed { color: inherit; opacity: 0.8; }
 .changes .lines { margin-left: 2px; }
 .agents {
 	margin-top: 6px;

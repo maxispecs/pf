@@ -116,12 +116,12 @@
 	}
 
 	/** The `+added -removed` pair for a diff size; null when it is missing, malformed or empty. Cached data is not trusted. */
-	function linesEl(lines) {
+	function linesEl(lines, plain) {
 		const ok = n => typeof n === 'number' && Number.isInteger(n) && n >= 0;
 		if (!lines || !ok(lines.added) || !ok(lines.removed) || (lines.added === 0 && lines.removed === 0)) {
 			return null;
 		}
-		const el = h('span', 'lines');
+		const el = h('span', plain ? 'lines lines-plain' : 'lines');
 		el.title = lines.added + (lines.added === 1 ? ' line added, ' : ' lines added, ') + lines.removed + (lines.removed === 1 ? ' line removed' : ' lines removed');
 		el.append(h('span', 'lines-added', '+' + compactCount(lines.added)), h('span', 'lines-removed', '\u2212' + compactCount(lines.removed)));
 		return el;
@@ -225,7 +225,8 @@
 				const time = h('span', 'agent-time');
 				const icon = h('span', 'codicon codicon-git-commit commit-icon' + (commit.pushed === true ? ' commit-pushed' : commit.pushed === false ? ' commit-local' : ''));
 				row.append(icon, h('span', 'agent-title', commit.title));
-				const commitLines = linesEl(commit.lines);
+				// Committed lines are plain (black and white); only the uncommitted ones are colored.
+				const commitLines = linesEl(commit.lines, true);
 				if (commitLines) {
 					row.append(commitLines);
 				}
