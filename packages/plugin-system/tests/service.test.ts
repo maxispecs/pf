@@ -87,7 +87,7 @@ test('the service sources ship with the package: core, switcher and updates modu
 
 test('the menu bar icon ships as a 18 pt template image at 1x and 2x, and the app loads it', () => {
   const names = serviceResources().map((f) => path.basename(f));
-  assert.deepEqual(names, ['menubar.png', 'menubar@2x.png']);
+  assert.deepEqual(names, ['codicon.ttf', 'menubar.png', 'menubar@2x.png']);
   const size = (f: string): [number, number] => {
     const b = fs.readFileSync(path.join(serviceSourceDir(), f));
     assert.equal(b.readUInt32BE(0), 0x89504e47);

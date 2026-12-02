@@ -74,14 +74,14 @@ export function serviceSources(dir: string = serviceSourceDir()): string[] {
 }
 
 /**
- * The image files of the service (`assets/service/*.png`: the menu bar icon, `menubar.png` and `menubar@2x.png`,
- * made by `scripts/menubar-icon.mjs`), sorted. They are copied into the app's `Contents/Resources`.
+ * The resource files of the service (`assets/service/*.png`: the menu bar icon, `menubar.png` and `menubar@2x.png`,
+ * made by `scripts/menubar-icon.mjs`; `codicon.ttf`, the icon font of the window switcher, copied by `scripts/codicons.mjs`), sorted. They are copied into the app's `Contents/Resources`.
  */
 export function serviceResources(dir: string = serviceSourceDir()): string[] {
   try {
     return fs
       .readdirSync(dir)
-      .filter((f) => f.endsWith('.png'))
+      .filter((f) => f.endsWith('.png') || f.endsWith('.ttf'))
       .sort()
       .map((f) => path.join(dir, f));
   } catch {

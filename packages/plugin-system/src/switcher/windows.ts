@@ -6,6 +6,7 @@ import { loadRepoConfig } from '@pulpfixer/kit/config';
 import { capture } from '@pulpfixer/kit/exec';
 import { normalizeLogoPath } from '@pulpfixer/kit/detect/logo';
 import { NO_AGENTS, agentsFromChats, readAgentChats, readChatStates, chatsToLookUp, type AgentsInfo } from './agents.js';
+import { codiconGlyph, normalizeIconName } from './codicons.js';
 import { byLastUse, readActivity, type ActivityEntry } from './activity.js';
 
 /**
@@ -43,6 +44,10 @@ export interface SwitcherWindow {
   color: string;
   /** Absolute path of the logo image inside the repo, or null. */
   logo: string | null;
+  /** The repo's `bgTone.icon` (a codicon name), drawn in the logo's place while there is no logo image; null when unset or not a codicon name (additive field of schema 1). */
+  icon: string | null;
+  /** The code point of `icon` in the codicon font the service ships; null when the font has no such icon (additive field of schema 1). */
+  iconGlyph: number | null;
   /** The window that was last active: the open one used last according to the use log, else Cursor's last active window. */
   active: boolean;
   /** When it was last focused or chosen in the switcher (ISO time from the use log), or null (additive field of schema 1). */
@@ -230,11 +235,14 @@ export function describeFolder(open: OpenFolder, files: FileSystem = nodeFs, isO
   // loadRepoConfig reads from disk; a folder that is gone simply has no config
   const cfg: { id?: string; bgTone?: unknown } = files.isDir(dir) ? loadRepoConfig(dir) : {};
   const tone = isObject(cfg.bgTone) ? cfg.bgTone : {};
+  const icon = normalizeIconName(tone.icon);
   return {
     path: open.path,
     name: projectName(cfg.id, open.path),
     color: normalizeColor(tone.color) ?? NEUTRAL_COLOR,
     logo: files.isDir(dir) ? resolveLogo(dir, tone.logo, files) : null,
+    icon,
+    iconGlyph: codiconGlyph(icon),
     active: open.active,
     lastUsed: null,
     agents: NO_AGENTS,

@@ -42,6 +42,10 @@ struct WindowItem: Decodable {
     let name: String
     let color: String
     let logo: String?
+    // added later in schema 1: an older pf leaves them out. The repo's codicon (`bgTone.icon`) and its code point in
+    // the codicon font this app ships, drawn where the logo would be while the repo has no logo image.
+    let icon: String?
+    let iconGlyph: Int?
     let active: Bool
     // added later in schema 1: an older pf leaves them out
     let agents: AgentsInfo?
@@ -242,14 +246,36 @@ final class TintRowView: NSTableRowView {
     }
 }
 
-/// The logo, or a tinted square with the project's first letter when there is none.
+/// The codicon font of the pulpfixer extension, shipped in this app's Resources (`codicon.ttf`, made by
+/// `scripts/codicons.mjs`). Read from the bundle only; nil when it is missing, and the row keeps its letter.
+let codiconDescriptor: CTFontDescriptor? = {
+    guard let url = Bundle.main.url(forResource: "codicon", withExtension: "ttf"),
+          let list = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] else { return nil }
+    return list.first
+}()
+
+/// The codicon with this code point as text in the font, or nil (no font, or a code point that is not a character).
+func codiconText(_ glyph: Int?, size: CGFloat, color: NSColor) -> NSAttributedString? {
+    guard let glyph = glyph, glyph > 0, glyph <= 0xFFFF, let descriptor = codiconDescriptor,
+          let scalar = UnicodeScalar(UInt32(glyph)) else { return nil }
+    let font = CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
+    return NSAttributedString(string: String(Character(scalar)), attributes: [.font: font, .foregroundColor: color])
+}
+
+/// The logo; else the repo's codicon in white on a square in its tint color; else that square with the project's first letter.
 func logoImage(for item: WindowItem, size: CGFloat) -> NSImage {
     if let logo = item.logo, logo.hasPrefix("/"), let img = NSImage(contentsOfFile: logo) { return img }
     let tint = color(hex: item.color)
     let letter = String(item.name.first ?? "?").uppercased()
+    let glyph = codiconText(item.iconGlyph, size: size * 0.62, color: .white)
     return NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
         tint.setFill()
         NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+        if let glyph = glyph {
+            let ts = glyph.size()
+            glyph.draw(at: NSPoint(x: rect.midX - ts.width / 2, y: rect.midY - ts.height / 2))
+            return true
+        }
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: size * 0.5, weight: .semibold),
             .foregroundColor: NSColor.white,

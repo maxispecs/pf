@@ -42,6 +42,7 @@ import {
   readActivity,
   recordActivity,
 } from '../src/switcher/activity.js';
+import { codiconGlyph, codiconTable, normalizeIconName } from '../src/switcher/codicons.js';
 import { MAX_CACHED_LOGOS, cacheLogos, logoConfig, logoKey } from '../src/switcher/logos.js';
 import { CLOSE_MAX_AGE_MS, closeDir, closeFileName, closeRequestText, requestClose } from '../src/switcher/close.js';
 
@@ -152,8 +153,8 @@ test('listWindows gives name, tone color and logo per open folder', () => {
   const got = listWindows(file, undefined, { home: tmp('nohome'), recent: false, activity: new Map() });
   assert.ok('windows' in got);
   assert.deepEqual(got.windows, [
-    { path: b, name: 'beta', color: NEUTRAL_COLOR, logo: null, active: true, lastUsed: null, agents: NO_AGENTS, open: true },
-    { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), active: false, lastUsed: null, agents: NO_AGENTS, open: true },
+    { path: b, name: 'beta', color: NEUTRAL_COLOR, logo: null, icon: null, iconGlyph: null, active: true, lastUsed: null, agents: NO_AGENTS, open: true },
+    { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), icon: null, iconGlyph: null, active: false, lastUsed: null, agents: NO_AGENTS, open: true },
   ]);
   assert.deepEqual(switcherJson(got.windows).schema, SWITCHER_SCHEMA);
 });
@@ -523,6 +524,8 @@ const win = (folder: string, logo: string | null): Parameters<typeof cacheLogos>
   name: path.basename(folder),
   color: NEUTRAL_COLOR,
   logo,
+  icon: null,
+  iconGlyph: null,
   active: false,
   lastUsed: null,
   agents: NO_AGENTS,
@@ -610,4 +613,44 @@ test('logoConfig tells a logo, none and an unreadable config apart; the cache is
   write(png, Buffer.from([1]));
   cacheLogos([win(set, png)], dir);
   assert.deepEqual(fs.readdirSync(dir), [logoKey(set) + '.png']);
+});
+
+// ---- codicon icon ----
+
+test('normalizeIconName accepts only a codicon class suffix', () => {
+  assert.equal(normalizeIconName(' git-branch '), 'git-branch');
+  assert.equal(normalizeIconName('rocket'), 'rocket');
+  for (const bad of ['', 'Rocket', 'a b', 'a--b', '-a', 'a-', '../x', 'a'.repeat(41), 5, null, undefined]) {
+    assert.equal(normalizeIconName(bad), null, `${String(bad)} is not an icon name`);
+  }
+});
+
+test('the codicon table gives code points and the font ships with the service', () => {
+  const glyphs = codiconTable();
+  assert.ok(glyphs.size > 500);
+  assert.equal(codiconGlyph('rocket', glyphs), 0xeb44);
+  assert.equal(codiconGlyph('not-a-codicon', glyphs), null);
+  assert.equal(codiconGlyph(null, glyphs), null);
+  const bad = tmp('codicons');
+  write(path.join(bad, 'c.json'), JSON.stringify({ ok: 60000, neg: -1, big: 70000, str: 'x' }));
+  assert.deepEqual([...codiconTable(path.join(bad, 'c.json')).keys()], ['ok']);
+  assert.equal(codiconTable(path.join(bad, 'missing.json')).size, 0);
+});
+
+test('listWindows gives a repo its bgTone.icon, with its code point', () => {
+  const root = tmp('icon');
+  const a = path.join(root, 'a');
+  const b = path.join(root, 'b');
+  const c = path.join(root, 'c');
+  write(path.join(a, 'pulpfixer.json'), JSON.stringify({ bgTone: { icon: 'rocket' } }));
+  write(path.join(b, 'pulpfixer.json'), JSON.stringify({ bgTone: { icon: 'Not A Name' } }));
+  write(path.join(c, 'pulpfixer.json'), JSON.stringify({ bgTone: { icon: 'no-such-icon' } }));
+  const file = path.join(root, 'storage.json');
+  write(file, storage([a, b, c]));
+  const got = listWindows(file, undefined, { home: tmp('nohome'), recent: false, activity: new Map(), agents: false });
+  assert.ok('windows' in got);
+  const by = Object.fromEntries(got.windows.map((w) => [path.basename(w.path), w]));
+  assert.deepEqual([by.a!.icon, by.a!.iconGlyph], ['rocket', 0xeb44]);
+  assert.deepEqual([by.b!.icon, by.b!.iconGlyph], [null, null]);
+  assert.deepEqual([by.c!.icon, by.c!.iconGlyph], ['no-such-icon', null]);
 });
