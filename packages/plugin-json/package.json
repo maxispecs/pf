@@ -27,5 +27,8 @@
   },
   "publishConfig": {
     "registry": "https://cellars.staging.pangenea.com/"
-  }
+  },
+  "keywords": [
+    "cellars:category=io"
+  ]
 }
