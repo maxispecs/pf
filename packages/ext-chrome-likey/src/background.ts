@@ -15,13 +15,15 @@ import type { ItemKind } from './types.ts';
 
 export type SaveRequest = { type: 'save'; kind: ItemKind };
 export type SaveReply = { ok: true; message: string; updated: boolean } | { ok: false; message: string };
-export type OpenSavedRequest = { type: 'open-saved' };
+export type OpenSavedRequest = { type: 'open-saved' } | { type: 'open-settings' };
 export type SavedBroadcast = { type: 'item-saved' };
 
 const SAVED_PAGE = 'saved.html';
+const SETTINGS_PAGE = 'options.html';
 const MENU_PAGE = 'likey-save-page';
 const MENU_SELECTION = 'likey-save-selection';
 const MENU_OPEN = 'likey-open-saved';
+const MENU_SETTINGS = 'likey-open-settings';
 const BADGE_MS = 2000;
 
 const store = new IdbStore();
@@ -103,8 +105,9 @@ async function activeTab(): Promise<chrome.tabs.Tab | undefined> {
   return tab;
 }
 
-async function openSaved(): Promise<void> {
-  const url = chrome.runtime.getURL(SAVED_PAGE);
+/** Show one of the extension's own pages: the tab that already has it, else a new tab. */
+async function openPage(page: string): Promise<void> {
+  const url = chrome.runtime.getURL(page);
   const [existing] = await chrome.tabs.query({ url }).catch(() => []);
   if (existing?.id !== undefined) {
     await chrome.tabs.update(existing.id, { active: true });
@@ -114,6 +117,9 @@ async function openSaved(): Promise<void> {
   await chrome.tabs.create({ url });
 }
 
+const openSaved = (): Promise<void> => openPage(SAVED_PAGE);
+const openSettings = (): Promise<void> => openPage(SETTINGS_PAGE);
+
 // ---- wiring ------------------------------------------------------------------------------------------------
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -121,6 +127,7 @@ chrome.runtime.onInstalled.addListener(() => {
     chrome.contextMenus.create({ id: MENU_SELECTION, title: 'Likey: save selection', contexts: ['selection'] });
     chrome.contextMenus.create({ id: MENU_PAGE, title: 'Likey: save page', contexts: ['page', 'frame', 'link', 'image'] });
     chrome.contextMenus.create({ id: MENU_OPEN, title: 'Open saved', contexts: ['action'] });
+    chrome.contextMenus.create({ id: MENU_SETTINGS, title: 'Settings', contexts: ['action'] });
   });
 });
 
@@ -128,6 +135,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === MENU_SELECTION) void save(tab, 'selection', { frameId: info.frameId, selectionText: info.selectionText });
   else if (info.menuItemId === MENU_PAGE) void save(tab, 'page');
   else if (info.menuItemId === MENU_OPEN) void openSaved();
+  else if (info.menuItemId === MENU_SETTINGS) void openSettings();
 });
 
 chrome.commands.onCommand.addListener((command, tab) => {
@@ -146,8 +154,11 @@ chrome.runtime.onMessage.addListener((message: SaveRequest | OpenSavedRequest, s
     void activeTab().then((tab) => save(tab, message.kind)).then(sendResponse);
     return true;
   }
-  if (message?.type === 'open-saved') {
-    void openSaved().then(() => sendResponse({ ok: true }));
+  if (message?.type === 'open-saved' || message?.type === 'open-settings') {
+    void (message.type === 'open-saved' ? openSaved() : openSettings()).then(
+      () => sendResponse({ ok: true }),
+      (e: unknown) => sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) }),
+    );
     return true;
   }
   return false;

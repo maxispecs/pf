@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "4.43",
+    "version": "4.44",
     "since": "2026-12-03"
   },
   "categories": {
@@ -46,14 +46,14 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.74",
+      "version": "2.75",
       "since": "2026-12-03",
       "type": "node",
       "featured": "regular",
       "category": "sdk"
     },
     "packages/ext-chrome-likey": {
-      "version": "1.3",
+      "version": "1.4",
       "since": "2026-12-03",
       "type": "node",
       "category": "integrations"

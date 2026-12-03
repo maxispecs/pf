@@ -46,7 +46,7 @@ The saved page lists everything by date and time, most recent first, grouped und
 
 ## One place for every browser profile: Also save to pf
 
-Each browser profile has its own copy of what Likey saved (an extension's storage is per profile). To have **one common place**, turn on **Likey > Settings > Also save to pf** in each profile (the saved page's **Settings** button, or the extension's options). Everything you save, annotate or delete is then also written to pf's state folder, `~/.pf/likey/items/`, one JSON file per saved thing, the same for every profile and every Chromium browser on the machine.
+Each browser profile has its own copy of what Likey saved (an extension's storage is per profile). To have **one common place**, turn on **Likey > Settings > Also save to pf** in each profile (the **Settings** button in the popup or on the saved page, or **Settings** in the menu of the toolbar icon). Everything you save, annotate or delete is then also written to pf's state folder, `~/.pf/likey/items/`, one JSON file per saved thing, the same for every profile and every Chromium browser on the machine.
 
 An extension cannot write outside the browser, so this uses Chrome's **native messaging**: `pf suite enable likey` (and `pf update`) register a small helper, `com.pulpfixer.likey`, in each browser's `NativeMessagingHosts` folder. Chrome starts it only when Likey asks, it writes into the state folder only, and only Likey's own extension id is allowed to start it. That id is the same in every profile because the manifest carries a `key`. Turning the option on asks Chrome once for the optional `nativeMessaging` permission, checks the helper answers, then **syncs**: items pf lacks are added, items other profiles saved arrive in this one.
 

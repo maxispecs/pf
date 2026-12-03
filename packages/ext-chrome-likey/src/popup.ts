@@ -31,3 +31,6 @@ document.getElementById('save-selection')!.addEventListener('click', () => void 
 document.getElementById('open-saved')!.addEventListener('click', () => {
   void send({ type: 'open-saved' }).then(() => window.close());
 });
+document.getElementById('open-settings')!.addEventListener('click', () => {
+  void send({ type: 'open-settings' }).then(() => window.close());
+});
