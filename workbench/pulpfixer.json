@@ -2,17 +2,17 @@
   "name": "workbench",
   "commands": {
     "ddb-check": {
-      "run": "node tools/ddb-check/index.mjs",
+      "run": "node toolbox/ddb-check/index.mjs",
       "description": "Check a saved DynamoDB connection (--connection=NAME)",
-      "group": "Tools"
+      "group": "Toolbox"
     },
     "wb-new": {
-      "run": "node tools/wb-new/index.mjs",
+      "run": "node toolbox/wb-new/index.mjs",
       "description": "Start a one-off tool in scratch/ from the template: wb-new <name>",
       "group": "Workbench"
     },
     "wb-promote": {
-      "run": "node tools/wb-promote/index.mjs",
+      "run": "node toolbox/wb-promote/index.mjs",
       "description": "Make a scratch tool permanent: wb-promote <name> \"<what it does>\" (--repo: a repo of its own in the repos folder)",
       "group": "Workbench"
     }

@@ -24,6 +24,7 @@
     "@pulpfixer/plugin-db": "workspace:*",
     "@pulpfixer/plugin-excel": "workspace:*",
     "@pulpfixer/plugin-io": "workspace:*",
+    "@pulpfixer/plugin-json": "workspace:*",
     "@pulpfixer/plugin-pdf": "workspace:*",
     "@pulpfixer/plugin-system": "workspace:*",
     "@pulpfixer/plugin-yubikey": "workspace:*",

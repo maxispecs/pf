@@ -156,6 +156,12 @@ importers:
         specifier: workspace:*
         version: link:../kit
 
+  packages/plugin-json:
+    dependencies:
+      '@pulpfixer/kit':
+        specifier: workspace:*
+        version: link:../kit
+
   packages/plugin-pdf:
     dependencies:
       '@pulpfixer/kit':
@@ -204,6 +210,9 @@ importers:
       '@pulpfixer/plugin-io':
         specifier: workspace:*
         version: link:../plugin-io
+      '@pulpfixer/plugin-json':
+        specifier: workspace:*
+        version: link:../plugin-json
       '@pulpfixer/plugin-pdf':
         specifier: workspace:*
         version: link:../plugin-pdf

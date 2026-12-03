@@ -132,7 +132,7 @@ test('the menu in the checkout root has one workbench entry in the Agent group, 
     pf: '#!/bin/sh\n',
     'scripts/release.mjs': '',
     'packages/pulpfixer/package.json': json({ name: 'pulpfixer' }),
-    'workbench/pulpfixer.json': json({ commands: { 'wb-new': { run: 'node tools/wb-new/index.mjs', description: 'Start a tool', group: 'Workbench' } } }),
+    'workbench/pulpfixer.json': json({ commands: { 'wb-new': { run: 'node toolbox/wb-new/index.mjs', description: 'Start a tool', group: 'Workbench' } } }),
   };
   const root = mkRepo(files);
   const list = entriesFor(buildContext(root));

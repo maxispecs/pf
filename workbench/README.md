@@ -4,12 +4,14 @@ Ad-hoc and repeatable tools for one-off or recurring tasks, plus the files they 
 Part of the Pulpfixer repo (a pnpm workspace member, never published). Tools are committed; `files/` and `scratch/` contents never are.
 
 ```
-tools/      PERMANENT tools: committed, registered with pf (pf <name>), listed in the pf menu
+toolbox/    PERMANENT tools: committed, registered with pf (pf <name>), listed in the pf menu
 scratch/    ONE-OFFS: never committed. Delete them, or rewrite them when the job changes
 lib/        shared helpers (open a DynamoDB connection, work out the file folders, the --live switch, logging)
 files/      ALL inputs, outputs and logs: never committed, one folder per tool: files/<tool>/{in,out,logs}
-pulpfixer.json   the permanent tools and their descriptions
+pulpfixer.json   the toolbox tools and their descriptions
 ```
+
+(Not to be confused with pf's built-in `pf tools`, which runs a repo's own `a` / `cli/` shell scripts. The toolbox is separate.)
 
 ## Everyday
 
@@ -17,7 +19,7 @@ pulpfixer.json   the permanent tools and their descriptions
 pf wb-new my-task                         # a new one-off in scratch/my-task (from the template)
 node scratch/my-task/index.mjs            # simulates: reads run, writes are only logged
 node scratch/my-task/index.mjs --live     # writes for real
-pf wb-promote my-task "what it does"      # keep it: moves it to tools/ and registers `pf my-task`
+pf wb-promote my-task "what it does"      # keep it: moves it to toolbox/ and registers `pf my-task`
 pf wb-promote my-task --repo              # or give it a repo of its own, in the suite's repos folder (see below)
 pf ddb-check --connection=sdlc-ddb        # a permanent tool: check a saved DynamoDB connection
 pf                                        # the menu lists every registered tool
@@ -30,19 +32,19 @@ pf                                        # the menu lists every registered tool
 
 ## A tool of its own: `--repo`
 
-`pf wb-promote <name> --repo ["what it does"] [--dry-run] [--no-git] [--no-repo]` turns a scratch tool into a repo at `<repos folder>/<name>` (the folder `pf suite config` sets, `~/dev` by default; `pf suite config get reposDir` prints it). The repo holds `tools/<name>/` (moved from `scratch/`), a copy of `lib/`, `pulpfixer.json` (registers `pf <name>`), `package.json` (kit, plugin-db and db-dynamodb at the versions in this repo), `.gitignore`, `.npmrc` (`${NPM_TOKEN}`), a README and `files/`. It then runs `git init` and `pf repo --no-deploy` there.
+`pf wb-promote <name> --repo ["what it does"] [--dry-run] [--no-git] [--no-repo]` turns a scratch tool into a repo at `<repos folder>/<name>` (the folder `pf suite config` sets, `~/dev` by default; `pf suite config get reposDir` prints it). The repo holds `toolbox/<name>/` (moved from `scratch/`), a copy of `lib/`, `pulpfixer.json` (registers `pf <name>`), `package.json` (kit, plugin-db and db-dynamodb at the versions in this repo), `.gitignore`, `.npmrc` (`${NPM_TOKEN}`), a README and `files/`. It then runs `git init` and `pf repo --no-deploy` there.
 
 - It refuses when the target folder already exists or the scratch tool is missing, and `--dry-run` writes nothing.
 - `files/<name>/` stays here (it can hold user data): copy what the tool needs yourself.
 - The scratch tool is removed only after the repo is written. The copy of `lib/` is a snapshot: it does not follow later changes here.
 - It imports the built kit, so run `pnpm build` after a kit change.
-- Without `--repo`, `wb-promote` is unchanged: it moves the tool into `workbench/tools/`.
+- Without `--repo`, `wb-promote` is unchanged: it moves the tool into `workbench/toolbox/`.
 
 ## Keeping things out of git
 
 - `files/` and `scratch/` **exist in the repo** (an empty `.gitkeep` in each) but nothing inside them is ever committed. Same for `node_modules/` and `.env*`.
-- **Exclude all permanent tools:** uncomment `tools/` in `.gitignore`, and run `git rm -r --cached tools` if some were already committed.
-- **Exclude one tool, only on this machine:** add `workbench/tools/<name>/` to `.git/info/exclude`. That file is never committed.
+- **Exclude all permanent tools:** uncomment `toolbox/` in `.gitignore`, and run `git rm -r --cached toolbox` if some were already committed.
+- **Exclude one tool, only on this machine:** add `workbench/toolbox/<name>/` to `.git/info/exclude`. That file is never committed.
 
 ## Setup
 

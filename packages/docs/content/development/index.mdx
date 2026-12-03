@@ -15,6 +15,7 @@ pf is a pnpm workspace. The shipped packages are versioned together by `versions
 | `packages/db-postgres`, `db-mysql`, `db-dynamodb` | `@pulpfixer/db-<name>` | Database drivers: registry plugins with a `dbDrivers` list. None has an npm runtime dependency: each is a hand-written client (PostgreSQL; MySQL / MariaDB; DynamoDB's JSON API with SigV4) on Node's `net`, `tls`, `https` and `crypto`. Published alone, not a dependency of core. SQLite needs no npm package (`node:sqlite`), so it is built into `plugin-db` (`src/drivers/sqlite.ts`) |
 | `packages/plugin-io` | `@pulpfixer/plugin-io` | The IO plugin: IO adapters and pipes (`definePipes`, the chain helpers, `pf io`). Depends only on kit |
 | `packages/plugin-csv` | `@pulpfixer/plugin-csv` | The CSV plugin: the `csv` adapter and `pf csv`. Depends only on kit |
+| `packages/plugin-json` | `@pulpfixer/plugin-json` | The JSON plugin: the `json` adapter (an array of objects, or JSON Lines). Depends only on kit |
 | `packages/plugin-pdf` | `@pulpfixer/plugin-pdf` | The PDF plugin: a hand-written PDF reader and writer, layout templates, the `pdf` adapter and `pf pdf`. Depends only on kit |
 | `packages/plugin-excel` | `@pulpfixer/plugin-excel` | The Excel plugin: a hand-written `.xlsx` reader and writer (zip, XML, no dependencies), the `excel` adapter and `pf excel`. Depends only on kit |
 | `packages/plugin-system` | `@pulpfixer/plugin-system` | The system plugin (`pf sys`). Depends only on kit |
@@ -38,6 +39,7 @@ flowchart LR
   core --> dbPlugin[plugin-db]
   core --> ioPlugin[plugin-io]
   core --> csvPlugin[plugin-csv]
+  core --> jsonPlugin[plugin-json]
   core --> pdfPlugin[plugin-pdf]
   core --> excelPlugin[plugin-excel]
   ioPlugin --> kit

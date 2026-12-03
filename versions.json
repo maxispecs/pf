@@ -115,6 +115,12 @@
       "category": "io",
       "featured": "regular"
     },
+    "packages/plugin-json": {
+      "version": "1.0",
+      "since": "2026-12-03",
+      "type": "node",
+      "category": "io"
+    },
     "packages/plugin-pdf": {
       "version": "1.1",
       "since": "2026-12-01",

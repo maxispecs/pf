@@ -8,6 +8,7 @@ import { csvPlugin } from '@pulpfixer/plugin-csv';
 import { dbPlugin } from '@pulpfixer/plugin-db';
 import { excelPlugin } from '@pulpfixer/plugin-excel';
 import { ioPlugin } from '@pulpfixer/plugin-io';
+import { jsonPlugin } from '@pulpfixer/plugin-json';
 import { pdfPlugin } from '@pulpfixer/plugin-pdf';
 import { systemPlugin } from '@pulpfixer/plugin-system';
 import { yubikeyPlugin } from '@pulpfixer/plugin-yubikey';
@@ -17,7 +18,7 @@ import { loadedPlugins } from './loader.js';
 import { ownPlugin } from './own.js';
 
 /** Plugins that ship inside pf. A new one is one import and one line here. */
-export const BUILTIN_PLUGINS: Plugin[] = [awsPlugin, criPlugin, yubikeyPlugin, systemPlugin, chromePlugin, dbPlugin, ioPlugin, csvPlugin, pdfPlugin, excelPlugin];
+export const BUILTIN_PLUGINS: Plugin[] = [awsPlugin, criPlugin, yubikeyPlugin, systemPlugin, chromePlugin, dbPlugin, ioPlugin, csvPlugin, jsonPlugin, pdfPlugin, excelPlugin];
 
 /**
  * Built-in plugins, then the ones installed from the registry. The checkout's own pipe or query

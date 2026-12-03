@@ -4,7 +4,7 @@ title: Writing an IO adapter
 
 # Writing an IO adapter
 
-An IO adapter teaches [pipes](/plugins/io) one more kind of input and output: a web API, a queue, a bucket, a file format. pf ships `db`, `csv`, `pdf`, `excel`, `memory` and `stdout`; the rest are add-on packages named `@pulpfixer/io-<name>`. Unlike pipe and query packages they are **open** (no clearance), so keep anything private out of them: an adapter is a way to talk to a kind of thing, and the pipe says which thing.
+An IO adapter teaches [pipes](/plugins/io) one more kind of input and output: a web API, a queue, a bucket, a file format. pf ships `db`, `csv`, `json`, `pdf`, `excel`, `memory` and `stdout`; the rest are add-on packages named `@pulpfixer/io-<name>`. Unlike pipe and query packages they are **open** (no clearance), so keep anything private out of them: an adapter is a way to talk to a kind of thing, and the pipe says which thing.
 
 ## Start from the template
 

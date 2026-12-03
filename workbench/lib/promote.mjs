@@ -33,7 +33,7 @@ const json = (value) => JSON.stringify(value, null, 2) + '\n';
 
 /** The text files of the new repo (everything but the tool and the helpers, which are copied). */
 export function repoFiles({ name, description, versions }) {
-  const run = `node tools/${name}/index.mjs`;
+  const run = `node toolbox/${name}/index.mjs`;
   return [
     {
       path: 'package.json',
@@ -46,7 +46,7 @@ export function repoFiles({ name, description, versions }) {
         dependencies: Object.fromEntries(DEPENDENCIES.map((d) => [d, versions[d]])),
       }),
     },
-    { path: 'pulpfixer.json', content: json({ name, commands: { [name]: { run, description, group: 'Tools' } } }) },
+    { path: 'pulpfixer.json', content: json({ name, commands: { [name]: { run, description, group: 'Toolbox' } } }) },
     {
       path: '.gitignore',
       content: [
@@ -71,7 +71,7 @@ export function repoFiles({ name, description, versions }) {
 
 ${description}
 
-Promoted from the pulpfixer workbench. It is a tool in the workbench's style: \`tools/${name}/index.mjs\` calls \`runTool\` (see \`lib/tool.mjs\`).
+Promoted from the pulpfixer workbench. It is a tool in the workbench's style: \`toolbox/${name}/index.mjs\` calls \`runTool\` (see \`lib/tool.mjs\`).
 
 \`\`\`bash
 pnpm install                  # needs NPM_TOKEN for the cellars registry (see .npmrc)
@@ -105,7 +105,7 @@ export function planRepo({ name, description, scratchRoot, libDir, target, versi
   return {
     target,
     files: repoFiles({ name, description: text, versions }),
-    copies: [{ from, to: path.join('tools', name) }, ...LIB_FILES.map((f) => ({ from: path.join(libDir, f), to: path.join('lib', f) }))],
+    copies: [{ from, to: path.join('toolbox', name) }, ...LIB_FILES.map((f) => ({ from: path.join(libDir, f), to: path.join('lib', f) }))],
   };
 }
 

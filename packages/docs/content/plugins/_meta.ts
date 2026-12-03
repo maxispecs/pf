@@ -12,6 +12,7 @@ const meta: MetaRecord = {
   db: 'Database plugin',
   io: 'IO plugin',
   csv: 'CSV plugin',
+  json: 'JSON plugin',
   pdf: 'PDF plugin',
   excel: 'Excel plugin',
   'writing-a-query-package': 'Writing a query package',

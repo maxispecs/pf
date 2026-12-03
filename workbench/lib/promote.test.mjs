@@ -30,7 +30,7 @@ test('repoFiles: manifest, pf command, ignore rules and the registry file', () =
   assert.deepEqual(pkg.dependencies, VERSIONS);
   assert.deepEqual(JSON.parse(files['pulpfixer.json']), {
     name: 'fix-users',
-    commands: { 'fix-users': { run: 'node tools/fix-users/index.mjs', description: 'Fix users', group: 'Tools' } },
+    commands: { 'fix-users': { run: 'node toolbox/fix-users/index.mjs', description: 'Fix users', group: 'Toolbox' } },
   });
   assert.match(files['.gitignore'], /^files\/\*$/m);
   assert.match(files['.gitignore'], /^!files\/\.gitkeep$/m);
@@ -59,7 +59,7 @@ test('planRepo writes nothing and refuses a bad name, a missing scratch tool and
   assert.equal(fs.existsSync(wb.repos), false);
   assert.equal(plan.target, base.target);
   assert.ok(plan.files.length >= 5);
-  assert.deepEqual(plan.copies.map((c) => c.to), [path.join('tools', 'fix-users'), ...LIB_FILES.map((f) => path.join('lib', f))]);
+  assert.deepEqual(plan.copies.map((c) => c.to), [path.join('toolbox', 'fix-users'), ...LIB_FILES.map((f) => path.join('lib', f))]);
   assert.match(JSON.parse(plan.files.find((f) => f.path === 'pulpfixer.json').content).commands['fix-users'].description, /promoted/, 'the description is optional');
 
   assert.throws(() => planRepo({ ...base, name: '../x' }), /not a valid tool name/);
@@ -76,7 +76,7 @@ test('writeRepo builds the repo and removes the scratch tool only afterwards', (
   const target = path.join(wb.repos, 'fix-users');
   const plan = planRepo({ name: 'fix-users', description: 'Fix users', scratchRoot: wb.scratchRoot, libDir: wb.libDir, target, versions: VERSIONS });
   writeRepo(plan, { removeFrom: path.join(wb.scratchRoot, 'fix-users') });
-  for (const f of ['package.json', 'pulpfixer.json', '.gitignore', '.npmrc', 'README.md', 'files/.gitkeep', 'tools/fix-users/index.mjs', 'tools/fix-users/ids.json', ...LIB_FILES.map((l) => `lib/${l}`)]) {
+  for (const f of ['package.json', 'pulpfixer.json', '.gitignore', '.npmrc', 'README.md', 'files/.gitkeep', 'toolbox/fix-users/index.mjs', 'toolbox/fix-users/ids.json', ...LIB_FILES.map((l) => `lib/${l}`)]) {
     assert.ok(fs.existsSync(path.join(target, ...f.split('/'))), f);
   }
   assert.equal(fs.existsSync(path.join(wb.scratchRoot, 'fix-users')), false, 'the scratch folder is gone');
@@ -94,7 +94,7 @@ test('a failed write removes the half-made repo and keeps the scratch tool', () 
 });
 
 test('wb-promote usage errors are exit 2 and nothing is written', () => {
-  const script = path.join(here, '..', 'tools', 'wb-promote', 'index.mjs');
+  const script = path.join(here, '..', 'toolbox', 'wb-promote', 'index.mjs');
   const run = (...a) => spawnSync(process.execPath, [script, ...a], { encoding: 'utf8' });
   assert.equal(run().status, 2);
   assert.equal(run('x').status, 2, 'the default mode needs a description');
