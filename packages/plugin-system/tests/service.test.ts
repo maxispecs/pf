@@ -84,6 +84,10 @@ test('the service sources ship with the package: core, switcher and updates modu
   assert.match(core, /protocol ServiceModule/);
   assert.match(core, /RegisterEventHotKey/);
   assert.match(core, /NSStatusItem|statusItem/);
+  // left click opens Settings, right click shows the menu (a status item with a menu always opens it, so it is attached per click)
+  assert.match(core, /sendAction\(on: \[\.leftMouseUp, \.rightMouseUp\]\)/);
+  assert.match(core, /\.rightMouseUp/);
+  assert.match(core, /statusItem\.menu = nil/);
   // top-level code lives in main.swift only
   assert.match(fs.readFileSync(path.join(serviceSourceDir(), 'main.swift'), 'utf8'), /app\.run\(\)/);
   for (const f of ['service.swift', 'settings.swift', 'switcher.swift', 'updates.swift']) assert.doesNotMatch(fs.readFileSync(path.join(serviceSourceDir(), f), 'utf8'), /app\.run\(\)/);
@@ -444,8 +448,11 @@ test('the Settings window shows what pf keeps: General (hotkey, repos folder), m
   const win = fs.readFileSync(path.join(serviceSourceDir(), 'settings.swift'), 'utf8');
   assert.match(win, /"switcherHotkey"/);
   assert.match(win, /"reposDir"/);
-  for (const title of ['General', 'Modules', 'Permissions', 'Updates', 'Service']) assert.match(win, new RegExp(`card\\("${title}"`));
   assert.match(win, /enum SettingsPage/);
+  // one sidebar tab per category, each a click that switches the page
+  for (const title of ['General', 'Modules', 'Permissions', 'Updates', 'Service']) assert.match(win, new RegExp(`return "${title}"`));
+  assert.match(win, /case general, modules, permissions, updates, service/);
+  assert.match(win, /self\?\.select\(page\)/);
 });
 
 test('refreshService({ restart: false }) rewrites service.json and does not restart the service', async () => {

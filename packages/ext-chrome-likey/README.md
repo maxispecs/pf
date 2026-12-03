@@ -8,8 +8,8 @@ pnpm build        # from the repo root, or: node scripts/build.mjs
 
 Open `chrome://extensions`, turn on Developer mode, **Load unpacked**, pick `dist/extension`.
 
-- Save: toolbar popup, right-click menu (**Likey: save page**, **Likey: save selection**), or `Alt+Shift+L` / `Alt+Shift+K`.
-- See: **See what I saved**, or `Alt+Shift+O`.
+- Save: the toolbar button (selected text if any, else the page; no popup), right-click menu (**Likey: save page**, **Likey: save selection**), or `Alt+Shift+L` / `Alt+Shift+K`.
+- See: right-click the toolbar icon > **Open saved**, or `Alt+Shift+O`.
 - Presets (`src/extract/presets/`) read more from pages they recognize; add one file and a line in `presets/index.ts`.
 
 Full documentation: `packages/docs/content/plugins/likey.mdx`.

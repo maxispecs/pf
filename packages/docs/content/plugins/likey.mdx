@@ -31,10 +31,10 @@ then **Load unpacked** on `packages/ext-chrome-likey/dist/extension` (or stage i
 
 | How | What it saves |
 |-----|---------------|
-| Toolbar button, **Save this page** | The page: title, address, site, icon, description, image, author, date, price, and what a preset adds |
+| Click the toolbar button | The selected text if there is some (as below), else the page: title, address, site, icon, description, image, author, date, price, and what a preset adds |
 | Right-click the page, **Likey: save page**, or `Alt+Shift+L` | The same |
 | Select text, right-click, **Likey: save selection**, or `Alt+Shift+K` | The selected text, the heading it sits under, the address, and a link that reopens the page with that passage highlighted |
-| Toolbar button, **See what I saved**, right-click the toolbar icon, **Open saved**, or `Alt+Shift+O` | Opens the saved page |
+| Right-click the toolbar icon, **Open saved**, or `Alt+Shift+O` | Opens the saved page |
 
 The shortcuts can be changed at `chrome://extensions/shortcuts`. A badge on the toolbar icon says what happened (a tick, or `!` with the reason as its tooltip). Saving the same page again updates the item (new facts and time, your note kept) instead of adding another; each different selection is its own item. Only `http` and `https` pages can be saved.
 
@@ -46,7 +46,7 @@ The saved page lists everything by date and time, most recent first, grouped und
 
 ## One place for every browser profile: Also save to pf
 
-Each browser profile has its own copy of what Likey saved (an extension's storage is per profile). To have **one common place**, turn on **Likey > Settings > Also save to pf** in each profile (the **Settings** button in the popup or on the saved page, or **Settings** in the menu of the toolbar icon). Everything you save, annotate or delete is then also written to pf's state folder, `~/.pf/likey/items/`, one JSON file per saved thing, the same for every profile and every Chromium browser on the machine.
+Each browser profile has its own copy of what Likey saved (an extension's storage is per profile). To have **one common place**, turn on **Likey > Settings > Also save to pf** in each profile (**Settings** on the saved page, or **Settings** in the right-click menu of the toolbar icon). Everything you save, annotate or delete is then also written to pf's state folder, `~/.pf/likey/items/`, one JSON file per saved thing, the same for every profile and every Chromium browser on the machine.
 
 An extension cannot write outside the browser, so this uses Chrome's **native messaging**: `pf suite enable likey` (and `pf update`) register a small helper, `com.pulpfixer.likey`, in each browser's `NativeMessagingHosts` folder. Chrome starts it only when Likey asks, it writes into the state folder only, and only Likey's own extension id is allowed to start it. That id is the same in every profile because the manifest carries a `key`. Turning the option on asks Chrome once for the optional `nativeMessaging` permission, checks the helper answers, then **syncs**: items pf lacks are added, items other profiles saved arrive in this one.
 

@@ -1,5 +1,5 @@
 /**
- * Likey's service worker: the toolbar popup, the keyboard shortcuts and the context menu all end in `save`.
+ * Likey's service worker: the toolbar button, the keyboard shortcuts and the context menu all end in `save`.
  *
  * Nothing runs on a page until you ask: on a save the worker injects `content.js` into that tab (permitted by
  * `activeTab`, which a click, a shortcut or a menu item grants), asks it for the page or the selection, and stores
@@ -13,7 +13,6 @@ import { IdbStore } from './store/idb.ts';
 import type { LikeyHooks } from './content.ts';
 import type { ItemKind } from './types.ts';
 
-export type SaveRequest = { type: 'save'; kind: ItemKind };
 export type SaveReply = { ok: true; message: string; updated: boolean } | { ok: false; message: string };
 export type OpenSavedRequest = { type: 'open-saved' } | { type: 'open-settings' };
 export type SavedBroadcast = { type: 'item-saved' };
@@ -85,6 +84,17 @@ async function save(tab: chrome.tabs.Tab | undefined, kind: ItemKind, menu?: { f
   }
 }
 
+/** Whether the tab has selected text the extension can read (any frame). A page it cannot read has none. */
+async function hasSelection(tab: chrome.tabs.Tab | undefined): Promise<boolean> {
+  if (!tab?.id) return false;
+  try {
+    await readSelection(tab.id, undefined, undefined);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Show a short result on the toolbar icon of that tab. */
 async function flash(tabId: number, text: string, color: string, title: string): Promise<void> {
   try {
@@ -147,13 +157,21 @@ chrome.commands.onCommand.addListener((command, tab) => {
   })();
 });
 
-chrome.runtime.onMessage.addListener((message: SaveRequest | OpenSavedRequest, sender, sendResponse) => {
-  // only this extension's own pages (the popup) may ask
+/**
+ * The toolbar button saves at once (there is no popup): the selected text when there is some, else the page.
+ * Opening the saved page and the settings stay in the button's right-click menu.
+ */
+chrome.action.onClicked.addListener((tab) => {
+  void (async () => {
+    const target = tab ?? (await activeTab());
+    if (await hasSelection(target)) await save(target, 'selection');
+    else await save(target, 'page');
+  })();
+});
+
+chrome.runtime.onMessage.addListener((message: OpenSavedRequest, sender, sendResponse) => {
+  // only this extension's own pages may ask
   if (sender.id !== chrome.runtime.id) return false;
-  if (message?.type === 'save' && (message.kind === 'page' || message.kind === 'selection')) {
-    void activeTab().then((tab) => save(tab, message.kind)).then(sendResponse);
-    return true;
-  }
   if (message?.type === 'open-saved' || message?.type === 'open-settings') {
     void (message.type === 'open-saved' ? openSaved() : openSettings()).then(
       () => sendResponse({ ok: true }),

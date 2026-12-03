@@ -30,7 +30,6 @@ const common = { bundle: true, target: 'chrome114', logLevel: 'info', legalComme
 const entries = [
   { entryPoints: [path.join(pkgDir, 'src', 'background.ts')], outfile: path.join(out, 'background.js'), format: 'esm' },
   { entryPoints: [path.join(pkgDir, 'src', 'content.ts')], outfile: path.join(out, 'content.js'), format: 'iife' },
-  { entryPoints: [path.join(pkgDir, 'src', 'popup.ts')], outfile: path.join(out, 'popup.js'), format: 'iife' },
   { entryPoints: [path.join(pkgDir, 'src', 'saved.ts')], outfile: path.join(out, 'saved.js'), format: 'iife' },
   { entryPoints: [path.join(pkgDir, 'src', 'options.ts')], outfile: path.join(out, 'options.js'), format: 'iife' },
   // the native messaging host pf registers for Chrome (dist/host, next to the extension, not inside the folder Chrome loads)

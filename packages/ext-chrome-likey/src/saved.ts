@@ -307,7 +307,7 @@ importFile.addEventListener('change', () => {
     .catch((e: unknown) => toast(`Could not import: ${e instanceof Error ? e.message : String(e)}`));
 });
 
-// a save elsewhere (popup, shortcut, menu) shows up without a refresh
+// a save elsewhere (toolbar button, shortcut, menu) shows up without a refresh
 chrome.runtime.onMessage.addListener((message: SavedBroadcast) => {
   if (message?.type === 'item-saved') reload();
 });

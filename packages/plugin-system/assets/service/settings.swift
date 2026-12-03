@@ -1,6 +1,6 @@
-// The Settings window of the pulpfixer service: a small window (a sidebar and a page) that the menu bar item "Settings..." and
-// `pf service open` show. Its one page, Settings, shows and edits what pf already keeps: the hotkey and the new-repos folder
-// (General), what the modules say (Modules, Updates), the permissions the app may need, and the service itself.
+// The Settings window of the pulpfixer service: a small window (a sidebar of categories on the left and one page on the right)
+// that the menu bar item "Settings..." and `pf service open` show. Each category is a tab and shows or edits what pf already
+// keeps: General (the hotkey and the new-repos folder), Modules, Permissions, Updates and Service.
 //
 // Rules (the same as the rest of the service): this file holds mechanism only. Values, defaults, descriptions and validation come
 // from pf (`pf suite config --json`, `pf service status --json`); a change is a pf command run without a shell, never a write to
@@ -162,18 +162,38 @@ struct PfSetting {
     let source: String
 }
 
+/// The categories of the window: one tab in the sidebar and one page each. A new category is one case here, a `render` line and its rows.
 enum SettingsPage: CaseIterable {
-    case settings
+    case general, modules, permissions, updates, service
 
     var title: String {
         switch self {
-        case .settings: return "Settings"
+        case .general: return "General"
+        case .modules: return "Modules"
+        case .permissions: return "Permissions"
+        case .updates: return "Updates"
+        case .service: return "Service"
         }
     }
 
     var symbol: String {
         switch self {
-        case .settings: return "gearshape"
+        case .general: return "gearshape"
+        case .modules: return "square.grid.2x2"
+        case .permissions: return "lock.shield"
+        case .updates: return "arrow.triangle.2.circlepath"
+        case .service: return "menubar.rectangle"
+        }
+    }
+
+    /// One line under the page title.
+    var summary: String {
+        switch self {
+        case .general: return "How pulpfixer behaves and where it puts things."
+        case .modules: return "What the service does in the background."
+        case .permissions: return "What macOS has to allow for pulpfixer to work."
+        case .updates: return "Whether a newer pf is available."
+        case .service: return "The menu bar app itself."
         }
     }
 }
@@ -182,7 +202,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     private unowned let host: ServiceApp
     private var window: NSWindow?
     private let stack = NSStackView()
-    private var page: SettingsPage = .settings
+    private var page: SettingsPage = .general
+    private var scroll: NSScrollView?
+    private var sidebarButtons: [SettingsPage: NSButton] = [:]
 
     /// What pf said last (nil until the first answer arrives).
     private var settings: [String: PfSetting] = [:]
@@ -198,10 +220,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     private var saveButtons: [String: NSButton] = [:]
     private var needsRender = false
 
-    /// The settings shown in General, in this order, with the names the window gives them.
-    private let general: [(key: String, title: String)] = [
-        ("switcherHotkey", "Window switcher hotkey"),
-        ("reposDir", "Folder for new repos"),
+    /// The settings shown in General, as sections in this order: a section title, then its settings with the names the window gives them.
+    private let general: [(section: String, key: String, title: String)] = [
+        ("Window switcher", "switcherHotkey", "Hotkey"),
+        ("Repositories", "reposDir", "Folder for new repos"),
     ]
 
     init(host: ServiceApp) {
@@ -260,6 +282,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
         scroll.borderType = .noBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(scroll)
+        self.scroll = scroll
 
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -304,18 +327,38 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     private func sidebarItem(_ page: SettingsPage) -> NSView {
-        let button = NSButton(title: "  " + page.title, target: nil, action: nil)
+        let button = ActionButton(page.title) { [weak self] in self?.select(page) }
         if #available(macOS 11.0, *) {
             button.image = NSImage(systemSymbolName: page.symbol, accessibilityDescription: page.title)
             button.imagePosition = .imageLeading
         }
         button.bezelStyle = .recessed
         button.setButtonType(.pushOnPushOff)
-        button.state = page == self.page ? .on : .off
         button.alignment = .left
         button.translatesAutoresizingMaskIntoConstraints = false
         button.widthAnchor.constraint(equalToConstant: 156).isActive = true
+        sidebarButtons[page] = button
         return button
+    }
+
+    /// Show another category: the sidebar follows, the page starts at its top.
+    private func select(_ next: SettingsPage) {
+        page = next
+        render(force: true)
+        if let scroll = scroll {
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+    }
+
+    /// Mark the current tab (a push-on-push-off button flips itself when clicked, so every state is set again) and flag Updates when a newer pf exists.
+    private func refreshSidebar() {
+        for (item, button) in sidebarButtons {
+            button.state = item == page ? .on : .off
+            var title = "  " + item.title
+            if item == .updates, host.modules.first(where: { $0.id == "updates" })?.attention != nil { title += "  \u{25CF}" }
+            button.title = title
+        }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -387,8 +430,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
             view.removeFromSuperview()
         }
         saveButtons = [:]
+        refreshSidebar()
+        add(makeLabel(page.title, size: 24, weight: .bold))
+        add(makeLabel(page.summary, size: 13, color: .secondaryLabelColor, wraps: true))
+        if let why = host.problem {
+            add(card("Configuration", [row("service.json cannot be used", why + ". Run: pf service install", [])]))
+        }
         switch page {
-        case .settings: renderSettings()
+        case .general: renderGeneral()
+        case .modules: add(card("Running modules", moduleRows()))
+        case .permissions: add(card("macOS access", permissionRows()))
+        case .updates: renderUpdates()
+        case .service: add(card("pulpfixer service", serviceRows()))
         }
     }
 
@@ -397,18 +450,30 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
         view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
 
-    private func renderSettings() {
-        add(makeLabel("Settings", size: 24, weight: .bold))
-        if let why = host.problem {
-            add(card("Configuration", [row("service.json cannot be used", why + ". Run: pf service install", [])]))
+    /// General: one section per group of settings (`general`), or one card that says why there is nothing to show yet.
+    private func renderGeneral() {
+        if let why = loadFailure {
+            add(card("Settings", [row("Could not read the settings", why, [ActionButton("Try again") { [weak self] in self?.loadData() }])]))
+            return
         }
-        add(card("General", generalRows()))
-        add(card("Modules", moduleRows()))
-        add(card("Permissions", permissionRows()))
+        if settings.isEmpty {
+            add(card("Settings", [row("Reading the settings...", nil, [])]))
+            return
+        }
+        var sections: [String] = []
+        for entry in general where !sections.contains(entry.section) { sections.append(entry.section) }
+        for section in sections {
+            let rows = general.filter { $0.section == section }.compactMap { entry in settings[entry.key].map { fieldRow(entry.title, $0) } }
+            if !rows.isEmpty { add(card(section, rows)) }
+        }
+    }
+
+    private func renderUpdates() {
         if let updates = host.modules.first(where: { $0.id == "updates" }) {
-            add(card("Updates", [moduleRow(updates)]))
+            add(card("pf updates", [moduleRow(updates)]))
+        } else {
+            add(card("pf updates", [row("The update check is not running", nil, [])]))
         }
-        add(card("Service", serviceRows()))
     }
 
     /// A titled section: a small heading and its rows inside a rounded panel, with a thin line between rows.
@@ -471,16 +536,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     // MARK: General
-
-    private func generalRows() -> [NSView] {
-        if let why = loadFailure {
-            return [row("Could not read the settings", why, [ActionButton("Try again") { [weak self] in self?.loadData() }])]
-        }
-        if settings.isEmpty {
-            return [row("Reading the settings...", nil, [])]
-        }
-        return general.compactMap { entry in settings[entry.key].map { fieldRow(entry.title, $0) } }
-    }
 
     private func fieldRow(_ title: String, _ setting: PfSetting) -> NSView {
         let key = setting.key

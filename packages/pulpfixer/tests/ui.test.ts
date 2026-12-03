@@ -40,6 +40,27 @@ test('banner shows the stack version when the build has one', () => {
   );
 });
 
+test('banner paints the name gray when PF_BANNER_GRAY is set', () => {
+  const saved = { gray: process.env.PF_BANNER_GRAY, force: process.env.FORCE_COLOR, no: process.env.NO_COLOR };
+  try {
+    delete process.env.NO_COLOR;
+    process.env.FORCE_COLOR = '1';
+    delete process.env.PF_BANNER_GRAY;
+    const red = renderBanner({ version: '2.0.0', stack: '12.4.0' }, palette(process.stderr));
+    assert.match(red, /\x1b\[31mpf/);
+    process.env.PF_BANNER_GRAY = '1';
+    const gray = renderBanner({ version: '2.0.0', stack: '12.4.0' }, palette(process.stderr));
+    assert.match(gray, /\x1b\[38;5;245mpf/);
+    assert.doesNotMatch(gray, /\x1b\[31m/);
+    assert.equal(stripAnsi(gray), 'pf v2.0 (v12.4)');
+  } finally {
+    for (const [k, v] of [['PF_BANNER_GRAY', saved.gray], ['FORCE_COLOR', saved.force], ['NO_COLOR', saved.no]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
 test('banner hints at a newer version only when there is one', () => {
   assert.match(renderBanner({ version: '2.0.0', latest: '2.1.0' }, off), /v2\.1 available, run pf update/);
   assert.doesNotMatch(renderBanner({ version: '2.1.0', latest: '2.1.0' }, off), /available/);

@@ -341,7 +341,7 @@ export class ActionsService implements vscode.Disposable {
 		}
 		// Without shell integration we cannot tell whether a terminal is idle, so only a known-idle one is reused.
 		const reusable = existing?.shellIntegration !== undefined ? existing : undefined;
-		const terminal = reusable ?? vscode.window.createTerminal({ name, cwd: folder.uri });
+		const terminal = reusable ?? vscode.window.createTerminal({ name, cwd: folder.uri, env: { PF_BANNER_GRAY: '1' } });
 		terminal.show();
 		const line = commandLine(pfCommand(), buttonArgv(action));
 		this.sent.set(terminal, line.trim());

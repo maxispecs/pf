@@ -467,11 +467,30 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshIcon()
     }
 
+    /// Left click shows the Settings window, right click (or Control-click) the menu. An `NSStatusItem` that has a `menu` always
+    /// opens it on a click, so the menu is kept here and attached only for the one right click that shows it.
+    private let statusMenu = NSMenu()
+
     private func buildStatusItem() {
         refreshIcon()
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
+        statusMenu.delegate = self
+        guard let button = statusItem.button else { return }
+        button.target = self
+        button.action = #selector(statusItemClicked(_:))
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    }
+
+    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        guard let event = NSApp.currentEvent else { return showSettings() }
+        let isMenuClick = event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control))
+        if isMenuClick {
+            statusItem.menu = statusMenu
+            sender.performClick(nil)
+            // performClick runs the menu until it closes; without this the next left click would open the menu again
+            statusItem.menu = nil
+        } else {
+            showSettings()
+        }
     }
 
     /// The menu is rebuilt each time it opens, so a module's line is always current.
