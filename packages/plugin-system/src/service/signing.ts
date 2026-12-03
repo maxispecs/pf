@@ -1,0 +1,214 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+/**
+ * How the pulpfixer service app is signed. macOS keeps a permission (Automation for Chrome, Login Items) against the
+ * app's code signature. An ad hoc signature has no certificate behind it, so a rebuilt app cannot be matched to the
+ * entry the old one left: System Settings still shows the permission on, and the app is refused. Signing every build
+ * with the same certificate (the way a vendor's releases share one Developer ID) keeps the match, so pf makes a
+ * self-signed code signing certificate in the login keychain once (macOS asks for Touch ID or the password to trust
+ * it) and signs with that. Nothing here reads or prints key material: the key lives in a 0700 temp folder for the
+ * length of one import and in the keychain after it.
+ */
+
+/** The common name of the certificate pf makes. */
+export const IDENTITY_NAME = 'pulpfixer service (local)';
+/** Part of the service's build stamp: raise it when the way the app is signed changes, so installed apps are rebuilt. */
+export const SIGN_SCHEME = 'local-cert-1';
+/** The `openssl` that macOS ships (LibreSSL): its `pkcs12` files are the ones `security import` reads on every macOS. */
+export const OPENSSL = '/usr/bin/openssl';
+const CODESIGN = '/usr/bin/codesign';
+const SECURITY = '/usr/bin/security';
+
+export type SigningKind = 'local' | 'custom' | 'adhoc';
+
+export interface Identity {
+  /** SHA-1 of the certificate, 40 hex digits, uppercase. */
+  hash: string;
+  name: string;
+}
+
+export interface Signing {
+  kind: SigningKind;
+  identity?: Identity;
+}
+
+/** Parse `security find-identity -v -p codesigning`: lines like `  1) 0123...ABCD "name" (CSSMERR_...)`. */
+export function parseIdentities(text: string): Identity[] {
+  const found: Identity[] = [];
+  for (const line of text.split('\n')) {
+    const m = /^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(.*)"/.exec(line);
+    if (m) found.push({ hash: m[1]!.toUpperCase(), name: m[2]! });
+  }
+  return found;
+}
+
+/**
+ * Pick the identity to sign with from the valid ones: `override` (`PF_SIGN_IDENTITY`: a name or a hash, e.g. a
+ * Developer ID) wins and is `custom`; else the certificate pf made is `local`. Null when there is none.
+ */
+export function pickIdentity(identities: Identity[], override?: string): { kind: 'local' | 'custom'; identity: Identity } | null {
+  const wanted = override?.trim();
+  if (wanted) {
+    const hit = identities.find((i) => i.hash === wanted.toUpperCase() || i.name === wanted);
+    return hit ? { kind: 'custom', identity: hit } : null;
+  }
+  const local = identities.find((i) => i.name === IDENTITY_NAME);
+  return local ? { kind: 'local', identity: local } : null;
+}
+
+/**
+ * The designated requirement of a build signed with the local certificate: the app's identifier and that one
+ * certificate, so it is the same for every build and no other code with the identifier matches it.
+ */
+export function signRequirement(label: string, certHash: string): string {
+  return `designated => identifier "${label}" and certificate leaf = H"${certHash.toLowerCase()}"`;
+}
+
+/** Does a `codesign -d -r-` line name this certificate? (The tool prints the hash in lowercase.) */
+export function requirementHasCertificate(requirement: string, certHash: string): boolean {
+  return requirement.toLowerCase().includes(`h"${certHash.toLowerCase()}"`);
+}
+
+/** The `codesign` command for one build. A custom identity keeps codesign's own requirement (a Developer ID has a stable one). */
+export function codesignArgv(label: string, signing: Signing, requirement: string, target: string): string[] {
+  const argv = ['codesign', '--force', '--sign', signing.identity?.hash ?? '-', '--identifier', label];
+  if (signing.kind === 'local' || signing.kind === 'adhoc') argv.push('--requirements', `=${requirement}`);
+  argv.push(target);
+  return argv;
+}
+
+/** Forget the Automation grants macOS holds for the app (per user; no admin rights). */
+export function tccResetArgv(label: string): string[] {
+  return ['tccutil', 'reset', 'AppleEvents', label];
+}
+
+/**
+ * Should the Automation entry be reset before the rebuilt app is loaded? An ad hoc build is a new binary each time
+ * (the entry no longer matches, though Settings shows it on), so always; a certificate-signed build matches the old
+ * entry when the requirement is the same, so only when it changed (the switch from ad hoc, a new certificate).
+ */
+export function shouldResetPermissions(opts: { kind: SigningKind; hadApp: boolean; oldRequirement: string; newRequirement: string }): boolean {
+  if (opts.kind === 'adhoc') return true;
+  if (!opts.hadApp) return false;
+  return opts.oldRequirement !== opts.newRequirement;
+}
+
+export type SigningPlan = 'use' | 'create' | 'adhoc';
+
+/** What to do about the identity: use the one that exists, create it (a terminal and not turned off), or fall back to ad hoc. */
+export function planSigning(opts: { found: boolean; canCreate: boolean; override?: string }): SigningPlan {
+  if (opts.found) return 'use';
+  if (opts.override?.trim()) return 'adhoc'; // a named identity that is not there is never replaced by a made one
+  return opts.canCreate ? 'create' : 'adhoc';
+}
+
+/** The `[req]` config that makes a code signing certificate (`openssl req -x509 -config`). */
+export function opensslConfig(): string {
+  return `[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+
+[dn]
+CN = ${IDENTITY_NAME}
+
+[ext]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+subjectKeyIdentifier = hash
+`;
+}
+
+/** SHA-1 (uppercase hex) of the DER certificate inside a PEM text. */
+export function pemCertHash(pem: string): string {
+  const body = pem
+    .split('\n')
+    .filter((l) => l && !l.startsWith('-----'))
+    .join('');
+  return createHash('sha1').update(Buffer.from(body, 'base64')).digest('hex').toUpperCase();
+}
+
+export interface Exec {
+  (argv: string[], opts?: { env?: NodeJS.ProcessEnv; timeout?: number }): { ok: boolean; stdout: string; stderr: string };
+}
+
+const run: Exec = (argv, opts = {}) => {
+  try {
+    const r = spawnSync(argv[0]!, argv.slice(1), {
+      encoding: 'utf8',
+      timeout: opts.timeout ?? 30_000,
+      env: { ...process.env, ...(opts.env ?? {}), NO_COLOR: '1' },
+    });
+    return { ok: r.status === 0, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  } catch (e) {
+    return { ok: false, stdout: '', stderr: String(e) };
+  }
+};
+
+/** The valid code signing identities in the keychains. */
+export function listIdentities(exec: Exec = run): Identity[] {
+  const r = exec([SECURITY, 'find-identity', '-v', '-p', 'codesigning'], { timeout: 20_000 });
+  return r.ok ? parseIdentities(r.stdout) : [];
+}
+
+/** The identity to sign with, or null: `PF_SIGN_IDENTITY` or the certificate pf made. */
+export function findIdentity(exec: Exec = run, env: NodeJS.ProcessEnv = process.env): { kind: 'local' | 'custom'; identity: Identity } | null {
+  return pickIdentity(listIdentities(exec), env.PF_SIGN_IDENTITY);
+}
+
+/** The login keychain file. */
+export function loginKeychain(): string {
+  const dir = path.join(os.homedir(), 'Library', 'Keychains');
+  const modern = path.join(dir, 'login.keychain-db');
+  return fs.existsSync(modern) ? modern : path.join(dir, 'login.keychain');
+}
+
+export type CreateResult = { ok: true; identity: Identity } | { ok: false; reason: string };
+
+const tail = (s: string): string => s.trim().split('\n').slice(-3).join(' ').slice(0, 300);
+
+/**
+ * Make the certificate and put it in the login keychain: `openssl` makes a key and a 10 year self-signed code
+ * signing certificate in a private temp folder, `security import` takes them in (codesign may use the key), and
+ * `security add-trusted-cert -p codeSign` trusts it for signing, which is the step macOS asks Touch ID or the
+ * password for. The temp folder is removed whatever happens; a certificate that was imported but could not be
+ * trusted is deleted again so a retry does not pile up copies.
+ */
+export function createIdentity(exec: Exec = run, keychain: string = loginKeychain()): CreateResult {
+  if (process.platform !== 'darwin') return { ok: false, reason: 'macOS only' };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-sign-'));
+  fs.chmodSync(dir, 0o700);
+  try {
+    const cfg = path.join(dir, 'req.cnf');
+    const key = path.join(dir, 'key.pem');
+    const cert = path.join(dir, 'cert.pem');
+    const p12 = path.join(dir, 'id.p12');
+    fs.writeFileSync(cfg, opensslConfig(), { mode: 0o600 });
+    const made = exec([OPENSSL, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '3650', '-config', cfg]);
+    if (!made.ok) return { ok: false, reason: `openssl could not make the certificate: ${tail(made.stderr)}` };
+    const pass = randomBytes(18).toString('hex');
+    const packed = exec([OPENSSL, 'pkcs12', '-export', '-inkey', key, '-in', cert, '-name', IDENTITY_NAME, '-out', p12, '-passout', 'env:PF_P12_PASS'], {
+      env: { PF_P12_PASS: pass },
+    });
+    if (!packed.ok) return { ok: false, reason: `openssl could not pack the certificate: ${tail(packed.stderr)}` };
+    const hash = pemCertHash(fs.readFileSync(cert, 'utf8'));
+    // the passphrase only protects a file that is deleted a moment later
+    const imported = exec([SECURITY, 'import', p12, '-k', keychain, '-P', pass, '-T', CODESIGN], { timeout: 60_000 });
+    if (!imported.ok) return { ok: false, reason: `the keychain refused the certificate: ${tail(imported.stderr)}` };
+    const trusted = exec([SECURITY, 'add-trusted-cert', '-p', 'codeSign', '-k', keychain, cert], { timeout: 180_000 });
+    if (!trusted.ok) {
+      exec([SECURITY, 'delete-identity', '-Z', hash, keychain], { timeout: 30_000 });
+      return { ok: false, reason: `the certificate was not trusted (${tail(trusted.stderr) || 'authorization was cancelled'})` };
+    }
+    const identity = listIdentities(exec).find((i) => i.hash === hash);
+    if (!identity) return { ok: false, reason: 'the certificate was imported but macOS does not list it as a valid signing identity' };
+    return { ok: true, identity };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}

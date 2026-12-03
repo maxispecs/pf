@@ -928,7 +928,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
                     self.chromeWindows = []
                     self.chromePins = []
                     if deniedNow {
-                        self.chromeMessage = "pulpfixer is not allowed to control Google Chrome"
+                        self.chromeMessage = "pulpfixer is not allowed to control Google Chrome. If Settings shows pulpfixer on, run: pf service repair"
                     } else {
                         self.chromeMessage = list == nil
                             ? "Could not read Chrome: allow pulpfixer in System Settings > Privacy & Security > Automation"

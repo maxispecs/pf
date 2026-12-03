@@ -8,6 +8,7 @@ const meta: MetaRecord = {
   'pulpfixer-vscode': 'pulpfixer extension (suite)',
   yubikey: 'YubiKey plugin',
   chrome: 'Chrome plugin',
+  likey: 'Likey (Chrome extension)',
   db: 'Database plugin',
   io: 'IO plugin',
   csv: 'CSV plugin',

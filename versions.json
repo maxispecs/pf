@@ -1,7 +1,7 @@
 {
   "stack": {
-    "version": "4.33",
-    "since": "2026-12-02"
+    "version": "4.36",
+    "since": "2026-12-03"
   },
   "categories": {
     "sdk": {
@@ -46,11 +46,17 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.68",
-      "since": "2026-12-02",
+      "version": "2.70",
+      "since": "2026-12-03",
       "type": "node",
       "featured": "regular",
       "category": "sdk"
+    },
+    "packages/ext-chrome-likey": {
+      "version": "1.1",
+      "since": "2026-12-03",
+      "type": "node",
+      "category": "integrations"
     },
     "packages/ext-pulpfixer-vscode": {
       "version": "2.33",
@@ -116,8 +122,8 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.30",
-      "since": "2026-12-02",
+      "version": "1.31",
+      "since": "2026-12-03",
       "type": "node",
       "category": "system",
       "featured": "regular"

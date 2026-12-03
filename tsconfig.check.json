@@ -20,6 +20,7 @@
     "packages/template-plugin/files/tests"
   ],
   "exclude": [
-    "packages/ext-pulpfixer-vscode"
+    "packages/ext-pulpfixer-vscode",
+    "packages/ext-chrome-likey"
   ]
 }

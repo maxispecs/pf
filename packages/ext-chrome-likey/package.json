@@ -1,0 +1,32 @@
+{
+  "name": "@pulpfixer/ext-chrome-likey",
+  "version": "1.1.0",
+  "description": "Likey: a Chrome extension (Manifest V3) that saves a whole page (product, article, service) or a text selection with where it came from, and lists what you saved, newest first. Site presets add extra fields. Load dist/extension unpacked.",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist/extension"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc -p tsconfig.json",
+    "icons": "node scripts/icons.mjs",
+    "prepack": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.300",
+    "@types/node": "^26.6.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  },
+  "keywords": [
+    "cellars:category=integrations"
+  ]
+}

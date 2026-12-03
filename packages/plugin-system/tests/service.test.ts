@@ -27,6 +27,7 @@ import {
   writeServiceConfig,
   serviceSourceDir,
   serviceSources,
+  serviceStatus,
   uninstallService,
   updateService,
 } from '../src/service/install.js';
@@ -373,6 +374,19 @@ test('pf service install, uninstall --dry-run and status change nothing', async 
     assert.equal(await serviceCommand.run({} as never, ['status', '--json']), 0);
     assert.deepEqual(fs.readdirSync(home), []);
     assert.deepEqual(fs.readdirSync(agents), []);
+  });
+});
+
+test('pf service sign and repair --dry-run change nothing; status says how the app is signed', async () => {
+  await withHome(async ({ home, agents }) => {
+    if (process.platform === 'darwin') {
+      assert.equal(await serviceCommand.run({} as never, ['sign', '--dry-run']), 0);
+      assert.equal(await serviceCommand.run({} as never, ['repair', '--dry-run']), 0);
+    }
+    assert.equal(await serviceCommand.run({} as never, ['sign', '--dry-run', 'x']), 2);
+    assert.deepEqual(fs.readdirSync(home), []);
+    assert.deepEqual(fs.readdirSync(agents), []);
+    assert.equal(serviceStatus().signing, 'none');
   });
 });
 

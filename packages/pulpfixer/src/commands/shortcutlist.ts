@@ -1,6 +1,8 @@
 import { GROUPS, type Command } from '@pulpfixer/kit/types';
 import { out, type Palette } from '@pulpfixer/kit/ui/palette';
+import { pick, type PickItem } from '@pulpfixer/kit/ui/picker';
 import { h2, termLine } from '@pulpfixer/kit/ui/text';
+import { interactive } from '@pulpfixer/kit/util';
 import { reservedWith, shortcutSet } from '../shortcutconfig.js';
 import { SHORTCUTS, type Shortcut } from './shortcuts.js';
 
@@ -17,17 +19,25 @@ function matches(s: Shortcut, filter: string): boolean {
   return [...s.names, s.target.join(' '), s.summary, s.group].some((x) => x.toLowerCase().includes(q));
 }
 
+/** The three columns of a row: the short names (`il, install-local`), the full command (`install local`), the summary. */
+const shortOf = (s: Shortcut) => s.names.join(', ');
+const fullOf = (s: Shortcut) => s.target.join(' ');
+
+/** Shortcuts in the order of the groups: the built-in groups first, then the ones configured shortcuts bring. */
+export function orderedShortcuts(list: Shortcut[]): Shortcut[] {
+  const groups = [...GROUPS, ...new Set(list.map((s) => s.group).filter((g) => !(GROUPS as readonly string[]).includes(g)))];
+  return groups.flatMap((g) => list.filter((s) => s.group === g));
+}
+
 /**
  * The shortcuts grouped by niche (Agent, Develop, Docs & deploy, ...), in the order of `GROUPS`,
- * as `pf r  pf dev  Run the repo` rows with aligned columns. Pure: returns the lines.
+ * as `r  dev  Run the repo` rows (letter, full word, description) with aligned columns. Pure: returns the lines.
  */
 export function shortcutLines(shortcuts: Shortcut[] = SHORTCUTS, c: Palette = out(), filter = ''): string[] {
   const list = filter ? shortcuts.filter((s) => matches(s, filter)) : shortcuts;
   if (!list.length) return [];
-  const short = (s: Shortcut) => s.names.map((n) => `pf ${n}`).join(', ');
-  const full = (s: Shortcut) => `pf ${s.target.join(' ')}`;
-  const shortW = Math.max(...list.map((s) => short(s).length));
-  const fullW = Math.max(...list.map((s) => full(s).length));
+  const shortW = Math.max(...list.map((s) => shortOf(s).length));
+  const fullW = Math.max(...list.map((s) => fullOf(s).length));
   const lines: string[] = [];
   // The built-in groups in their order, then the groups configured shortcuts bring (`Yours`, `Scratch actions`).
   const groups = [...GROUPS, ...new Set(list.map((s) => s.group).filter((g) => !(GROUPS as readonly string[]).includes(g)))];
@@ -37,21 +47,36 @@ export function shortcutLines(shortcuts: Shortcut[] = SHORTCUTS, c: Palette = ou
     if (lines.length) lines.push('');
     lines.push(h2(g, c));
     for (const s of inGroup) {
-      // Several names for one target are listed together: `pf up, pf put`.
-      const names = s.names.map((n) => termLine(`pf ${n}`, c)).join(c.dim(', '));
-      const gap = ' '.repeat(shortW - short(s).length);
+      // Several names for one target are listed together: `up, put`.
+      const names = s.names.map((n) => c.boldBrand(n)).join(c.dim(', '));
+      const gap = ' '.repeat(shortW - shortOf(s).length);
       const mark = originMark(s);
-      lines.push(`  ${names}${gap}  ${c.dim('=')} ${termLine(full(s), c)}${' '.repeat(fullW - full(s).length)}  ${s.summary}${mark ? c.dim(`  ${mark}`) : ''}`);
+      lines.push(`  ${names}${gap}  ${c.green(fullOf(s))}${' '.repeat(fullW - fullOf(s).length)}  ${s.summary}${mark ? c.dim(`  ${mark}`) : ''}`);
     }
   }
   return lines;
 }
 
+/** Picker rows: `letter  full word` as the label, the description (and origin mark) as the dim hint. */
+export function shortcutItems(list: Shortcut[]): PickItem<Shortcut>[] {
+  const shortW = Math.max(0, ...list.map((s) => shortOf(s).length));
+  const fullW = Math.max(0, ...list.map((s) => fullOf(s).length));
+  return list.map((s) => {
+    const mark = originMark(s);
+    return {
+      value: s,
+      label: `${pad(shortOf(s), shortW)}  ${pad(fullOf(s), fullW)}`,
+      hint: `${s.summary}${mark ? `  ${mark}` : ''}`,
+      group: s.group,
+    };
+  });
+}
+
 export const shortcutsCommand: Command = {
   name: 'shortcuts',
-  summary: 'List the shortcuts (pf s), grouped by what they are for',
+  summary: 'Pick a shortcut to run (pf s); a plain list without a terminal or with --list',
   group: 'Help',
-  usage: 'pf shortcuts [filter]',
+  usage: 'pf shortcuts [filter] [--list]',
   async run(ctx, args) {
     const c = out();
     const filter = args.filter((a) => !a.startsWith('-')).join(' ');
@@ -63,6 +88,25 @@ export const shortcutsCommand: Command = {
     if (!lines.length) {
       w(`No shortcut matches "${filter}". ${termLine('pf shortcuts', c)} lists them all.`);
       return 1;
+    }
+    // In a terminal: pick one with the arrow keys, enter runs it, esc leaves.
+    if (interactive() && !args.includes('--list')) {
+      const list = (filter ? set.list.filter((s) => matches(s, filter)) : set.list);
+      const items = shortcutItems(orderedShortcuts(list));
+      const chosen = await pick<Shortcut>('Shortcuts', items, {
+        search: true,
+        groupNames: false,
+        footer: 'type to filter · ↑/↓ move · enter run · esc exit',
+        trailer: set.skipped.map((k) => `  ${c.yellow('!')} ${c.dim(`shortcut "${k.name}" (${k.origin}) is not used: ${k.why}`)}`),
+      });
+      if (!chosen) return 0;
+      const { runTarget } = await import('../userrun.js');
+      const code = await runTarget(ctx, chosen.target);
+      if (code === null) {
+        process.stderr.write(`pf ${chosen.names[0]} stands for ${termLine(`pf ${fullOf(chosen)}`, c)}, which does not exist here\n`);
+        return 127;
+      }
+      return code;
     }
     w(`${c.bold('Shortcuts')}  ${c.dim('a short name for a full command; extra args pass through:')} ${termLine('pf ds --dry-run', c)}\n`);
     for (const l of lines) w(l);

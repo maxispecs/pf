@@ -1,7 +1,7 @@
 {
   "name": "pulpfixer-monorepo",
   "private": true,
-  "version": "4.33.0",
+  "version": "4.36.0",
   "type": "module",
   "description": "pf: unified developer CLI for any repo, any language (monorepo root)",
   "license": "MIT",
@@ -12,7 +12,7 @@
   "scripts": {
     "dev": "tsx --conditions=source packages/pulpfixer/src/bin/pf.ts",
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc -p tsconfig.check.json && pnpm --filter @pulpfixer/ext-pulpfixer-vscode typecheck",
+    "typecheck": "tsc -p tsconfig.check.json && pnpm --filter @pulpfixer/ext-pulpfixer-vscode typecheck && pnpm --filter @pulpfixer/ext-chrome-likey typecheck",
     "test": "node scripts/test.mjs",
     "pf": "node packages/pulpfixer/dist/bin/pf.js",
     "docs:dev": "pnpm --filter @pulpfixer/docs dev",

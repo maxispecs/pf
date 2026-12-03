@@ -13,6 +13,19 @@ import { interactive, which } from '@pulpfixer/kit/util';
 import { legacyLeftovers, removeLegacy, stopLegacy } from './legacy.js';
 import { featureRecorded } from '../suitestate.js';
 import { SERVICE_MODULES, SETTINGS_LINKS, modulesConfig, type ServiceModuleDef } from './modules.js';
+import {
+  SIGN_SCHEME,
+  codesignArgv,
+  createIdentity,
+  findIdentity,
+  planSigning,
+  requirementHasCertificate,
+  shouldResetPermissions,
+  signRequirement,
+  tccResetArgv,
+  type Signing,
+  type SigningKind,
+} from './signing.js';
 
 /**
  * Installing the pulpfixer service: a small native macOS menu bar app (`assets/service/*.swift`) that pf compiles
@@ -28,9 +41,10 @@ export const SERVICE_SCHEMA = 2;
 export const EXECUTABLE = 'pulpfixer';
 
 /**
- * The designated requirement the app is signed with. macOS keeps a permission (Automation for Chrome) against it. An
- * ad hoc signature without one is `cdhash H"..."`, which changes with every compile, so each rebuild made macOS forget
- * the grant; this one names the app and survives a rebuild. Part of `binaryStamp`: changing it rebuilds.
+ * The designated requirement of the **ad hoc** fallback signature (no certificate found and none could be made, see
+ * `signing.ts`). macOS keeps a permission (Automation for Chrome) against the signature, and an ad hoc one cannot be
+ * matched across two compiles, so with this one every rebuild resets the grant (pf clears the stale entry with
+ * `tccutil`); `pf service sign` makes the stable one. Part of `binaryStamp`: changing it rebuilds.
  */
 export const SIGN_REQUIREMENT = `designated => identifier "${LABEL}"`;
 
@@ -270,6 +284,7 @@ export function binaryStamp(dir: string = serviceSourceDir()): string {
     h.update(infoPlist('x'));
     h.update(launchAgentPlist('x', 'x'));
     h.update(SIGN_REQUIREMENT);
+    h.update(SIGN_SCHEME);
     h.update(String(SERVICE_SCHEMA));
     return h.digest('hex').slice(0, 12);
   } catch {
@@ -326,6 +341,8 @@ export interface ServiceStatus {
   legacy: string[];
   hotkey: string;
   paths: ServicePaths;
+  /** How the installed app is signed: `local` (pf's certificate) and `custom` keep macOS permissions across rebuilds, `adhoc` does not. */
+  signing: SigningKind | 'none';
 }
 
 export function serviceStatus(): ServiceStatus {
@@ -340,6 +357,7 @@ export function serviceStatus(): ServiceStatus {
     legacy: supported ? legacyLeftovers() : [],
     hotkey: suiteSetting('switcherHotkey')!.value,
     paths,
+    signing: supported && installed ? installedSigning(paths.app) : 'none',
   };
 }
 
@@ -439,12 +457,38 @@ export interface BuildFailure {
   hint?: string;
 }
 
+/** May a build make the signing certificate (it opens a macOS authorization dialog)? Only from a terminal; `PF_SIGN_CREATE=0` turns it off. */
+export function canCreateIdentity(env: NodeJS.ProcessEnv = process.env): boolean {
+  return interactive() && env.PF_SIGN_CREATE !== '0';
+}
+
+/** What the plan says about signing, for `pf service install` and `pf service sign`. */
+export function signingPlanLine(): string {
+  const found = findIdentity();
+  if (found) return `sign with ${found.kind === 'custom' ? 'your identity' : 'the local certificate'} "${found.identity.name}" (permissions survive rebuilds)`;
+  if (process.env.PF_SIGN_IDENTITY?.trim()) return `sign ad hoc (PF_SIGN_IDENTITY "${process.env.PF_SIGN_IDENTITY.trim()}" was not found in the keychain)`;
+  return canCreateIdentity()
+    ? 'create a local signing certificate once (macOS asks for Touch ID or your password), so permissions survive rebuilds'
+    : 'sign ad hoc (no terminal to create a certificate: pf service sign): permissions reset on each rebuild';
+}
+
+/** How the installed app is signed, from its designated requirement. */
+export function installedSigning(app: string = servicePaths().app): SigningKind | 'none' {
+  if (!fs.existsSync(app)) return 'none';
+  const req = designatedRequirement(app);
+  if (!req) return 'adhoc';
+  const found = findIdentity();
+  if (found && requirementHasCertificate(req, found.identity.hash)) return found.kind;
+  return /certificate leaf = H"/.test(req) ? 'local' : 'adhoc';
+}
+
 /**
  * Compile the service, swap it in, write its config and the LaunchAgent, and start it. An old window switcher helper
  * is stopped right before the new one starts (they share a hotkey) and its files are removed once the service is
- * loaded. Null on success.
+ * loaded. Signed with the identity of `signing.ts` (made once when `canCreate`, else ad hoc). When the signature
+ * changed the stale Automation entry is cleared first. Null on success.
  */
-async function buildAndLoad(version?: string): Promise<BuildFailure | null> {
+async function buildAndLoad(version?: string, canCreate: boolean = canCreateIdentity()): Promise<BuildFailure | null> {
   const paths = servicePaths();
   const sources = serviceSources();
   if (!sources.length) return { message: `the service sources are missing (${shortHome(serviceSourceDir())})`, hint: 'reinstall pf' };
@@ -465,19 +509,40 @@ async function buildAndLoad(version?: string): Promise<BuildFailure | null> {
   }
   fs.writeFileSync(path.join(staged, 'Contents', 'Info.plist'), infoPlist(version ?? '1.0'));
   // the images and the font are not in the app (they would be sealed into its signature): `writeServiceConfig` copies them next to it
-  // Ad hoc, but with a requirement that names the app instead of the hash of this compile, so macOS keeps the
-  // permissions the app was given when it is rebuilt.
-  const signed = capture(['codesign', '--force', '--sign', '-', '--identifier', LABEL, '--requirements', `=${SIGN_REQUIREMENT}`, staged], { timeout: 30_000 });
+  // Sign with a certificate that stays the same from build to build, so macOS keeps the permissions the app was given.
+  const found = findIdentity();
+  const plan = planSigning({ found: found !== null, canCreate, override: process.env.PF_SIGN_IDENTITY });
+  let signing: Signing = found ? { kind: found.kind, identity: found.identity } : { kind: 'adhoc' };
+  if (plan === 'create') {
+    say(out().dim('  creating a local signing certificate so permissions survive rebuilds: macOS asks for Touch ID or your password once'));
+    const made = createIdentity();
+    if (made.ok) signing = { kind: 'local', identity: made.identity };
+    else say(out().yellow(`  no signing certificate: ${made.reason}`));
+  }
+  const requirement = signing.kind === 'local' && signing.identity ? signRequirement(LABEL, signing.identity.hash) : SIGN_REQUIREMENT;
+  let signed = capture(codesignArgv(LABEL, signing, requirement, staged), { timeout: 60_000 });
+  if (!signed.ok && signing.kind !== 'adhoc') {
+    // the key could not be used (the keychain prompt was refused): an ad hoc build still works
+    say(out().yellow(`  signing with the certificate failed (${(signed.stderr || signed.stdout).trim().split('\n').slice(-1)[0] ?? 'no reason'}): signing ad hoc`));
+    signing = { kind: 'adhoc' };
+    signed = capture(codesignArgv(LABEL, signing, SIGN_REQUIREMENT, staged), { timeout: 30_000 });
+  }
   if (!signed.ok) {
     fs.rmSync(staged, { recursive: true, force: true });
     return { message: 'signing the service failed', hint: (signed.stderr || signed.stdout).trim().split('\n').slice(-4).join('\n') };
   }
-  // an app signed with a cdhash (an older pf) loses its permissions once, when the new one replaces it
+  if (signing.kind === 'adhoc') {
+    say(out().dim('  signed ad hoc: macOS forgets the permissions of an ad hoc app when it is rebuilt. pf service sign makes a certificate that keeps them.'));
+  }
   const hadApp = fs.existsSync(paths.binary);
-  const wasStable = hadApp && designatedRequirement(paths.app).includes(`identifier "${LABEL}"`);
+  const oldRequirement = hadApp ? designatedRequirement(paths.app) : '';
+  const newRequirement = designatedRequirement(staged);
+  const reset = shouldResetPermissions({ kind: signing.kind, hadApp, oldRequirement, newRequirement });
 
   await stopLegacy();
   await unload();
+  // the entry macOS holds no longer matches this build (Settings still shows it on): clear it so the next ask is a fresh one
+  if (reset) capture(tccResetArgv(LABEL), { timeout: 15_000 });
   fs.rmSync(paths.app, { recursive: true, force: true });
   fs.renameSync(staged, paths.app);
   writeServiceConfig(paths);
@@ -492,8 +557,12 @@ async function buildAndLoad(version?: string): Promise<BuildFailure | null> {
     if (notRunning) return { message: 'the service was installed but is not running', hint: notRunning };
   }
   removeLegacy();
-  if (hadApp && !wasStable && featureRecorded('chrome')) {
-    say(out().dim('  the app was compiled again: macOS may ask once more to let pulpfixer control Google Chrome (or use the link in the switcher). Later rebuilds keep it.'));
+  if (reset && hadApp && featureRecorded('chrome')) {
+    say(
+      out().dim(
+        `  the permission entry for the new build was reset: macOS asks once more to let pulpfixer control Google Chrome (or use the link in the switcher).${signing.kind === 'adhoc' ? '' : ' Later rebuilds keep it.'}`,
+      ),
+    );
   }
   return null;
 }
@@ -514,6 +583,7 @@ export async function installService(opts: InstallOptions = {}): Promise<number>
   say(`  app         ${c.bold('pulpfixer')}  ${c.dim('(a menu bar app; the process is called pulpfixer)')}`);
   for (const m of SERVICE_MODULES) say(`  module      ${c.bold(m.id)}  ${c.dim(m.summary)}`);
   say(`  compile     ${c.dim(shortHome(serviceSourceDir()))}  ->  ${shortHome(paths.app)}`);
+  say(`  signing     ${c.dim(signingPlanLine())}`);
   say(`  start at login  ${c.dim(shortHome(paths.launchAgent))}`);
   for (const line of legacyPlan()) say(`  ${line}`);
   say(`  needs       the Xcode command line tools (swiftc); no other permission, no network`);
@@ -598,6 +668,79 @@ export async function restartService(): Promise<number> {
 }
 
 /**
+ * `pf service sign`: make sure the app is signed with a certificate that stays the same from build to build (made
+ * once; macOS asks for Touch ID or the password to trust it), compiling and signing it again. Without a terminal it
+ * only works when the certificate already exists.
+ */
+export async function signService(opts: { yes?: boolean; dryRun?: boolean } = {}): Promise<number> {
+  const c = out();
+  const paths = servicePaths();
+  if (process.platform !== 'darwin') return problem('the pulpfixer service is for macOS only');
+  if (!serviceSources().length) return problem(`the service sources are missing (${shortHome(serviceSourceDir())})`, 'reinstall pf: pf update');
+  const found = findIdentity();
+  const current = installedSigning(paths.app);
+  say(c.bold('Sign the pulpfixer service'));
+  say(`  signing     ${c.dim(signingPlanLine())}`);
+  say(`  installed   ${c.dim(current === 'none' ? 'not installed (this installs it)' : current === 'adhoc' ? 'signed ad hoc' : 'already signed with a stable certificate')}`);
+  if (current === 'local' || current === 'custom') {
+    say(`\n${c.dim('nothing to do: rebuilds keep the permissions')}`);
+    return 0;
+  }
+  say(`  then        ${c.dim('compile and replace the app, clear the stale Automation entry, restart')}`);
+  if (opts.dryRun) {
+    say(`\n${c.dim('dry run: nothing was changed')}`);
+    return 0;
+  }
+  if (!found && !canCreateIdentity()) return problem('no terminal to ask for the certificate in', 'run pf service sign in a terminal');
+  if (!opts.yes) {
+    if (!interactive()) return problem('no terminal to confirm in', 'pass --yes');
+    if (!(await confirm('Sign the service with a stable certificate?', true))) {
+      say(c.dim('nothing changed'));
+      return 0;
+    }
+  }
+  const built = await buildAndLoad(undefined, true);
+  if (built) return problem(built.message, built.hint);
+  if (installedSigning(paths.app) === 'adhoc') return problem('the service is still signed ad hoc', 'the certificate could not be made or used; see the lines above');
+  say(`${c.green('✔')} signed. Later rebuilds keep the permissions you give it.`);
+  return 0;
+}
+
+/**
+ * `pf service repair`: the permission looks on in System Settings but the service is refused (a rebuilt app no longer
+ * matches the entry). Clear the Automation entry macOS holds for the app, restart it, and say where to allow it again.
+ */
+export async function repairService(opts: { yes?: boolean; dryRun?: boolean } = {}): Promise<number> {
+  const c = out();
+  const paths = servicePaths();
+  if (process.platform !== 'darwin') return problem('the pulpfixer service is for macOS only');
+  say(c.bold('Repair the pulpfixer service permissions'));
+  say(`  reset       ${c.dim(`Automation entries macOS holds for ${LABEL} (tccutil reset AppleEvents)`)}`);
+  if (fs.existsSync(paths.binary)) say(`  restart     ${c.dim('the service, so it asks again')}`);
+  if (opts.dryRun) {
+    say(`\n${c.dim('dry run: nothing was changed')}`);
+    return 0;
+  }
+  if (!opts.yes) {
+    if (!interactive()) return problem('no terminal to confirm in', 'pass --yes');
+    if (!(await confirm('Reset the permission entry?', true))) {
+      say(c.dim('nothing changed'));
+      return 0;
+    }
+  }
+  const reset = capture(tccResetArgv(LABEL), { timeout: 15_000 });
+  if (!reset.ok) return problem('tccutil could not reset the entry', (reset.stderr || reset.stdout).trim().split('\n').slice(-2).join('\n'));
+  if (fs.existsSync(paths.binary) && fs.existsSync(paths.launchAgent)) {
+    const failed = await ensureRunning(paths);
+    if (failed) return problem('the pulpfixer service did not start', failed);
+  }
+  say(`${c.green('✔')} reset. Open the switcher's Chrome category and allow the question macOS asks, or open the pane: open '${SETTINGS_LINKS.automation}'`);
+  if (installedSigning(paths.app) === 'adhoc') say(c.dim('  the app is signed ad hoc, so a rebuild resets this again: pf service sign'));
+  say(c.dim(`  Login Items: open '${SETTINGS_LINKS.loginItems}'`));
+  return 0;
+}
+
+/**
  * The `pf update` step for the service: when it is installed, rebuild it if this pf ships different sources than the
  * ones that were compiled (the stamp in `service.json`), refresh its config (how to run pf, the PATH, the modules),
  * and start it when it is not running. An old window switcher helper is replaced by the service (stopped, the service
@@ -660,13 +803,16 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
     // no config or unreadable: the service cannot run without it, so it is rebuilt
   }
 
-  if (now && have !== now) {
+  // the signing certificate exists but the app was built before it (signed ad hoc): sign it again
+  const resign = !!now && have === now && findIdentity()?.kind === 'local' && installedSigning(paths.app) === 'adhoc';
+
+  if ((now && have !== now) || resign) {
     if (opts.check) {
-      r.info('the pulpfixer service can update (this pf ships a newer one)');
+      r.info(resign ? 'the pulpfixer service can be signed with the local certificate (pf update does it)' : 'the pulpfixer service can update (this pf ships a newer one)');
       return 0;
     }
     if (opts.dryRun) {
-      r.info('would rebuild the pulpfixer service and restart it');
+      r.info(resign ? 'would sign the pulpfixer service with the local certificate and restart it' : 'would rebuild the pulpfixer service and restart it');
       return 0;
     }
     const failed = await buildAndLoad();
@@ -674,7 +820,7 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
       r.fail(`pulpfixer service: ${failed.message}${failed.hint ? ` (${failed.hint.split('\n')[0]})` : ''}`);
       return 1;
     }
-    r.ok('updated the pulpfixer service and restarted it');
+    r.ok(resign ? 'signed the pulpfixer service with the local certificate and restarted it' : 'updated the pulpfixer service and restarted it');
     return 0;
   }
 

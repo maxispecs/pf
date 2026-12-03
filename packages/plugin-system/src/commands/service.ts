@@ -3,14 +3,18 @@ import { shortHome } from '@pulpfixer/kit/suite-settings';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag } from '@pulpfixer/kit/util';
-import { installService, restartService, serviceStatus, uninstallService } from '../service/install.js';
+import { installService, repairService, restartService, serviceStatus, signService, uninstallService } from '../service/install.js';
 
 const USAGE = `Usage:
   pf service [status] [--json]           is the pulpfixer service installed and running, and its modules
   pf service install [--yes] [--dry-run] compile the service (needs the Xcode command line tools) and start it at login
   pf service uninstall [--yes] [--dry-run]
                                          stop the service and remove it
-  pf service restart                     restart it (reads its config again)`;
+  pf service restart                     restart it (reads its config again)
+  pf service sign [--yes] [--dry-run]    sign it with a stable local certificate (made once; macOS asks for Touch ID or
+                                         your password), so rebuilds keep its permissions
+  pf service repair [--yes] [--dry-run]  the permission shows on in System Settings but the service is refused: clear the
+                                         stale entry and restart`;
 
 function problem(message: string, code = 1): number {
   process.stderr.write(`${badgeLabel('error', err())} ${message}\n`);
@@ -22,7 +26,7 @@ function runStatus(json: boolean): number {
   if (json) {
     process.stdout.write(
       JSON.stringify(
-        { supported: s.supported, installed: s.installed, running: s.running, app: s.paths.app, modules: s.modules, legacy: s.legacy },
+        { supported: s.supported, installed: s.installed, running: s.running, app: s.paths.app, modules: s.modules, legacy: s.legacy, signing: s.signing },
         null,
         2,
       ) + '\n',
@@ -37,6 +41,10 @@ function runStatus(json: boolean): number {
   }
   w(`${c.bold('pulpfixer service')}  ${s.installed ? (s.running ? c.green('running') : c.yellow('installed, not running')) : c.dim('not installed')}`);
   if (s.installed) w(`  app      ${c.dim(shortHome(s.paths.app))}`);
+  if (s.installed) {
+    const how = s.signing === 'adhoc' ? c.yellow('ad hoc (permissions reset on rebuild: pf service sign)') : c.dim(s.signing === 'custom' ? 'your identity' : 'local certificate');
+    w(`  signing  ${how}`);
+  }
   w(`  modules`);
   for (const m of s.modules) w(`    ${c.bold(m.id)}  ${c.dim(m.summary)}${m.id === 'switcher' ? `  ${c.dim('hotkey')} ${s.hotkey}` : ''}`);
   if (s.legacy.length) w(c.yellow('  an old window switcher helper is still installed: ') + termLine('pf service install', c) + c.dim(' replaces it'));
@@ -48,14 +56,14 @@ export const serviceCommand: Command = {
   name: 'service',
   summary: 'The pulpfixer background service: a menu bar app that runs modules such as the window switcher (macOS)',
   group: 'Tools',
-  usage: 'pf service [status [--json] | install [--yes] [--dry-run] | uninstall [--yes] [--dry-run] | restart]',
+  usage: 'pf service [status [--json] | install [--yes] [--dry-run] | uninstall [--yes] [--dry-run] | restart | sign [--yes] [--dry-run] | repair [--yes] [--dry-run]]',
   async run(_ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
     const yes = takeFlag(rest, '--yes', '-y');
     const dryRun = takeFlag(rest, '--dry-run', '-n');
     const sub = rest.shift() ?? 'status';
-    const known = ['status', 'install', 'uninstall', 'restart'];
+    const known = ['status', 'install', 'uninstall', 'restart', 'sign', 'repair'];
     if (!known.includes(sub)) return problem(`unknown subcommand "${sub}"\n${USAGE}`, 2);
     const extra = rest.find((a) => a.startsWith('-')) ?? rest[0];
     if (extra !== undefined) return problem(`unexpected "${extra}"\n${USAGE}`, 2);
@@ -66,6 +74,10 @@ export const serviceCommand: Command = {
         return installService({ yes, dryRun });
       case 'uninstall':
         return uninstallService({ yes, dryRun });
+      case 'sign':
+        return signService({ yes, dryRun });
+      case 'repair':
+        return repairService({ yes, dryRun });
       default:
         return restartService();
     }
