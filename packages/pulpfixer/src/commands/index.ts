@@ -30,6 +30,7 @@ import { profileCommand } from './profile.js';
 import { publishCommand } from './publish.js';
 import { repoCommand } from './repo.js';
 import { newCommand } from './new.js';
+import { sdkCommand } from './sdk.js';
 import { templateCommand } from './template.js';
 import { pluginCommands } from '../plugins/index.js';
 
@@ -56,6 +57,7 @@ export function allCommands(): Command[] {
     repoCommand,
     templateCommand,
     newCommand,
+    sdkCommand,
     profileCommand,
     doctorCommand,
     setupCommand,

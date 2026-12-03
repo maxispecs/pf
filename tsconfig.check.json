@@ -15,7 +15,9 @@
     "packages/template-io-adapter/files/src",
     "packages/template-io-adapter/files/tests",
     "packages/template-scratch/files/src",
-    "packages/template-scratch/files/tests"
+    "packages/template-scratch/files/tests",
+    "packages/template-plugin/files/src",
+    "packages/template-plugin/files/tests"
   ],
   "exclude": [
     "packages/ext-pulpfixer-vscode"

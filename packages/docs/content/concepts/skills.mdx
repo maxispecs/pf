@@ -45,6 +45,10 @@ An install keeps the package's `package.json` in the skill folder, which marks i
 
 A skill named `available`, `install`, `update`, `remove` or `run` runs as `pf skill run <name>`.
 
+## Writing a skill to share
+
+`pf template apply skill <name>` (or `pf sdk repo skill <name>`) creates `~/dev/skill-<name>`: a repo whose root is the skill folder (`SKILL.md`, `reference.md`, `scripts/`), published as `@pf-skills/<name>` with `pf ps` and installed with `pf skill install <name>`. It has a test that the frontmatter `name` matches the package (pf installs into a folder of that name), that the files `SKILL.md` names exist, and that no secret is in it. The bundled `skill` skill guides the agent that writes it. See [Templates](/templates#the-skill-template).
+
 ## Skills that ship with pf
 
 Four skills are packages that pf depends on, so they always match the pf you run and need no registry:

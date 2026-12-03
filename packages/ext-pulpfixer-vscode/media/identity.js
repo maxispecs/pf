@@ -116,19 +116,26 @@
 	}
 
 	/** The `+added -removed` pair for a diff size; null when it is missing, malformed or empty. Cached data is not trusted. */
-	function linesEl(lines, plain) {
+	function linesEl(lines, plain, delta) {
 		const ok = n => typeof n === 'number' && Number.isInteger(n) && n >= 0;
 		if (!lines || !ok(lines.added) || !ok(lines.removed) || (lines.added === 0 && lines.removed === 0)) {
 			return null;
 		}
 		const el = h('span', plain ? 'lines lines-plain' : 'lines');
 		el.title = lines.added + (lines.added === 1 ? ' line added, ' : ' lines added, ') + lines.removed + (lines.removed === 1 ? ' line removed' : ' lines removed');
+		if (delta) {
+			// One net number (added minus removed) instead of the pair.
+			const net = lines.added - lines.removed;
+			el.title = (net > 0 ? '+' : net < 0 ? '\u2212' : '') + compactCount(Math.abs(net)) + ' net lines (' + el.title + ')';
+			el.append(h('span', 'lines-delta', (net > 0 ? '+' : net < 0 ? '\u2212' : '\u00b1') + compactCount(Math.abs(net))));
+			return el;
+		}
 		el.append(h('span', 'lines-added', '+' + compactCount(lines.added)), h('span', 'lines-removed', '\u2212' + compactCount(lines.removed)));
 		return el;
 	}
 
-	function linesText(lines) {
-		const el = linesEl(lines);
+	function linesText(lines, delta) {
+		const el = linesEl(lines, false, delta);
 		return el ? ' (' + el.title + ')' : '';
 	}
 
@@ -221,12 +228,12 @@
 			for (const commit of commits) {
 				const row = h('div', 'agent');
 				const state = commit.pushed === true ? 'Pushed' : commit.pushed === false ? 'Not pushed' : '';
-				row.title = String(commit.hash).slice(0, 7) + ' ' + commit.title + (state ? ' (' + state.toLowerCase() + ')' : '') + linesText(commit.lines);
+				row.title = String(commit.hash).slice(0, 7) + ' ' + commit.title + (state ? ' (' + state.toLowerCase() + ')' : '') + linesText(commit.lines, true);
 				const time = h('span', 'agent-time');
 				const icon = h('span', 'codicon codicon-git-commit commit-icon' + (commit.pushed === true ? ' commit-pushed' : commit.pushed === false ? ' commit-local' : ''));
 				row.append(icon, h('span', 'agent-title', commit.title));
-				// Committed lines are plain (black and white); only the uncommitted ones are colored.
-				const commitLines = linesEl(commit.lines, true);
+				// Committed lines are plain (black and white) and show the net delta; only the uncommitted ones are colored pairs.
+				const commitLines = linesEl(commit.lines, true, true);
 				if (commitLines) {
 					row.append(commitLines);
 				}

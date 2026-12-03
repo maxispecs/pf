@@ -8,6 +8,7 @@ const meta: MetaRecord = {
   'tools-and-repo': 'Tools and repo setup',
   shortcuts: 'Shortcuts',
   'scratch-actions': 'Scratch actions',
+  sdk: 'SDK',
 }
 
 export default meta

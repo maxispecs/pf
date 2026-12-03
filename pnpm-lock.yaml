@@ -232,6 +232,12 @@ importers:
         specifier: workspace:*
         version: link:../plugin-io
 
+  packages/template-plugin:
+    devDependencies:
+      '@pulpfixer/kit':
+        specifier: workspace:*
+        version: link:../kit
+
   packages/template-query-package:
     devDependencies:
       '@pulpfixer/kit':
@@ -242,6 +248,8 @@ importers:
         version: link:../plugin-db
 
   packages/template-scratch: {}
+
+  packages/template-skill: {}
 
   workbench:
     dependencies:

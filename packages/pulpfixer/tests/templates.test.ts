@@ -77,7 +77,7 @@ test('pf template is a command, and template packages are not pinned by core', (
   assert.ok(isPreset({ name: '@pulpfixer/template-query-package' }));
   assert.equal(templatePackage('query-package'), '@pulpfixer/template-query-package');
   assert.equal(templateOfPackage('@pulpfixer/template-query-package'), 'query-package');
-  for (const t of ['pipe-package', 'io-adapter', 'scratch']) {
+  for (const t of ['pipe-package', 'io-adapter', 'scratch', 'plugin', 'skill']) {
     assert.ok(isPreset({ name: `@pulpfixer/template-${t}` }));
     assert.equal(templatePackage(t), `@pulpfixer/template-${t}`);
     assert.equal(templateOfPackage(`@pulpfixer/template-${t}`), t);
@@ -386,8 +386,41 @@ test('the scratch template renders a private sample repo with a pf command', () 
   assert.ok('error' in resolveParams(r.t.params, { name: 'Bad Name' }));
 });
 
-test('the bundled skills for pipes and adapters exist and name their template', () => {
-  for (const [skill, template] of [['pipe-package', 'pf template apply pipe-package'], ['io-adapter', 'pf template apply io-adapter']] as const) {
+test('the plugin template renders a registry plugin with a sample command', () => {
+  const r = renderBundled('plugin', { name: 'acme-api' });
+  assert.deepEqual(r.values, { name: 'acme-api', summary: 'The acme-api plugin for pf' });
+  assert.deepEqual(renderDir(r.t, r.values), { dir: 'plugin-acme-api' });
+  for (const p of ['package.json', '.gitignore', '.npmrc', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'src/index.ts', 'src/hello.ts', 'tests/plugin.test.ts', 'tsconfig.json', 'tsconfig.build.json']) assert.ok(p in r.byPath, p);
+  assert.equal(r.pkg.name, '@pf-plugins/acme-api');
+  assert.deepEqual(Object.keys(r.pkg.dependencies), ['@pulpfixer/kit']);
+  assert.equal(r.pkg.dependencies['@pulpfixer/kit'], `^${r.versions['@pulpfixer/kit']}`);
+  assert.ok(r.pkg.scripts['publish:cellars']);
+  assert.match(r.byPath['.npmrc']!, /_authToken=\$\{NPM_TOKEN\}/);
+  assert.match(r.byPath['.npmrc']!, /@pf-plugins:registry=/);
+  assert.match(r.byPath['src/index.ts']!, /name: 'acme-api'/);
+  assert.match(r.byPath['src/index.ts']!, /usage: 'pf acme-api \[<who>\]'/);
+  assert.equal(JSON.parse(r.byPath['pulpfixer.json']!).name, 'plugin-acme-api');
+  assert.ok('error' in resolveParams(r.t.params, { name: 'Bad Name' }));
+  assert.ok('error' in resolveParams(r.t.params, { name: '1abc' }));
+});
+
+test('the skill template renders a skill package whose name is the folder pf installs it into', () => {
+  const r = renderBundled('skill', { name: 'release-notes', summary: 'Write release notes. Use when the user asks for them.' });
+  assert.deepEqual(renderDir(r.t, r.values), { dir: 'skill-release-notes' });
+  for (const p of ['package.json', '.gitignore', '.npmrc', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'SKILL.md', 'reference.md', 'scripts/hello.mjs', 'tests/skill.test.mjs']) assert.ok(p in r.byPath, p);
+  assert.equal(r.pkg.name, '@pf-skills/release-notes');
+  assert.equal(r.pkg.dependencies, undefined);
+  assert.deepEqual(r.pkg.files, ['SKILL.md', 'reference.md', 'scripts']);
+  assert.match(r.byPath['.npmrc']!, /_authToken=\$\{NPM_TOKEN\}/);
+  assert.match(r.byPath['.npmrc']!, /@pf-skills:registry=/);
+  assert.match(r.byPath['SKILL.md']!, /^---\nname: release-notes\ndescription: "Write release notes. Use when the user asks for them."\n---/);
+  assert.equal(JSON.parse(r.byPath['pulpfixer.json']!).name, 'skill-release-notes');
+  assert.ok('error' in resolveParams(r.t.params, { name: 'Bad Name' }));
+  assert.equal(resolveParams(r.t.params, { name: 'ab' }) && 'values' in resolveParams(r.t.params, { name: 'ab' }), true);
+});
+
+test('the bundled skills for pipes, adapters, plugins and skills exist and name their template', () => {
+  for (const [skill, template] of [['pipe-package', 'pf template apply pipe-package'], ['io-adapter', 'pf template apply io-adapter'], ['plugin', 'pf template apply plugin'], ['skill', 'pf template apply skill']] as const) {
     const text = fs.readFileSync(path.join(repoRoot, 'packages', 'pulpfixer', 'assets', 'skills', skill, 'SKILL.md'), 'utf8');
     assert.match(text, new RegExp(`^---\\nname: ${skill}\\n`));
     assert.ok(text.includes(template), skill);
