@@ -1,4 +1,6 @@
 import { capture } from '@pulpfixer/kit/exec';
+import { pluginSettings } from '@pulpfixer/kit/plugin-settings';
+import { bridgeFocus, bridgeListJson, type BridgeOptions } from './bridge.js';
 import { addPin, checkPinId, matchPins, pinnableUrl, readPins, writePins, type ChromePin, type MatchTab } from './pins.js';
 
 /** The JSON of `pf chrome windows --json` carries this; raise it when a field changes meaning (the switcher panel checks it). */
@@ -255,10 +257,65 @@ function notMac(): ChromeError | null {
   return process.platform === 'darwin' ? null : { error: 'the Chrome plugin works on macOS only (it uses AppleScript)', code: 1 };
 }
 
+// MARK: drivers
+
+/**
+ * How pf reads and focuses Chrome. `auto` (the default) uses the Chrome bridge extension when a host is connected
+ * (`bridge.ts`: no macOS permission needed) and AppleScript otherwise; `bridge` never uses AppleScript; `applescript` never
+ * uses the bridge. `PF_CHROME_DRIVER` overrides the saved setting (`pf chrome driver`, `plugins.chrome.driver`).
+ */
+export type Driver = 'auto' | 'bridge' | 'applescript';
+export const DRIVERS: readonly Driver[] = ['auto', 'bridge', 'applescript'];
+
+export const isDriver = (value: unknown): value is Driver => typeof value === 'string' && (DRIVERS as readonly string[]).includes(value);
+
+export function chromeDriver(env: NodeJS.ProcessEnv = process.env): Driver {
+  if (isDriver(env.PF_CHROME_DRIVER)) return env.PF_CHROME_DRIVER;
+  const saved = pluginSettings('chrome').driver;
+  return isDriver(saved) ? saved : 'auto';
+}
+
+/** Which way to read Chrome, and the test hooks for each. */
+export interface DriverOptions extends BridgeOptions {
+  driver?: Driver;
+  /** Tests: what brings Chrome to the front after a bridge focus (default `open -a`, which needs no Automation). */
+  activate?: () => void;
+  /** Tests: is Chrome running (default: the process list). */
+  running?: () => boolean | null;
+}
+
+const BRIDGE_HINT = 'load the Chrome bridge extension (pf suite enable chrome), or let pf use AppleScript: pf chrome driver auto';
+
+const activateChrome = (): void => {
+  if (process.platform === 'darwin') capture(['/usr/bin/open', '-a', CHROME_APP], { timeout: 10_000 });
+};
+
+/** Is Google Chrome running? null when that could not be found out. Asked of the process list, so it never triggers a macOS permission prompt. */
+export function chromeRunning(): boolean | null {
+  if (process.platform !== 'darwin') return null;
+  const r = capture(['/usr/bin/pgrep', '-x', CHROME_APP], { timeout: 5000 });
+  if (r.status === 0) return true;
+  return r.status === 1 ? false : null;
+}
+
 /** Chrome's windows with their tabs and URLs (inside pf only), front to back. Does not start Chrome. */
-export function listChromeRaw(): RawList | ChromeError {
+export function listChromeRaw(opts: DriverOptions = {}): RawList | ChromeError {
+  const driver = opts.driver ?? chromeDriver();
+  if (driver !== 'applescript') {
+    const json = bridgeListJson(opts);
+    if (json !== null) {
+      const parsed = parseRawList(json);
+      return 'error' in parsed ? { error: parsed.error, code: 1 } : parsed;
+    }
+    if (driver === 'bridge') {
+      if ((opts.running ?? chromeRunning)() === false) return { running: false, windows: [] };
+      return { error: 'the Chrome bridge is not connected', hint: BRIDGE_HINT, code: 1 };
+    }
+  }
   const bad = notMac();
   if (bad) return bad;
+  // asked of the process list first: AppleScript's own "is it running" may ask macOS for permission
+  if ((opts.running ?? chromeRunning)() === false) return { running: false, windows: [] };
   const r = capture(listArgv(), { timeout: 20_000 });
   if (!r.ok) {
     const f = describeFailure(r.stderr);
@@ -271,8 +328,8 @@ export function listChromeRaw(): RawList | ChromeError {
 }
 
 /** Chrome's windows with their tabs, front to back, and the pinned tabs. Does not start Chrome. */
-export function listChrome(opts: { pinsFile?: string; raw?: RawList } = {}): ChromeList | ChromeError {
-  const raw = opts.raw ?? listChromeRaw();
+export function listChrome(opts: { pinsFile?: string; raw?: RawList } & DriverOptions = {}): ChromeList | ChromeError {
+  const raw = opts.raw ?? listChromeRaw(opts);
   if ('error' in raw) return raw;
   const read = readPins(opts.pinsFile);
   // a pins file that is not ours is reported and left alone; the windows still list
@@ -280,12 +337,35 @@ export function listChrome(opts: { pinsFile?: string; raw?: RawList } = {}): Chr
   return shapeList(raw, read.pins);
 }
 
+/** What a bridge answer of "not there" says, in the words AppleScript's failures use (`focusPin` looks for them). */
+function notThere(failure: 'no-window' | 'no-tab', windowId: string, tabId?: string): ChromeError {
+  return failure === 'no-tab'
+    ? { error: `window ${windowId} has no tab ${tabId}`, hint: 'it may have been closed: pf chrome windows', code: 1 }
+    : { error: `no Chrome window ${windowId}`, hint: 'it may have been closed: pf chrome windows', code: 1 };
+}
+
 /** Brings a window (and a tab of it) to the front. Returns null on success. */
-export function focusChrome(windowId: string, tabId?: string): ChromeError | null {
+export function focusChrome(windowId: string, tabId?: string, opts: DriverOptions = {}): ChromeError | null {
   if (!checkId(windowId)) return { error: `"${windowId}" is not a window id (digits, from pf chrome windows)`, code: 2 };
   if (tabId !== undefined && !checkId(tabId)) return { error: `"${tabId}" is not a tab id (digits, from pf chrome windows)`, code: 2 };
+  const driver = opts.driver ?? chromeDriver();
+  if (driver !== 'applescript') {
+    const got = bridgeFocus(windowId, tabId, opts);
+    if (got && 'done' in got) {
+      // Chrome focused its window; the app itself comes forward through `open -a`, which needs no Automation
+      (opts.activate ?? activateChrome)();
+      return null;
+    }
+    // a bridge that answered "not there" is the answer: asking AppleScript too would only make macOS ask for permission
+    if (got) return notThere(got.failure, windowId, tabId);
+    if (driver === 'bridge') {
+      if ((opts.running ?? chromeRunning)() === false) return { error: 'Google Chrome is not running', code: 1 };
+      return { error: 'the Chrome bridge is not connected', hint: BRIDGE_HINT, code: 1 };
+    }
+  }
   const bad = notMac();
   if (bad) return bad;
+  if ((opts.running ?? chromeRunning)() === false) return { error: 'Google Chrome is not running', code: 1 };
   const r = capture(focusArgv(windowId, tabId), { timeout: 20_000 });
   if (!r.ok) return describeFailure(r.stderr);
   switch (r.stdout.trim()) {
@@ -294,9 +374,9 @@ export function focusChrome(windowId: string, tabId?: string): ChromeError | nul
     case 'not-running':
       return { error: 'Google Chrome is not running', code: 1 };
     case 'no-tab':
-      return { error: `window ${windowId} has no tab ${tabId}`, hint: 'it may have been closed: pf chrome windows', code: 1 };
+      return notThere('no-tab', windowId, tabId);
     case 'no-window':
-      return { error: `no Chrome window ${windowId}`, hint: 'it may have been closed: pf chrome windows', code: 1 };
+      return notThere('no-window', windowId);
     default:
       return { error: 'unexpected answer from Chrome', code: 1 };
   }
@@ -307,7 +387,7 @@ export function focusChrome(windowId: string, tabId?: string): ChromeError | nul
 /** Opens a page in Chrome (a new tab, Chrome comes to the front). The URL is a stored pin, checked to be http(s) when read. */
 export const openArgv = (url: string): string[] => ['/usr/bin/open', '-a', CHROME_APP, url];
 
-interface PinOptions {
+interface PinOptions extends DriverOptions {
   /** Work out the change and write nothing. */
   dryRun?: boolean;
   /** Tests: another pins file, a list that was not asked from Chrome. */
@@ -316,7 +396,7 @@ interface PinOptions {
 }
 
 function readRaw(opts: PinOptions): RawList | ChromeError {
-  return opts.raw ?? listChromeRaw();
+  return opts.raw ?? listChromeRaw(opts);
 }
 
 /**
@@ -391,7 +471,7 @@ export function focusPin(pinId: string, opts: PinOptions & { run?: (argv: string
   const key = matchPins(read.pins, matchTabs(raw)).get(pin.id);
   if (key) {
     const at = key.indexOf(':');
-    const failed = focusChrome(key.slice(0, at), key.slice(at + 1));
+    const failed = focusChrome(key.slice(0, at), key.slice(at + 1), opts);
     // the tab closed between the list and the focus: fall through and open the page again
     if (!failed) return { opened: false };
     if (!/no tab|no Chrome window/.test(failed.error)) return failed;

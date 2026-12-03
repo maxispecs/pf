@@ -44,3 +44,7 @@ console.log('built packages/ext-pulpfixer-vscode (pulpfixer-vscode.vsix)');
 // The Likey Chrome extension: bundled into packages/ext-chrome-likey/dist/extension (loaded unpacked in Chrome).
 const likey = spawnSync(process.execPath, [path.join(root, 'packages', 'ext-chrome-likey', 'scripts', 'build.mjs')], { cwd: root, stdio: 'inherit' });
 if (likey.status !== 0) process.exit(likey.status ?? 1);
+
+// The Chrome bridge extension and its native messaging host: packages/ext-chrome-bridge/dist/{extension,host}.
+const bridge = spawnSync(process.execPath, [path.join(root, 'packages', 'ext-chrome-bridge', 'scripts', 'build.mjs')], { cwd: root, stdio: 'inherit' });
+if (bridge.status !== 0) process.exit(bridge.status ?? 1);

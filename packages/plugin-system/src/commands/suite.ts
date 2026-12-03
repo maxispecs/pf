@@ -9,7 +9,7 @@ import { runSuiteConfig } from './suiteconfig.js';
 
 const USAGE = `Usage:
   pf suite [list] [--json] [--offline]   the suite's features: what is on, what is optional
-  pf suite enable [<feature>...] [--vault <path|name>] [--yes] [--dry-run] [--offline]
+  pf suite enable [<feature>...] [--vault <path|name>] [--no-bridge] [--yes] [--dry-run] [--offline]
                                          turn features on (with no name: the default ones, not the optional ones)
   pf suite config [get|set|unset <key> [<value>]] [--json]
                                          the suite's settings (where new repos go)`;
@@ -76,13 +76,14 @@ export const suiteCommand: Command = {
   name: 'suite',
   summary: 'List, enable and configure the pulpfixer suite: Cursor setup, optional Obsidian',
   group: 'Tools',
-  usage: 'pf suite [list [--json] [--offline] | enable [<feature>...] [--vault <path|name>] [--yes] [--dry-run] [--offline] | config [get|set|unset <key> [<value>]] [--json]]',
+  usage: 'pf suite [list [--json] [--offline] | enable [<feature>...] [--vault <path|name>] [--no-bridge] [--yes] [--dry-run] [--offline] | config [get|set|unset <key> [<value>]] [--json]]',
   async run(_ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
     const dryRun = takeFlag(rest, '--dry-run', '-n');
     const yes = takeFlag(rest, '--yes', '-y');
     const offline = takeFlag(rest, '--offline');
+    const noBridge = takeFlag(rest, '--no-bridge');
     const hadVault = rest.includes('--vault');
     const vault = takeOption(rest, '--vault');
     if (hadVault && vault === undefined) {
@@ -97,7 +98,7 @@ export const suiteCommand: Command = {
       return 2;
     }
     if (sub === 'list' || sub === 'ls') return listSuite({ json, offline });
-    if (sub === 'enable') return enableFeatures(rest, { yes, dryRun, offline, ...(vault !== undefined ? { vault } : {}) });
+    if (sub === 'enable') return enableFeatures(rest, { yes, dryRun, offline, ...(noBridge ? { bridge: false } : {}), ...(vault !== undefined ? { vault } : {}) });
     process.stderr.write(`${badgeLabel('error', err())} unknown subcommand "${sub}"\n${USAGE}\n`);
     return 2;
   },

@@ -911,12 +911,12 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         let argv = config.pf + ["chrome", "windows", "--json"]
         let path = config.path
         DispatchQueue.global(qos: .userInitiated).async {
-            // -1743: the user refused Automation for this app. Asked before pf runs (and again when pf fails), so the panel can say so
-            // and link to the pane; it never asks (no dialog from here), pf's own call does that the first time.
-            let refused = automationStatus(bundleId: chromeBundleId) == chromeNotPermitted
-            let data = refused ? nil : run(argv, path: path)
+            // -1743: the user refused Automation for this app. pf always runs: with the Chrome bridge extension loaded it needs no
+            // Automation at all, so a refusal only matters when pf then fails. The panel never asks (no dialog from here); pf's own
+            // AppleScript call does that the first time. A failed read plus -1743 lets the panel say so and link to the pane.
+            let data = run(argv, path: path)
             let list = data.flatMap { try? JSONDecoder().decode(ChromeList.self, from: $0) }
-            let deniedNow = refused || (list == nil && automationStatus(bundleId: chromeBundleId) == chromeNotPermitted)
+            let deniedNow = list == nil && automationStatus(bundleId: chromeBundleId) == chromeNotPermitted
             DispatchQueue.main.async {
                 self.loadingChrome = false
                 self.chromeDenied = deniedNow

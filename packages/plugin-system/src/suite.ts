@@ -8,6 +8,7 @@ import { applyPreset, fail, fetchPackages, installVsix, prepareFetched, sayFetch
 import { findApp, type AppAdapter } from './apps/index.js';
 import { cachedExtension } from './extensions.js';
 import { chromeFeatureStatus, enableChrome } from './chromefeature.js';
+import { updateBridge } from './chromebridge.js';
 import { enableLikey, likeyFeatureStatus, updateLikey } from './likeyfeature.js';
 import { applyObsidian } from './obsidian/apply.js';
 import { detectObsidian, listVaults, obsidianConfigDir, resolveVault } from './obsidian/vaults.js';
@@ -178,13 +179,15 @@ export interface EnableOptions {
   offline?: boolean;
   /** Obsidian: the vault (path or name). */
   vault?: string;
+  /** Chrome: also set up the Chrome bridge extension (`--no-bridge` is false; unset asks in a terminal and says yes otherwise). */
+  bridge?: boolean;
 }
 
 /** Turn one suite feature on: its preset (and extension packages) applied to the app it configures. Returns the exit code. */
 export async function enableFeature(feature: SuiteFeature, opts: EnableOptions = {}): Promise<number> {
   const offline = opts.offline ?? false;
   if (feature.builtin === 'service') return installService({ yes: opts.yes ?? false, dryRun: opts.dryRun ?? false });
-  if (feature.builtin === 'chrome') return enableChrome(feature, { yes: opts.yes ?? false, dryRun: opts.dryRun ?? false });
+  if (feature.builtin === 'chrome') return enableChrome(feature, { yes: opts.yes ?? false, dryRun: opts.dryRun ?? false, offline, ...(opts.bridge !== undefined ? { bridge: opts.bridge } : {}) });
   if (feature.builtin === 'likey') return enableLikey(feature, { yes: opts.yes ?? false, dryRun: opts.dryRun ?? false, offline });
   const first = fetchPreset(feature.preset, { offline });
   if ('error' in first) return fail(first.error);
@@ -343,11 +346,12 @@ export async function updateSuiteExtensions(opts: { check?: boolean; dryRun?: bo
 /**
  * The suite part of `pf update`: the Cursor extensions that are installed (`updateSuiteExtensions`) and the suite
  * features pf itself carries that are installed (the pulpfixer service: rebuilt when this pf ships different sources, and an old window switcher helper moved into it;
- * Likey: its staged Chrome build refreshed). None installs what is missing. Returns the exit code.
+ * Likey and the Chrome bridge: their staged Chrome builds refreshed). None installs what is missing. Returns the exit code.
  */
 export async function updateSuiteFeatures(opts: { check?: boolean; dryRun?: boolean; offline?: boolean } = {}): Promise<number> {
   const extensions = await updateSuiteExtensions(opts);
   const service = await updateService(opts);
   const likey = await updateLikey(opts);
-  return extensions || service || likey;
+  const bridge = await updateBridge(opts);
+  return extensions || service || likey || bridge;
 }

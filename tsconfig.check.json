@@ -21,6 +21,7 @@
   ],
   "exclude": [
     "packages/ext-pulpfixer-vscode",
-    "packages/ext-chrome-likey"
+    "packages/ext-chrome-likey",
+    "packages/ext-chrome-bridge"
   ]
 }

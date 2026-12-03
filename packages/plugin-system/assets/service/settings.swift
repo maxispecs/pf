@@ -47,6 +47,24 @@ final class CardView: NSView {
     }
 }
 
+/// A thin line in the separator color, with no size of its own (the caller gives its width or height).
+final class LineView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.separatorColor.cgColor
+        }
+    }
+}
+
 /// A view whose origin is at the top, so a scroll view starts at the top of its content.
 final class FlippedView: NSView {
     override var isFlipped: Bool { true }
@@ -94,7 +112,7 @@ struct PfResult {
     var failure: String {
         let lines = stderr.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if let line = lines.first(where: { $0.hasPrefix("error") }) {
-            let text = line.dropFirst("error".count).trimmingCharacters(in: .whitespaces)
+            let text = line.dropFirst("error".count).trimmingCharacters(in: CharacterSet(charactersIn: ": \t"))
             if !text.isEmpty { return text }
         }
         return lines.last ?? "pf exited with status \(status)"
@@ -216,8 +234,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
         win.delegate = self
         // centered the first time, then where the user left it
         let saved = UserDefaults.standard.string(forKey: "NSWindow Frame PulpfixerSettings") != nil
-        win.setFrameAutosaveName("PulpfixerSettings")
-        if !saved { win.center() }
 
         let root = NSView()
         win.contentView = root
@@ -233,8 +249,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
         let list = vertical(items, spacing: 4)
         sidebar.addSubview(list)
 
-        let divider = NSBox()
-        divider.boxType = .separator
+        // not an NSBox separator: its intrinsic height of 1 would make the window shrink to nothing
+        let divider = LineView()
         divider.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(divider)
 
@@ -279,6 +295,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
             stack.topAnchor.constraint(equalTo: doc.topAnchor, constant: 24),
             stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -28),
         ])
+        // the content has no size of its own: without this the window shrinks to what its constraints need
+        let size = NSSize(width: 780, height: 600)
+        win.setContentSize(size)
+        win.setFrameAutosaveName("PulpfixerSettings")
+        if !saved { win.center() }
         window = win
     }
 
@@ -427,11 +448,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
             texts.append(makeLabel(detail, size: 12, color: .secondaryLabelColor, wraps: true))
         }
         let left = vertical(texts, spacing: 2)
-        left.setHuggingPriority(.defaultLow, for: .horizontal)
+        left.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        // an empty view takes the spare width (the labels inside `left` hug their text), so the controls sit at the right edge
+        let spacer = NSView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         let right = horizontal(controls, spacing: 8)
-        right.setHuggingPriority(.defaultHigh, for: .horizontal)
-        let line = horizontal([left, right], spacing: 12)
+        right.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        let line = horizontal([left, spacer, right], spacing: 12)
         line.alignment = .centerY
+        line.distribution = .fill
         let padded = NSView()
         padded.translatesAutoresizingMaskIntoConstraints = false
         padded.addSubview(line)

@@ -7,6 +7,7 @@ import { err, out } from '@pulpfixer/kit/ui/palette';
 import { confirm } from '@pulpfixer/kit/ui/prompt';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { interactive } from '@pulpfixer/kit/util';
+import { bridgePlanLines, chromeDriverInfo, driverDetail, enableBridge } from './chromebridge.js';
 import { refreshService, servicePaths } from './service/install.js';
 import { featureRecorded, recordEnabled, suiteStatePath } from './suitestate.js';
 import type { SuiteFeature } from './suitefile.js';
@@ -16,6 +17,9 @@ import type { SuiteFeature } from './suitefile.js';
  * that the user wants it (`suite-state.json`), and the switcher module's options in `service.json` say so
  * (`modules.ts`), so the panel runs `pf chrome windows --json` only for someone who turned this on. The command
  * itself is the built-in `chrome` plugin (`@pulpfixer/plugin-chrome`); plugin-system never imports it.
+ *
+ * It also sets up the Chrome bridge extension (`chromebridge.ts`), so that Chrome is read without macOS Automation
+ * once the extension is loaded; a failure to fetch it is a warning and the category falls back to AppleScript.
  */
 export const CHROME_FEATURE = 'chrome';
 export const CHROME_BUNDLE_ID = 'com.google.Chrome';
@@ -44,12 +48,15 @@ export function chromeFeatureStatus(feature: SuiteFeature): { feature: SuiteFeat
   if (!chromeEnabled()) return { feature, state: 'off', detail: 'the switcher has no Chrome category' };
   const installed = fs.existsSync(servicePaths().binary);
   return installed
-    ? { feature, state: 'on', detail: 'the switcher shows a Chrome category' }
+    ? { feature, state: 'on', detail: `the switcher shows a Chrome category; ${driverDetail(chromeDriverInfo())}` }
     : { feature, state: 'partial', detail: 'turned on, but the pulpfixer service is not installed: pf suite enable pulpfixer' };
 }
 
-/** `pf suite enable chrome`: show what it does, confirm, record it and refresh the service. Returns the exit code. */
-export async function enableChrome(feature: SuiteFeature, opts: { yes?: boolean; dryRun?: boolean } = {}): Promise<number> {
+/**
+ * `pf suite enable chrome`: show what it does, confirm, record it, set up the Chrome bridge extension and refresh the
+ * service. `bridge: false` (`--no-bridge`) leaves the extension out; without a choice a terminal is asked. Returns the exit code.
+ */
+export async function enableChrome(feature: SuiteFeature, opts: { yes?: boolean; dryRun?: boolean; offline?: boolean; bridge?: boolean } = {}): Promise<number> {
   const c = out();
   const say = (text: string): void => {
     process.stdout.write(text + '\n');
@@ -66,7 +73,8 @@ export async function enableChrome(feature: SuiteFeature, opts: { yes?: boolean;
   say(`  switcher    adds a ${c.bold('Chrome')} category: your Chrome windows, one row each; typing also finds tabs`);
   say(`  reads       window and tab titles and sites (never full URLs), through ${c.dim('pf chrome windows --json')}`);
   say(`  records     ${c.dim('that it is on, in ' + shortHome(suiteStatePath()))}`);
-  say(`  permission  macOS asks once whether the pulpfixer app may control Google Chrome (Automation); say yes`);
+  if (opts.bridge !== false) for (const line of bridgePlanLines(c)) say(line);
+  else say(`  permission  macOS asks once whether the pulpfixer app may control Google Chrome (Automation); say yes`);
   if (opts.dryRun) {
     say(`\n${c.dim('dry run: nothing was changed')}`);
     return 0;
@@ -78,9 +86,12 @@ export async function enableChrome(feature: SuiteFeature, opts: { yes?: boolean;
       return 0;
     }
   }
+  let bridge = opts.bridge;
+  if (bridge === undefined) bridge = process.env.PF_CHROME_BRIDGE === '0' ? false : opts.yes || !interactive() ? true : await confirm('Also set up the Chrome bridge extension (no Automation prompt)?', true);
   const problem = recordEnabled(feature.id, null, '');
   if (problem) return fail(problem);
   say(`${c.green('✔')} the Chrome category is on`);
+  if (bridge) await enableBridge({ yes: opts.yes ?? false, offline: opts.offline ?? false, chromeInstalled: true });
   const note = refreshService();
   if (note) say(c.dim(note));
   else process.stderr.write(`  ${c.dim('the switcher is part of the pulpfixer service: ')}${termLine('pf suite enable pulpfixer', c)}\n`);

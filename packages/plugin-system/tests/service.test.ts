@@ -19,6 +19,7 @@ import {
   infoPlist,
   launchAgentPlist,
   legacyPlan,
+  refreshService,
   serviceConfig,
   servicePaths,
   serviceResources,
@@ -76,16 +77,16 @@ function oldSwitcher(): void {
 
 // ---- names and files ----
 
-test('the service sources ship with the package: core, switcher and updates modules and main', () => {
+test('the service sources ship with the package: core, switcher and updates modules, the Settings window and main', () => {
   const names = serviceSources().map((f) => path.basename(f));
-  assert.deepEqual(names, ['main.swift', 'service.swift', 'switcher.swift', 'updates.swift']);
+  assert.deepEqual(names, ['main.swift', 'service.swift', 'settings.swift', 'switcher.swift', 'updates.swift']);
   const core = fs.readFileSync(path.join(serviceSourceDir(), 'service.swift'), 'utf8');
   assert.match(core, /protocol ServiceModule/);
   assert.match(core, /RegisterEventHotKey/);
   assert.match(core, /NSStatusItem|statusItem/);
   // top-level code lives in main.swift only
   assert.match(fs.readFileSync(path.join(serviceSourceDir(), 'main.swift'), 'utf8'), /app\.run\(\)/);
-  for (const f of ['service.swift', 'switcher.swift', 'updates.swift']) assert.doesNotMatch(fs.readFileSync(path.join(serviceSourceDir(), f), 'utf8'), /app\.run\(\)/);
+  for (const f of ['service.swift', 'settings.swift', 'switcher.swift', 'updates.swift']) assert.doesNotMatch(fs.readFileSync(path.join(serviceSourceDir(), f), 'utf8'), /app\.run\(\)/);
   // no module uses a shell
   for (const f of serviceSources()) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /\/bin\/(ba|z)?sh/);
 });
@@ -406,6 +407,81 @@ test('pf service status --json lists the modules and whether the service runs', 
   });
 });
 
+// ---- the Settings window ----
+
+test('the Settings window is mechanism only: it runs pf without a shell and the app keeps no Dock icon', () => {
+  const dir = serviceSourceDir();
+  const win = fs.readFileSync(path.join(dir, 'settings.swift'), 'utf8');
+  const core = fs.readFileSync(path.join(dir, 'service.swift'), 'utf8');
+  // a change is a pf command, never a write to a config file from the app
+  assert.match(win, /"suite", "config"/);
+  assert.match(win, /"switcher", "config"/);
+  assert.match(win, /"--no-restart"/);
+  assert.match(win, /"service", "status", "--json"/);
+  assert.doesNotMatch(win, /service\.json.*\.write|write\(to:/);
+  assert.doesNotMatch(win, /\/bin\/(ba|z)?sh|"-c"/);
+  // a value that pf would read as a flag is refused before it is passed
+  assert.match(win, /hasPrefix\("-"\)/);
+  // only System Settings links from service.json are opened, through the core's gate
+  assert.match(win, /openSettings\(/);
+  assert.doesNotMatch(win, /NSWorkspace\.shared\.open\(URL\(string:/);
+  // closing the window hides it; the policy never leaves accessory
+  assert.match(win, /orderOut\(nil\)/);
+  for (const f of serviceSources()) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /setActivationPolicy\(\.regular\)/);
+  assert.match(fs.readFileSync(path.join(dir, 'main.swift'), 'utf8'), /setActivationPolicy\(\.accessory\)/);
+  assert.match(infoPlist('1.0'), /<key>LSUIElement<\/key><true\/>/);
+  // the menu bar item, the reopen event of `pf service open` and the main menu (Edit: text fields need it for Cmd+V)
+  assert.match(core, /title: "Settings\.\.\."/);
+  assert.match(core, /applicationShouldHandleReopen/);
+  assert.match(core, /NSApp\.mainMenu = main/);
+  assert.match(core, /NSText\.paste\(_:\)/);
+  // a reload leaves a module whose options did not change running
+  assert.match(core, /func reload\(\)/);
+  assert.match(core, /isEqual\(was\)/);
+});
+
+test('the Settings window shows what pf keeps: General (hotkey, repos folder), modules, permissions, updates, service', () => {
+  const win = fs.readFileSync(path.join(serviceSourceDir(), 'settings.swift'), 'utf8');
+  assert.match(win, /"switcherHotkey"/);
+  assert.match(win, /"reposDir"/);
+  for (const title of ['General', 'Modules', 'Permissions', 'Updates', 'Service']) assert.match(win, new RegExp(`card\\("${title}"`));
+  assert.match(win, /enum SettingsPage/);
+});
+
+test('refreshService({ restart: false }) rewrites service.json and does not restart the service', async () => {
+  await withHome(async () => {
+    const paths = servicePaths();
+    assert.equal(refreshService({ restart: false }), null, 'nothing is installed yet');
+    write(paths.binary, 'binary');
+    const note = refreshService({ restart: false });
+    assert.equal(note, 'saved');
+    assert.ok(fs.existsSync(paths.serviceJson));
+    assert.equal(JSON.parse(fs.readFileSync(paths.serviceJson, 'utf8')).schema, SERVICE_SCHEMA);
+  });
+});
+
+test('pf switcher config set --no-restart saves the hotkey; the flag belongs to config only', async () => {
+  await withHome(async () => {
+    assert.equal(await switcherCommand.run({} as never, ['config', 'set', 'ctrl+option+k', '--no-restart']), 0);
+    assert.equal(await switcherCommand.run({} as never, ['config', 'set', 'nonsense', '--no-restart']), 2);
+    assert.equal(await switcherCommand.run({} as never, ['list', '--no-restart']), 2);
+    const chunks: string[] = [];
+    (process.stdout as { write: unknown }).write = (s: string | Uint8Array) => {
+      chunks.push(String(s));
+      return true;
+    };
+    assert.equal(await switcherCommand.run({} as never, ['config']), 0);
+    assert.match(chunks.join(''), /ctrl\+option\+k/);
+  });
+});
+
+test('pf service open refuses extra input with exit 2 and says the service is not installed with exit 1', async () => {
+  await withHome(async () => {
+    assert.equal(await serviceCommand.run({} as never, ['open', 'now']), 2);
+    assert.equal(await serviceCommand.run({} as never, ['open']), 1);
+  });
+});
+
 test('pf switcher no longer installs: that is pf service', async () => {
   await withHome(async () => {
     assert.equal(await switcherCommand.run({} as never, ['install', '--dry-run']), 2);
@@ -607,15 +683,15 @@ test('enableChrome: a dry run changes nothing, --yes records it, a missing Chrom
   await withHome(async () => {
     const app = tmp('chromeapp');
     await withChromeApp(app, async () => {
-      assert.equal(await enableChrome(chromeFeature, { dryRun: true }), 0);
+      assert.equal(await enableChrome(chromeFeature, { dryRun: true, bridge: false }), 0);
       assert.equal(modulesConfig().switcher!.chrome, undefined);
-      assert.equal(await enableChrome(chromeFeature, { yes: true }), 0);
+      assert.equal(await enableChrome(chromeFeature, { yes: true, bridge: false }), 0);
       assert.equal(modulesConfig().switcher!.chrome, true);
     });
   });
   await withHome(async () => {
     await withChromeApp('', async () => {
-      assert.equal(await enableChrome(chromeFeature, { yes: true }), 1);
+      assert.equal(await enableChrome(chromeFeature, { yes: true, bridge: false }), 1);
       assert.equal(modulesConfig().switcher!.chrome, undefined);
     });
   });

@@ -3,6 +3,8 @@ import { shortHome } from '@pulpfixer/kit/suite-settings';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag } from '@pulpfixer/kit/util';
+import { chromeDriverInfo, driverDetail } from '../chromebridge.js';
+import { featureRecorded } from '../suitestate.js';
 import { installService, openServiceWindow, repairService, restartService, serviceStatus, signService, uninstallService } from '../service/install.js';
 
 const USAGE = `Usage:
@@ -23,12 +25,19 @@ function problem(message: string, code = 1): number {
   return code;
 }
 
+/** How the Chrome category reads Chrome (additive in `--json`): only once `pf suite enable chrome` was run. */
+function chromeStatus(): { driver: string; setting: string; bridge: { staged: string | null; connected: number; loadedIn: string[] } } | null {
+  if (!featureRecorded('chrome')) return null;
+  const i = chromeDriverInfo();
+  return { driver: i.driver, setting: i.setting, bridge: { staged: i.staged, connected: i.connected, loadedIn: i.loadedIn } };
+}
+
 function runStatus(json: boolean): number {
   const s = serviceStatus();
   if (json) {
     process.stdout.write(
       JSON.stringify(
-        { supported: s.supported, installed: s.installed, running: s.running, app: s.paths.app, modules: s.modules, legacy: s.legacy, signing: s.signing },
+        { supported: s.supported, installed: s.installed, running: s.running, app: s.paths.app, modules: s.modules, legacy: s.legacy, signing: s.signing, ...(chromeStatus() ? { chrome: chromeStatus() } : {}) },
         null,
         2,
       ) + '\n',
@@ -47,6 +56,7 @@ function runStatus(json: boolean): number {
     const how = s.signing === 'adhoc' ? c.yellow('ad hoc (permissions reset on rebuild: pf service sign)') : c.dim(s.signing === 'custom' ? 'your identity' : 'local certificate');
     w(`  signing  ${how}`);
   }
+  if (featureRecorded('chrome')) w(`  chrome   ${c.dim(driverDetail())}`);
   w(`  modules`);
   for (const m of s.modules) w(`    ${c.bold(m.id)}  ${c.dim(m.summary)}${m.id === 'switcher' ? `  ${c.dim('hotkey')} ${s.hotkey}` : ''}`);
   if (s.legacy.length) w(c.yellow('  an old window switcher helper is still installed: ') + termLine('pf service install', c) + c.dim(' replaces it'));
