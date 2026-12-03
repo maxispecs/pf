@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "4.36",
+    "version": "4.37",
     "since": "2026-12-03"
   },
   "categories": {
@@ -147,8 +147,8 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "8.16",
-      "since": "2026-12-02",
+      "version": "8.17",
+      "since": "2026-12-03",
       "type": "node",
       "featured": "main"
     },
