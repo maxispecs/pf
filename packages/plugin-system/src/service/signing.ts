@@ -3,15 +3,19 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pfHome } from '@pulpfixer/kit/constants';
 
 /**
  * How the pulpfixer service app is signed. macOS keeps a permission (Automation for Chrome, Login Items) against the
  * app's code signature. An ad hoc signature has no certificate behind it, so a rebuilt app cannot be matched to the
  * entry the old one left: System Settings still shows the permission on, and the app is refused. Signing every build
  * with the same certificate (the way a vendor's releases share one Developer ID) keeps the match, so pf makes a
- * self-signed code signing certificate in the login keychain once (macOS asks for Touch ID or the password to trust
- * it) and signs with that. Nothing here reads or prints key material: the key lives in a 0700 temp folder for the
- * length of one import and in the keychain after it.
+ * self-signed code signing certificate once and signs with that. `codesign` only accepts a certificate macOS trusts,
+ * and changing trust always needs an authorization (Touch ID or the password): that is the one prompt, and it is
+ * asked by a small helper named `pulpfixer` (`TRUST_HELPER_SOURCE`), not by `/usr/bin/security`. The key lives in a
+ * keychain of its own (`signingKeychain`, empty password, 0700 folder) and not in the login keychain, so signing never
+ * asks for the login password. Nothing here reads or prints key material: it is in a 0700 temp folder for the length
+ * of one import and in that keychain after it.
  */
 
 /** The common name of the certificate pf makes. */
@@ -29,6 +33,8 @@ export interface Identity {
   /** SHA-1 of the certificate, 40 hex digits, uppercase. */
   hash: string;
   name: string;
+  /** The keychain file it lives in when it is not in the search list (pf's own `signingKeychain`); `codesign --keychain` names it. */
+  keychain?: string;
 }
 
 export interface Signing {
@@ -76,6 +82,7 @@ export function requirementHasCertificate(requirement: string, certHash: string)
 /** The `codesign` command for one build. A custom identity keeps codesign's own requirement (a Developer ID has a stable one). */
 export function codesignArgv(label: string, signing: Signing, requirement: string, target: string): string[] {
   const argv = ['codesign', '--force', '--sign', signing.identity?.hash ?? '-', '--identifier', label];
+  if (signing.identity?.keychain) argv.push('--keychain', signing.identity.keychain);
   if (signing.kind === 'local' || signing.kind === 'adhoc') argv.push('--requirements', `=${requirement}`);
   argv.push(target);
   return argv;
@@ -150,39 +157,123 @@ const run: Exec = (argv, opts = {}) => {
   }
 };
 
-/** The valid code signing identities in the keychains. */
-export function listIdentities(exec: Exec = run): Identity[] {
-  const r = exec([SECURITY, 'find-identity', '-v', '-p', 'codesigning'], { timeout: 20_000 });
-  return r.ok ? parseIdentities(r.stdout) : [];
+/** pf's own keychain for the signing key (`~/.pf/service/signing.keychain-db`): an empty password, so signing never prompts. */
+export function signingKeychain(): string {
+  return path.join(pfHome(), 'service', 'signing.keychain-db');
+}
+
+/** The valid code signing identities in the search list, or in one keychain file. */
+export function listIdentities(exec: Exec = run, keychain?: string): Identity[] {
+  const argv = [SECURITY, 'find-identity', '-v', '-p', 'codesigning'];
+  if (keychain) argv.push(keychain);
+  const r = exec(argv, { timeout: 20_000 });
+  if (!r.ok) return [];
+  const found = parseIdentities(r.stdout);
+  return keychain ? found.map((i) => ({ ...i, keychain })) : found;
+}
+
+/** pf's own keychain first, then the search list (a Developer ID, or a certificate an earlier pf put in the login keychain). */
+export function allIdentities(exec: Exec = run, keychain: string = signingKeychain()): Identity[] {
+  const own = fs.existsSync(keychain) ? listIdentities(exec, keychain) : [];
+  const seen = new Set(own.map((i) => i.hash));
+  return [...own, ...listIdentities(exec).filter((i) => !seen.has(i.hash))];
 }
 
 /** The identity to sign with, or null: `PF_SIGN_IDENTITY` or the certificate pf made. */
-export function findIdentity(exec: Exec = run, env: NodeJS.ProcessEnv = process.env): { kind: 'local' | 'custom'; identity: Identity } | null {
-  return pickIdentity(listIdentities(exec), env.PF_SIGN_IDENTITY);
+export function findIdentity(
+  exec: Exec = run,
+  env: NodeJS.ProcessEnv = process.env,
+  keychain: string = signingKeychain(),
+): { kind: 'local' | 'custom'; identity: Identity } | null {
+  return pickIdentity(allIdentities(exec, keychain), env.PF_SIGN_IDENTITY);
 }
 
-/** The login keychain file. */
-export function loginKeychain(): string {
-  const dir = path.join(os.homedir(), 'Library', 'Keychains');
-  const modern = path.join(dir, 'login.keychain-db');
-  return fs.existsSync(modern) ? modern : path.join(dir, 'login.keychain');
+/** Unlock pf's keychain (its password is empty) before `codesign` uses it; the login keychain needs nothing. */
+export function unlockSigningKeychain(identity: Identity, exec: Exec = run): void {
+  if (identity.keychain) exec([SECURITY, 'unlock-keychain', '-p', '', identity.keychain], { timeout: 20_000 });
 }
 
 export type CreateResult = { ok: true; identity: Identity } | { ok: false; reason: string };
 
 const tail = (s: string): string => s.trim().split('\n').slice(-3).join(' ').slice(0, 300);
 
+/** The DER bytes of the certificate inside a PEM text. */
+export function pemToDer(pem: string): Buffer {
+  return Buffer.from(
+    pem
+      .split('\n')
+      .filter((l) => l && !l.startsWith('-----'))
+      .join(''),
+    'base64',
+  );
+}
+
 /**
- * Make the certificate and put it in the login keychain: `openssl` makes a key and a 10 year self-signed code
- * signing certificate in a private temp folder, `security import` takes them in (codesign may use the key), and
- * `security add-trusted-cert -p codeSign` trusts it for signing, which is the step macOS asks Touch ID or the
- * password for. The temp folder is removed whatever happens; a certificate that was imported but could not be
- * trusted is deleted again so a retry does not pile up copies.
+ * The trust helper: a few lines of Swift that ask macOS to trust one certificate for code signing (user trust
+ * domain). pf compiles it with `swiftc` into an executable called `pulpfixer`, so the authorization dialog says
+ * "pulpfixer wants to make changes" instead of naming `security`. Exit 3 is "the user cancelled".
  */
-export function createIdentity(exec: Exec = run, keychain: string = loginKeychain()): CreateResult {
+export const TRUST_HELPER_SOURCE = `import Foundation
+import Security
+
+func fail(_ message: String, _ code: Int32) -> Never {
+    FileHandle.standardError.write(Data((message + "\\n").utf8))
+    exit(code)
+}
+
+guard CommandLine.arguments.count == 2, let der = FileManager.default.contents(atPath: CommandLine.arguments[1]) else {
+    fail("usage: pulpfixer <certificate.der>", 2)
+}
+guard let cert = SecCertificateCreateWithData(nil, der as CFData) else { fail("not a certificate", 2) }
+guard let policy = SecPolicyCreateWithProperties(kSecPolicyAppleCodeSigning, nil) else { fail("no code signing policy", 1) }
+let settings: [[String: Any]] = [[
+    kSecTrustSettingsPolicy as String: policy,
+    kSecTrustSettingsResult as String: NSNumber(value: SecTrustSettingsResult.trustRoot.rawValue),
+]]
+let status = SecTrustSettingsSetTrustSettings(cert, .user, settings as CFTypeRef)
+if status == errAuthorizationCanceled || status == -128 { fail("cancelled", 3) }
+if status != errSecSuccess { fail("SecTrustSettingsSetTrustSettings failed: \\(status)", 1) }
+`;
+
+/**
+ * Trust the certificate for code signing. The helper (named `pulpfixer`) asks; when it cannot be compiled or fails
+ * for another reason than the user cancelling, `security add-trusted-cert` does the same under its own name.
+ */
+export function trustCertificate(certPem: string, certFile: string, dir: string, exec: Exec = run): { ok: true } | { ok: false; reason: string } {
+  const der = path.join(dir, 'cert.der');
+  const source = path.join(dir, 'trust.swift');
+  const helper = path.join(dir, 'pulpfixer');
+  fs.writeFileSync(der, pemToDer(certPem), { mode: 0o600 });
+  fs.writeFileSync(source, TRUST_HELPER_SOURCE, { mode: 0o600 });
+  const built = exec(['swiftc', '-O', '-o', helper, source, '-framework', 'Security'], { timeout: 120_000 });
+  if (built.ok) {
+    const r = exec([helper, der], { timeout: 180_000 });
+    if (r.ok) return { ok: true };
+    if (/cancelled/.test(r.stderr)) return { ok: false, reason: 'authorization was cancelled' };
+  }
+  const r = exec([SECURITY, 'add-trusted-cert', '-p', 'codeSign', certFile], { timeout: 180_000 });
+  return r.ok ? { ok: true } : { ok: false, reason: tail(r.stderr) || 'authorization was cancelled' };
+}
+
+/**
+ * Make the certificate: `openssl` makes a key and a 10 year self-signed code signing certificate in a private temp
+ * folder; `security` puts them into pf's own keychain (created with an empty password, `codesign` allowed to use the
+ * key without a prompt: `set-key-partition-list`); `trustCertificate` is the one step macOS asks Touch ID or the
+ * password for. An old keychain of pf's is replaced. The temp folder is removed whatever happens, and a keychain
+ * whose certificate could not be trusted is deleted again.
+ */
+export function createIdentity(
+  exec: Exec = run,
+  keychain: string = signingKeychain(),
+  trust: typeof trustCertificate = trustCertificate,
+): CreateResult {
   if (process.platform !== 'darwin') return { ok: false, reason: 'macOS only' };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-sign-'));
   fs.chmodSync(dir, 0o700);
+  const dropKeychain = (): void => {
+    exec([SECURITY, 'delete-keychain', keychain], { timeout: 30_000 });
+    fs.rmSync(keychain, { force: true });
+  };
   try {
     const cfg = path.join(dir, 'req.cnf');
     const key = path.join(dir, 'key.pem');
@@ -196,17 +287,36 @@ export function createIdentity(exec: Exec = run, keychain: string = loginKeychai
       env: { PF_P12_PASS: pass },
     });
     if (!packed.ok) return { ok: false, reason: `openssl could not pack the certificate: ${tail(packed.stderr)}` };
-    const hash = pemCertHash(fs.readFileSync(cert, 'utf8'));
-    // the passphrase only protects a file that is deleted a moment later
-    const imported = exec([SECURITY, 'import', p12, '-k', keychain, '-P', pass, '-T', CODESIGN], { timeout: 60_000 });
-    if (!imported.ok) return { ok: false, reason: `the keychain refused the certificate: ${tail(imported.stderr)}` };
-    const trusted = exec([SECURITY, 'add-trusted-cert', '-p', 'codeSign', '-k', keychain, cert], { timeout: 180_000 });
-    if (!trusted.ok) {
-      exec([SECURITY, 'delete-identity', '-Z', hash, keychain], { timeout: 30_000 });
-      return { ok: false, reason: `the certificate was not trusted (${tail(trusted.stderr) || 'authorization was cancelled'})` };
+    const pem = fs.readFileSync(cert, 'utf8');
+    const hash = pemCertHash(pem);
+
+    fs.mkdirSync(path.dirname(keychain), { recursive: true, mode: 0o700 });
+    if (fs.existsSync(keychain)) dropKeychain();
+    const step = (argv: string[], what: string, timeout = 60_000): string | null => {
+      const r = exec(argv, { timeout });
+      return r.ok ? null : `${what}: ${tail(r.stderr)}`;
+    };
+    // the passphrase only protects a file that is deleted a moment later; the keychain's own password is empty
+    const failed =
+      step([SECURITY, 'create-keychain', '-p', '', keychain], 'could not create the signing keychain') ??
+      step([SECURITY, 'set-keychain-settings', keychain], 'could not set up the signing keychain') ??
+      step([SECURITY, 'unlock-keychain', '-p', '', keychain], 'could not unlock the signing keychain') ??
+      step([SECURITY, 'import', p12, '-k', keychain, '-P', pass, '-T', CODESIGN], 'the keychain refused the certificate') ??
+      step([SECURITY, 'set-key-partition-list', '-S', 'apple-tool:,apple:', '-s', '-k', '', keychain], 'could not let codesign use the key');
+    if (failed) {
+      dropKeychain();
+      return { ok: false, reason: failed };
     }
-    const identity = listIdentities(exec).find((i) => i.hash === hash);
-    if (!identity) return { ok: false, reason: 'the certificate was imported but macOS does not list it as a valid signing identity' };
+    const trusted = trust(pem, cert, dir, exec);
+    if (!trusted.ok) {
+      dropKeychain();
+      return { ok: false, reason: `the certificate was not trusted (${trusted.reason})` };
+    }
+    const identity = listIdentities(exec, keychain).find((i) => i.hash === hash);
+    if (!identity) {
+      dropKeychain();
+      return { ok: false, reason: 'the certificate was imported but macOS does not list it as a valid signing identity' };
+    }
     return { ok: true, identity };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -11,8 +11,9 @@ const USAGE = `Usage:
   pf service uninstall [--yes] [--dry-run]
                                          stop the service and remove it
   pf service restart                     restart it (reads its config again)
-  pf service sign [--yes] [--dry-run]    sign it with a stable local certificate (made once; macOS asks for Touch ID or
-                                         your password), so rebuilds keep its permissions
+  pf service sign [--renew] [--yes] [--dry-run]
+                                         sign it with a stable local certificate (made once; macOS asks once for Touch ID
+                                         or your password to trust it), so rebuilds keep its permissions; --renew makes a new one
   pf service repair [--yes] [--dry-run]  the permission shows on in System Settings but the service is refused: clear the
                                          stale entry and restart`;
 
@@ -56,12 +57,13 @@ export const serviceCommand: Command = {
   name: 'service',
   summary: 'The pulpfixer background service: a menu bar app that runs modules such as the window switcher (macOS)',
   group: 'Tools',
-  usage: 'pf service [status [--json] | install [--yes] [--dry-run] | uninstall [--yes] [--dry-run] | restart | sign [--yes] [--dry-run] | repair [--yes] [--dry-run]]',
+  usage: 'pf service [status [--json] | install [--yes] [--dry-run] | uninstall [--yes] [--dry-run] | restart | sign [--renew] [--yes] [--dry-run] | repair [--yes] [--dry-run]]',
   async run(_ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
     const yes = takeFlag(rest, '--yes', '-y');
     const dryRun = takeFlag(rest, '--dry-run', '-n');
+    const renew = takeFlag(rest, '--renew');
     const sub = rest.shift() ?? 'status';
     const known = ['status', 'install', 'uninstall', 'restart', 'sign', 'repair'];
     if (!known.includes(sub)) return problem(`unknown subcommand "${sub}"\n${USAGE}`, 2);
@@ -75,7 +77,7 @@ export const serviceCommand: Command = {
       case 'uninstall':
         return uninstallService({ yes, dryRun });
       case 'sign':
-        return signService({ yes, dryRun });
+        return signService({ yes, dryRun, renew });
       case 'repair':
         return repairService({ yes, dryRun });
       default:

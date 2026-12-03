@@ -23,6 +23,7 @@ import {
   shouldResetPermissions,
   signRequirement,
   tccResetArgv,
+  unlockSigningKeychain,
   type Signing,
   type SigningKind,
 } from './signing.js';
@@ -468,7 +469,7 @@ export function signingPlanLine(): string {
   if (found) return `sign with ${found.kind === 'custom' ? 'your identity' : 'the local certificate'} "${found.identity.name}" (permissions survive rebuilds)`;
   if (process.env.PF_SIGN_IDENTITY?.trim()) return `sign ad hoc (PF_SIGN_IDENTITY "${process.env.PF_SIGN_IDENTITY.trim()}" was not found in the keychain)`;
   return canCreateIdentity()
-    ? 'create a local signing certificate once (macOS asks for Touch ID or your password), so permissions survive rebuilds'
+    ? 'create a local signing certificate once (macOS asks once, Touch ID or your password, to let "pulpfixer" trust it), so permissions survive rebuilds'
     : 'sign ad hoc (no terminal to create a certificate: pf service sign): permissions reset on each rebuild';
 }
 
@@ -488,7 +489,7 @@ export function installedSigning(app: string = servicePaths().app): SigningKind 
  * loaded. Signed with the identity of `signing.ts` (made once when `canCreate`, else ad hoc). When the signature
  * changed the stale Automation entry is cleared first. Null on success.
  */
-async function buildAndLoad(version?: string, canCreate: boolean = canCreateIdentity()): Promise<BuildFailure | null> {
+async function buildAndLoad(version?: string, canCreate: boolean = canCreateIdentity(), renew = false): Promise<BuildFailure | null> {
   const paths = servicePaths();
   const sources = serviceSources();
   if (!sources.length) return { message: `the service sources are missing (${shortHome(serviceSourceDir())})`, hint: 'reinstall pf' };
@@ -510,16 +511,22 @@ async function buildAndLoad(version?: string, canCreate: boolean = canCreateIden
   fs.writeFileSync(path.join(staged, 'Contents', 'Info.plist'), infoPlist(version ?? '1.0'));
   // the images and the font are not in the app (they would be sealed into its signature): `writeServiceConfig` copies them next to it
   // Sign with a certificate that stays the same from build to build, so macOS keeps the permissions the app was given.
-  const found = findIdentity();
-  const plan = planSigning({ found: found !== null, canCreate, override: process.env.PF_SIGN_IDENTITY });
+  // `renew` (pf service sign --renew) makes a new certificate even when one exists
+  const found = renew ? null : findIdentity();
+  const plan = planSigning({ found: found !== null, canCreate, override: renew ? undefined : process.env.PF_SIGN_IDENTITY });
   let signing: Signing = found ? { kind: found.kind, identity: found.identity } : { kind: 'adhoc' };
   if (plan === 'create') {
-    say(out().dim('  creating a local signing certificate so permissions survive rebuilds: macOS asks for Touch ID or your password once'));
+    say(out().dim('  creating a local signing certificate so permissions survive rebuilds: macOS asks once (Touch ID or your password) to let "pulpfixer" trust it'));
     const made = createIdentity();
     if (made.ok) signing = { kind: 'local', identity: made.identity };
-    else say(out().yellow(`  no signing certificate: ${made.reason}`));
+    else {
+      say(out().yellow(`  no signing certificate: ${made.reason}`));
+      const before = findIdentity(); // a renew that failed keeps signing with the one that was there
+      if (before) signing = { kind: before.kind, identity: before.identity };
+    }
   }
   const requirement = signing.kind === 'local' && signing.identity ? signRequirement(LABEL, signing.identity.hash) : SIGN_REQUIREMENT;
+  if (signing.identity) unlockSigningKeychain(signing.identity);
   let signed = capture(codesignArgv(LABEL, signing, requirement, staged), { timeout: 60_000 });
   if (!signed.ok && signing.kind !== 'adhoc') {
     // the key could not be used (the keychain prompt was refused): an ad hoc build still works
@@ -672,7 +679,7 @@ export async function restartService(): Promise<number> {
  * once; macOS asks for Touch ID or the password to trust it), compiling and signing it again. Without a terminal it
  * only works when the certificate already exists.
  */
-export async function signService(opts: { yes?: boolean; dryRun?: boolean } = {}): Promise<number> {
+export async function signService(opts: { yes?: boolean; dryRun?: boolean; renew?: boolean } = {}): Promise<number> {
   const c = out();
   const paths = servicePaths();
   if (process.platform !== 'darwin') return problem('the pulpfixer service is for macOS only');
@@ -680,10 +687,10 @@ export async function signService(opts: { yes?: boolean; dryRun?: boolean } = {}
   const found = findIdentity();
   const current = installedSigning(paths.app);
   say(c.bold('Sign the pulpfixer service'));
-  say(`  signing     ${c.dim(signingPlanLine())}`);
+  say(`  signing     ${c.dim(opts.renew ? 'make a new local certificate (macOS asks once to let "pulpfixer" trust it)' : signingPlanLine())}`);
   say(`  installed   ${c.dim(current === 'none' ? 'not installed (this installs it)' : current === 'adhoc' ? 'signed ad hoc' : 'already signed with a stable certificate')}`);
-  if (current === 'local' || current === 'custom') {
-    say(`\n${c.dim('nothing to do: rebuilds keep the permissions')}`);
+  if ((current === 'local' || current === 'custom') && !opts.renew) {
+    say(`\n${c.dim('nothing to do: rebuilds keep the permissions (pf service sign --renew makes a new certificate)')}`);
     return 0;
   }
   say(`  then        ${c.dim('compile and replace the app, clear the stale Automation entry, restart')}`);
@@ -691,7 +698,7 @@ export async function signService(opts: { yes?: boolean; dryRun?: boolean } = {}
     say(`\n${c.dim('dry run: nothing was changed')}`);
     return 0;
   }
-  if (!found && !canCreateIdentity()) return problem('no terminal to ask for the certificate in', 'run pf service sign in a terminal');
+  if ((!found || opts.renew) && !canCreateIdentity()) return problem('no terminal to ask for the certificate in', 'run pf service sign in a terminal');
   if (!opts.yes) {
     if (!interactive()) return problem('no terminal to confirm in', 'pass --yes');
     if (!(await confirm('Sign the service with a stable certificate?', true))) {
@@ -699,7 +706,7 @@ export async function signService(opts: { yes?: boolean; dryRun?: boolean } = {}
       return 0;
     }
   }
-  const built = await buildAndLoad(undefined, true);
+  const built = await buildAndLoad(undefined, true, !!opts.renew);
   if (built) return problem(built.message, built.hint);
   if (installedSigning(paths.app) === 'adhoc') return problem('the service is still signed ad hoc', 'the certificate could not be made or used; see the lines above');
   say(`${c.green('✔')} signed. Later rebuilds keep the permissions you give it.`);

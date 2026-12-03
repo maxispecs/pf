@@ -7,6 +7,10 @@ import { test } from 'node:test';
 import {
   IDENTITY_NAME,
   OPENSSL,
+  TRUST_HELPER_SOURCE,
+  allIdentities,
+  findIdentity,
+  trustCertificate,
   codesignArgv,
   createIdentity,
   opensslConfig,
@@ -109,38 +113,101 @@ test('opensslConfig makes a code signing certificate that pemCertHash fingerprin
   }
 });
 
-test('createIdentity runs openssl, imports, trusts, and removes its temp folder; a failed trust deletes the import', { skip: process.platform !== 'darwin' }, () => {
+test('createIdentity: private keychain with an empty password, key usable by codesign, trust asked once; failures delete the keychain', { skip: process.platform !== 'darwin' }, () => {
   const calls: string[][] = [];
   let tmpDir = '';
+  const kcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-kc-'));
+  const keychain = path.join(kcDir, 'signing.keychain-db');
   const fakePem = `-----BEGIN CERTIFICATE-----\n${Buffer.from('fake certificate bytes').toString('base64')}\n-----END CERTIFICATE-----\n`;
-  const exec = (trustOk: boolean): Exec => (argv) => {
+  const exec: Exec = (argv) => {
     calls.push(argv);
     if (argv[0] === OPENSSL && argv[1] === 'req') {
       const out = argv[argv.indexOf('-out') + 1]!;
       tmpDir = path.dirname(out);
       fs.writeFileSync(out, fakePem);
-      return { ok: true, stdout: '', stderr: '' };
     }
-    if (argv[1] === 'add-trusted-cert') return { ok: trustOk, stdout: '', stderr: trustOk ? '' : 'cancelled' };
+    if (argv[1] === 'create-keychain') fs.writeFileSync(keychain, '');
     if (argv[1] === 'find-identity') return { ok: true, stdout: `  1) ${pemCertHash(fakePem)} "${IDENTITY_NAME}"\n`, stderr: '' };
     return { ok: true, stdout: '', stderr: '' };
   };
+  try {
+    let trusted = 0;
+    const good = createIdentity(exec, keychain, () => (trusted++, { ok: true }));
+    assert.ok(good.ok);
+    assert.equal(trusted, 1);
+    assert.equal(good.ok && good.identity.hash, pemCertHash(fakePem));
+    assert.equal(good.ok && good.identity.keychain, keychain, 'the identity says which keychain holds it');
+    assert.ok(!fs.existsSync(tmpDir), 'temp folder removed');
+    const create = calls.find((c) => c[1] === 'create-keychain')!;
+    assert.deepEqual(create.slice(1), ['create-keychain', '-p', '', keychain]);
+    const imp = calls.find((c) => c[1] === 'import')!;
+    assert.ok(imp.includes(keychain) && imp.includes('-T') && imp.includes('/usr/bin/codesign'));
+    assert.ok(!imp.includes('login.keychain-db'), 'never the login keychain');
+    const part = calls.find((c) => c[1] === 'set-key-partition-list')!;
+    assert.ok(part.includes('apple-tool:,apple:') && part.includes(keychain));
+    assert.ok(calls.find((c) => c[1] === 'pkcs12')!.includes('env:PF_P12_PASS'), 'the passphrase is not an openssl argument');
+    const order = ['create-keychain', 'unlock-keychain', 'import', 'set-key-partition-list', 'find-identity'].map((n) => calls.findIndex((c) => c[1] === n));
+    assert.deepEqual([...order].sort((a, b) => a - b), order, 'steps run in order');
 
-  const good = createIdentity(exec(true), '/tmp/login.keychain-db');
-  assert.ok(good.ok);
-  assert.equal(good.ok && good.identity.hash, pemCertHash(fakePem));
-  assert.ok(!fs.existsSync(tmpDir), 'temp folder removed');
-  const names = calls.map((c) => c.slice(0, 2).join(' '));
-  assert.ok(names.includes(`${OPENSSL} req`) && names.includes(`${OPENSSL} pkcs12`));
-  const imp = calls.find((c) => c[1] === 'import')!;
-  assert.ok(imp.includes('-T') && imp.includes('/usr/bin/codesign'));
-  const pkcs = calls.find((c) => c[1] === 'pkcs12')!;
-  assert.ok(pkcs.includes('env:PF_P12_PASS'), 'the passphrase is not an openssl argument');
-  assert.ok(calls.some((c) => c[1] === 'add-trusted-cert' && c.includes('codeSign')));
+    calls.length = 0;
+    const bad = createIdentity(exec, keychain, () => ({ ok: false, reason: 'authorization was cancelled' }));
+    assert.ok(!bad.ok && /cancelled/.test(bad.reason));
+    assert.ok(calls.some((c) => c[1] === 'delete-keychain' && c.includes(keychain)));
+    assert.ok(!fs.existsSync(keychain) && !fs.existsSync(tmpDir));
+  } finally {
+    fs.rmSync(kcDir, { recursive: true, force: true });
+  }
+});
 
-  calls.length = 0;
-  const bad = createIdentity(exec(false), '/tmp/login.keychain-db');
-  assert.ok(!bad.ok);
-  assert.ok(calls.some((c) => c[1] === 'delete-identity' && c.includes(pemCertHash(fakePem))));
-  assert.ok(!fs.existsSync(tmpDir));
+test('trustCertificate asks through the helper named pulpfixer and falls back to security only when it cannot', { skip: process.platform !== 'darwin' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-trust-'));
+  const pem = `-----BEGIN CERTIFICATE-----\n${Buffer.from('x').toString('base64')}\n-----END CERTIFICATE-----\n`;
+  try {
+    assert.match(TRUST_HELPER_SOURCE, /SecTrustSettingsSetTrustSettings/);
+    const run = (compileOk: boolean, helper: { ok: boolean; stderr: string }) => {
+      const calls: string[][] = [];
+      const r = trustCertificate(pem, '/c.pem', dir, (argv) => {
+        calls.push(argv);
+        if (argv[0] === 'swiftc') return { ok: compileOk, stdout: '', stderr: '' };
+        if (path.basename(argv[0]!) === 'pulpfixer') return { ...helper, stdout: '' };
+        return { ok: true, stdout: '', stderr: '' };
+      });
+      return { r, calls };
+    };
+    const ok = run(true, { ok: true, stderr: '' });
+    assert.ok(ok.r.ok);
+    assert.equal(path.basename(ok.calls[1]![0]!), 'pulpfixer');
+    assert.ok(!ok.calls.some((c) => c[1] === 'add-trusted-cert'));
+    const cancelled = run(true, { ok: false, stderr: 'cancelled' });
+    assert.ok(!cancelled.r.ok);
+    assert.ok(!cancelled.calls.some((c) => c[1] === 'add-trusted-cert'), 'a cancel does not open a second dialog');
+    const noCompiler = run(false, { ok: true, stderr: '' });
+    assert.ok(noCompiler.r.ok);
+    assert.ok(noCompiler.calls.some((c) => c[1] === 'add-trusted-cert'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the identity in pf\'s keychain is signed with --keychain and found before the login keychain', () => {
+  const id = { hash: HASH, name: IDENTITY_NAME, keychain: '/k/signing.keychain-db' };
+  assert.ok(codesignArgv(LABEL, { kind: 'local', identity: id }, 'r', '/t.app').join(' ').includes('--keychain /k/signing.keychain-db'));
+  const kc = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-kc2-'));
+  const file = path.join(kc, 'signing.keychain-db');
+  fs.writeFileSync(file, '');
+  try {
+    const exec: Exec = (argv) => ({
+      ok: true,
+      stdout: argv.includes(file) ? `  1) ${'B'.repeat(40)} "${IDENTITY_NAME}"\n` : `  1) ${HASH} "${IDENTITY_NAME}"\n`,
+      stderr: '',
+    });
+    const all = allIdentities(exec, file);
+    assert.equal(all[0]!.hash, 'B'.repeat(40));
+    assert.equal(all[0]!.keychain, file);
+    assert.equal(all[1]!.hash, HASH);
+    assert.equal(findIdentity(exec, {}, file)?.identity.hash, 'B'.repeat(40));
+    assert.equal(allIdentities(exec, path.join(kc, 'nope')).length, 1, 'no private keychain yet: the search list only');
+  } finally {
+    fs.rmSync(kc, { recursive: true, force: true });
+  }
 });
