@@ -522,15 +522,15 @@ test('pf update --check and --dry-run report a current service that is not runni
 
 // ---- suite feature ----
 
-test('pulpfixer is a default built-in feature (chrome optional) added to any suite', () => {
+test('pulpfixer is a default built-in feature (chrome and likey optional) added to any suite', () => {
   const suite = withBuiltins({ summary: '', features: [{ id: 'cursor', summary: 'c', preset: 'cursor', packages: [], optional: false }] });
-  assert.deepEqual(suite.features.map((f) => f.id), ['cursor', 'pulpfixer', 'chrome']);
+  assert.deepEqual(suite.features.map((f) => f.id), ['cursor', 'pulpfixer', 'chrome', 'likey']);
   const feature = suite.features[1]!;
   assert.equal(feature.optional, false);
   assert.equal(feature.builtin, 'service');
   // a suite.json that lists the id itself wins, and nothing is added twice
-  assert.equal(withBuiltins(suite).features.length, 3);
-  assert.equal(BUILTIN_FEATURES.length, 2);
+  assert.equal(withBuiltins(suite).features.length, 4);
+  assert.equal(BUILTIN_FEATURES.length, 3);
   const chrome = suite.features[2]!;
   assert.equal(chrome.builtin, 'chrome');
   assert.equal(chrome.optional, true);

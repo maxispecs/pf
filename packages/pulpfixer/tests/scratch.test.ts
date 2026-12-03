@@ -164,7 +164,7 @@ test('shortcuts: yours work, extra args pass through, and a built-in name is ref
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')), { shortcuts: { vv: { target: ['versions'], summary: 'What is installed' } } });
   assert.equal(pf(dir, home, 'vv', '--json').code, 0);
   assert.match(pf(dir, home, 'shortcut').out, /pf vv\s+=\s+pf versions\s+\(user\)/);
-  assert.match(pf(dir, home, 'shortcuts').out, /Yours[\s\S]*\bvv\s+versions/);
+  assert.match(pf(dir, home, 'shortcuts').out, /Yours[\s\S]*\bvv, versions/);
 
   assert.equal(pf(dir, home, 'shortcut', 'add', 'ds', 'versions').code, 2, 'built-in shortcut');
   assert.equal(pf(dir, home, 'shortcut', 'add', 'dev', 'versions').code, 2, 'built-in command');
@@ -221,9 +221,9 @@ test('shortcutSet merges in order and never shadows or chains', () => {
     assert.match(why['action:mine']!, /earlier shortcut/);
     // `pf s` marks where each comes from and gives them groups of their own.
     const lines = shortcutLines(set.list, undefined, '').join('\n');
-    assert.match(lines, /\bmine\s+versions.*\(yours\)/);
+    assert.match(lines, /\bmine, versions\s.*\(yours\)/);
     assert.match(lines, /Scratch actions/);
-    assert.match(lines, /\bboth\s+doctor.*\(repo\)/);
+    assert.match(lines, /\bboth, doctor\s.*\(repo\)/);
   });
 });
 

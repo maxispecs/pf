@@ -134,6 +134,14 @@ export const BUILTIN_FEATURES: SuiteFeature[] = [
     optional: true,
     builtin: 'chrome',
   },
+  {
+    id: 'likey',
+    summary: 'Likey, a Chrome extension: save a page or a selection from any site and see what you saved, newest first (pf keeps the build current; you load it once in Chrome)',
+    preset: '',
+    packages: [],
+    optional: true,
+    builtin: 'likey',
+  },
 ];
 
 export function withBuiltins(suite: Suite): Suite {

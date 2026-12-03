@@ -10,13 +10,22 @@ It has no runtime dependencies and keeps everything in your Chrome profile (Inde
 
 ## Install
 
-The package builds a folder, `packages/ext-chrome-likey/dist/extension`. Build it and load it unpacked:
+Likey is an **optional** feature of the [pulpfixer suite](/plugins/system): it is not installed by default, and a bare `pf suite enable` (the install one-liner) leaves it alone.
+
+```bash
+pf suite enable likey               # fetch the latest build into ~/.pf/chrome/likey/extension (asks first)
+pf suite                            # shows it: off, partial (staged, not loaded yet) or on (loaded in Chrome)
+```
+
+pf cannot install an extension into Chrome for you, so one step is yours: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick `~/.pf/chrome/likey/extension`. In a terminal on a Mac, `pf suite enable likey` offers to open that page and the folder. After that `pf update` keeps the folder current; press the reload arrow on the Likey card to use a new version. Any Chromium browser (Chrome, Brave, Edge) can load it.
+
+From a checkout, build it and load the build folder directly:
 
 ```bash
 pnpm build                                  # or: node packages/ext-chrome-likey/scripts/build.mjs
 ```
 
-Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick `packages/ext-chrome-likey/dist/extension`. After a rebuild press the reload arrow on the extension's card.
+then **Load unpacked** on `packages/ext-chrome-likey/dist/extension` (or stage it the way pf does: `PF_LIKEY_SOURCE=packages/ext-chrome-likey/dist/extension pf suite enable likey`).
 
 ## Saving
 

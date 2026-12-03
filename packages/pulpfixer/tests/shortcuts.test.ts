@@ -107,7 +107,7 @@ test('shortcutLines groups the shortcuts by niche, in group order', () => {
   );
   const heads = lines.filter((l) => !l.startsWith(' ') && l);
   assert.deepEqual(heads, ['Agent', 'Docs & deploy', 'AWS']);
-  assert.match(lines.join('\n'), /^\s+up, put\s+s3\s+Upload/m);
+  assert.match(lines.join('\n'), /^\s+up, put, s3\s+Upload/m);
   assert.deepEqual(shortcutLines(SHORTCUTS, c, 'staging').filter((l) => l.startsWith('  ')).length > 0, true);
   assert.deepEqual(shortcutLines(SHORTCUTS, c, 'no-such-thing'), []);
 });
@@ -122,7 +122,7 @@ test('pf s and pf shortcuts list the shortcuts; pf list and the menu do not', ()
     const r = run(name);
     assert.equal(r.status, 0);
     assert.match(r.stdout, /Docs & deploy/);
-    assert.match(r.stdout, /^\s+ds\s+deploy staging\s+Deploy to staging/m);
+    assert.match(r.stdout, /^\s+ds, deploy staging\s+Deploy to staging/m);
   }
   assert.equal(run('s', 'no-such-thing').status, 1);
   for (const args of [['list'], []]) {

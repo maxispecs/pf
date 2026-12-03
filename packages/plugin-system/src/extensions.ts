@@ -68,6 +68,12 @@ export function cachedExtension(pkg: string): CachedExtension | null {
   return { pkg, version, info: { pkg, version, id: checked.id, file, replaces: checked.replaces } };
 }
 
+/** A package that ships a Chrome build (`pf.chromeExtension`, like Likey) rather than a `.vsix`: not an editor extension, so it is not listed with those. */
+const isChromeExtensionPackage = (pkg: string): boolean => {
+  const manifest = readJson<{ pf?: { chromeExtension?: unknown } }>(extensionDir(pkg), 'package.json');
+  return manifest?.pf?.chromeExtension !== undefined;
+};
+
 /** Every extension package already on this machine (`@pulpfixer/ext-<name>` in the presets prefix). */
 export function cachedExtensions(): CachedExtension[] {
   const dir = path.join(presetsDir(), 'node_modules', ...EXTENSION_SCOPE.split('/'));
@@ -80,6 +86,7 @@ export function cachedExtensions(): CachedExtension[] {
   return entries
     .map((e) => `${EXTENSION_SCOPE}/${e}`)
     .filter(isExtensionPackage)
+    .filter((pkg) => !isChromeExtensionPackage(pkg))
     .sort()
     .map((pkg) => cachedExtension(pkg))
     .filter((c): c is CachedExtension => c !== null);

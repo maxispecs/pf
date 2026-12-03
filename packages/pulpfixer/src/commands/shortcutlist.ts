@@ -19,9 +19,9 @@ function matches(s: Shortcut, filter: string): boolean {
   return [...s.names, s.target.join(' '), s.summary, s.group].some((x) => x.toLowerCase().includes(q));
 }
 
-/** The three columns of a row: the short names (`il, install-local`), the full command (`install local`), the summary. */
-const shortOf = (s: Shortcut) => s.names.join(', ');
+/** The two columns of a row: the short names and the full command together (`il, install-local, install local`), then the summary. */
 const fullOf = (s: Shortcut) => s.target.join(' ');
+const keysOf = (s: Shortcut) => [...s.names, fullOf(s)].join(', ');
 
 /** Shortcuts in the order of the groups: the built-in groups first, then the ones configured shortcuts bring. */
 export function orderedShortcuts(list: Shortcut[]): Shortcut[] {
@@ -31,13 +31,12 @@ export function orderedShortcuts(list: Shortcut[]): Shortcut[] {
 
 /**
  * The shortcuts grouped by niche (Agent, Develop, Docs & deploy, ...), in the order of `GROUPS`,
- * as `r  dev  Run the repo` rows (letter, full word, description) with aligned columns. Pure: returns the lines.
+ * as `r, dev  Run the repo` rows (letter and full word separated by a comma, then the description) with aligned columns. Pure: returns the lines.
  */
 export function shortcutLines(shortcuts: Shortcut[] = SHORTCUTS, c: Palette = out(), filter = ''): string[] {
   const list = filter ? shortcuts.filter((s) => matches(s, filter)) : shortcuts;
   if (!list.length) return [];
-  const shortW = Math.max(...list.map((s) => shortOf(s).length));
-  const fullW = Math.max(...list.map((s) => fullOf(s).length));
+  const keysW = Math.max(...list.map((s) => keysOf(s).length));
   const lines: string[] = [];
   // The built-in groups in their order, then the groups configured shortcuts bring (`Yours`, `Scratch actions`).
   const groups = [...GROUPS, ...new Set(list.map((s) => s.group).filter((g) => !(GROUPS as readonly string[]).includes(g)))];
@@ -47,25 +46,23 @@ export function shortcutLines(shortcuts: Shortcut[] = SHORTCUTS, c: Palette = ou
     if (lines.length) lines.push('');
     lines.push(h2(g, c));
     for (const s of inGroup) {
-      // Several names for one target are listed together: `up, put`.
-      const names = s.names.map((n) => c.boldBrand(n)).join(c.dim(', '));
-      const gap = ' '.repeat(shortW - shortOf(s).length);
+      // Every name and the full command in one column: `up, put, s3`.
+      const keys = [...s.names.map((n) => c.boldBrand(n)), c.green(fullOf(s))].join(c.dim(', '));
       const mark = originMark(s);
-      lines.push(`  ${names}${gap}  ${c.green(fullOf(s))}${' '.repeat(fullW - fullOf(s).length)}  ${s.summary}${mark ? c.dim(`  ${mark}`) : ''}`);
+      lines.push(`  ${keys}${' '.repeat(keysW - keysOf(s).length)}  ${s.summary}${mark ? c.dim(`  ${mark}`) : ''}`);
     }
   }
   return lines;
 }
 
-/** Picker rows: `letter  full word` as the label, the description (and origin mark) as the dim hint. */
+/** Picker rows: `letter, full word` as the label, the description (and origin mark) as the dim hint. */
 export function shortcutItems(list: Shortcut[]): PickItem<Shortcut>[] {
-  const shortW = Math.max(0, ...list.map((s) => shortOf(s).length));
-  const fullW = Math.max(0, ...list.map((s) => fullOf(s).length));
+  const keysW = Math.max(0, ...list.map((s) => keysOf(s).length));
   return list.map((s) => {
     const mark = originMark(s);
     return {
       value: s,
-      label: `${pad(shortOf(s), shortW)}  ${pad(fullOf(s), fullW)}`,
+      label: pad(keysOf(s), keysW),
       hint: `${s.summary}${mark ? `  ${mark}` : ''}`,
       group: s.group,
     };

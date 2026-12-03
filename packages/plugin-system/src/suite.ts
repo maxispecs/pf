@@ -8,6 +8,7 @@ import { applyPreset, fail, fetchPackages, installVsix, prepareFetched, sayFetch
 import { findApp, type AppAdapter } from './apps/index.js';
 import { cachedExtension } from './extensions.js';
 import { chromeFeatureStatus, enableChrome } from './chromefeature.js';
+import { enableLikey, likeyFeatureStatus, updateLikey } from './likeyfeature.js';
 import { applyObsidian } from './obsidian/apply.js';
 import { detectObsidian, listVaults, obsidianConfigDir, resolveVault } from './obsidian/vaults.js';
 import { replacedInstalled } from './plan.js';
@@ -106,6 +107,7 @@ export function featureStatuses(suite: Suite): FeatureStatus[] {
   return suite.features.map((feature): FeatureStatus => {
     if (feature.builtin === 'service') return serviceFeatureStatus(feature);
     if (feature.builtin === 'chrome') return chromeFeatureStatus(feature);
+    if (feature.builtin === 'likey') return likeyFeatureStatus(feature);
     const appId = appOf(feature);
     if (appId === 'obsidian') {
       if (!detectObsidian()) return { feature, state: 'unavailable', detail: `Obsidian not found here (${obsidianConfigDir()})` };
@@ -183,6 +185,7 @@ export async function enableFeature(feature: SuiteFeature, opts: EnableOptions =
   const offline = opts.offline ?? false;
   if (feature.builtin === 'service') return installService({ yes: opts.yes ?? false, dryRun: opts.dryRun ?? false });
   if (feature.builtin === 'chrome') return enableChrome(feature, { yes: opts.yes ?? false, dryRun: opts.dryRun ?? false });
+  if (feature.builtin === 'likey') return enableLikey(feature, { yes: opts.yes ?? false, dryRun: opts.dryRun ?? false, offline });
   const first = fetchPreset(feature.preset, { offline });
   if ('error' in first) return fail(first.error);
 
@@ -339,11 +342,12 @@ export async function updateSuiteExtensions(opts: { check?: boolean; dryRun?: bo
 
 /**
  * The suite part of `pf update`: the Cursor extensions that are installed (`updateSuiteExtensions`) and the suite
- * features pf itself carries that are installed (the pulpfixer service: rebuilt when this pf ships different sources, and an old window switcher helper moved into it).
- * Neither installs what is missing. Returns the exit code.
+ * features pf itself carries that are installed (the pulpfixer service: rebuilt when this pf ships different sources, and an old window switcher helper moved into it;
+ * Likey: its staged Chrome build refreshed). None installs what is missing. Returns the exit code.
  */
 export async function updateSuiteFeatures(opts: { check?: boolean; dryRun?: boolean; offline?: boolean } = {}): Promise<number> {
   const extensions = await updateSuiteExtensions(opts);
   const service = await updateService(opts);
-  return extensions || service;
+  const likey = await updateLikey(opts);
+  return extensions || service || likey;
 }
