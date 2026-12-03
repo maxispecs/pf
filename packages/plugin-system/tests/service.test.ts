@@ -174,6 +174,13 @@ test('service.json carries the permission links and the panel limits, so changin
   assert.match(swift, /pick\(ui\?\.width, 580, /);
 });
 
+test('the Insert key pins or unpins the selected note, and only a note', () => {
+  const swift = fs.readFileSync(path.join(serviceSourceDir(), 'switcher.swift'), 'utf8');
+  assert.match(swift, /event\.keyCode == 114,/);
+  assert.match(swift, /panel\.onInsertPin = \{ \[weak self\] in self\?\.toggleSelectedNotePin\(\) \?\? false \}/);
+  assert.match(swift, /case \.note\(let item\) = shown\[table\.selectedRow\] else \{ return false \}/);
+});
+
 test('the panel links to the Automation pane when Chrome refuses, and Enter follows the link', () => {
   const swift = fs.readFileSync(path.join(serviceSourceDir(), 'switcher.swift'), 'utf8');
   assert.match(swift, /automationStatus/);

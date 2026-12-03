@@ -12,7 +12,7 @@
 // Active list before anything is typed, and a search finds any note of those vaults by name, so it can be pinned (Cmd+P).
 //
 // Type to filter (the search covers all categories), up/down arrows and Enter to switch, Esc or a click elsewhere to
-// close, Cmd+1...9 to jump, Cmd+P on a note or a Chrome tab to pin or unpin it, Delete (nothing typed) or Cmd+Delete on
+// close, Cmd+1...9 to jump, Cmd+P on a note or a Chrome tab to pin or unpin it (Insert too, on a note), Delete (nothing typed) or Cmd+Delete on
 // an open window in Active to close that Cursor window (`pf switcher close <folder>`: the pulpfixer extension in that window closes it).
 // No logic about repos or vaults lives here: pf gathers the data and keeps the order. The only commands this
 // module runs are `pf switcher list --json`, `pf switcher notes --json`, `pf switcher notes find --json <text>`, `cursor <folder>` (or `open -a Cursor <folder>`),
@@ -615,6 +615,8 @@ final class PillView: NSView {
 final class SwitcherPanel: NSPanel {
     var onCommandDigit: ((Int) -> Bool)?
     var onCommandPin: (() -> Bool)?
+    /// Insert (the Help key on a Mac keyboard, key code 114): pin or unpin the selected note
+    var onInsertPin: (() -> Bool)?
     var onCommandDelete: (() -> Bool)?
     var onResignKey: (() -> Void)?
 
@@ -636,6 +638,12 @@ final class SwitcherPanel: NSPanel {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.charactersIgnoringModifiers?.lowercased() == "p",
            onCommandPin?() == true {
+            return true
+        }
+        // Insert on its own (no command, option, control or shift): pins or unpins a note row
+        if event.keyCode == 114,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           onInsertPin?() == true {
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -724,6 +732,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         panel.hidesOnDeactivate = false
         panel.onCommandDigit = { [weak self] i in self?.choose(i) ?? false }
         panel.onCommandPin = { [weak self] in self?.togglePin() ?? false }
+        panel.onInsertPin = { [weak self] in self?.toggleSelectedNotePin() ?? false }
         panel.onCommandDelete = { [weak self] in self?.closeSelected() ?? false }
         panel.onResignKey = { [weak self] in self?.hide(restoreFocus: false) }
 
@@ -1244,6 +1253,13 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         case .pin(let p): return runChromePin(["unpin", p.id], id: p.id)
         case .window: return false
         }
+    }
+
+    /// Insert: the same as Command-P, but only on a note row. Returns false (not handled) on any other row.
+    func toggleSelectedNotePin() -> Bool {
+        guard panel.isVisible, table.selectedRow >= 0, table.selectedRow < shown.count,
+              case .note(let item) = shown[table.selectedRow] else { return false }
+        return toggleNotePin(item)
     }
 
     /// `pf chrome pin <window> <tab>` or `pf chrome unpin <pin>`. A row that cannot be pinned (an incognito tab) is handled and does nothing.
