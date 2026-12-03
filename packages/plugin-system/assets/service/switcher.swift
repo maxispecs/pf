@@ -8,8 +8,9 @@
 // Chrome (the Google Chrome windows, one row each; absent unless `pf suite enable chrome` turned it on, and a search
 // then also finds Chrome tabs by title or site and switches to that tab). A Chrome tab can be pinned (Cmd+P): pf keeps
 // its page, and the pinned tabs lead Active and Chrome; Enter brings one up, or opens its page again when it is gone.
-// Left and right arrows switch between them while the search field is empty. Pinned notes and Chrome tabs also lead the
-// Active list before anything is typed, and a search finds any note of those vaults by name, so it can be pinned (Cmd+P).
+// Left and right arrows switch between them while the search field is empty. Pinned Chrome tabs also lead the Active
+// list before anything is typed (pinned notes stay in Notes), and a search finds any note of those vaults by name, so it
+// can be pinned (Cmd+P).
 //
 // Type to filter (the search covers all categories), up/down arrows and Enter to switch, Esc or a click elsewhere to
 // close, Cmd+1...9 to jump, Cmd+P on a note or a Chrome tab to pin or unpin it (Insert too, on a note), Delete (nothing typed) or Cmd+Delete on
@@ -677,7 +678,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     var loading = false
     var loadingNotes = false
     var openedFromCursor = false
-    /// pinned notes shown above the windows in Active (the rest stay in Notes)
+    /// pinned Chrome tabs shown above the windows in Active (pinned notes only show in Notes)
     let maxPinnedOnTop: Int
     /// rows shown before the list scrolls, and the panel's width (`modules.switcher.ui`, clamped)
     let maxRows: Int
@@ -1079,11 +1080,10 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         if query.isEmpty {
             switch category {
             case .active:
-                // the pinned notes lead, before anything is typed; the selection still starts on the windows
-                // (pinned notes, then pinned Chrome tabs, together at most `maxPinnedOnTop`)
-                let pinnedNotes = notes.filter { $0.pinned }.prefix(maxPinnedOnTop).map { Row.note($0) }
-                let pinnedTabs = chromePins.prefix(max(0, maxPinnedOnTop - pinnedNotes.count)).map { Row.pin($0) }
-                shown = pinnedNotes + pinnedTabs + all.filter { $0.isOpen }.map { Row.window($0) }
+                // pinned Chrome tabs lead, before anything is typed (at most `maxPinnedOnTop`); pinned notes stay
+                // in the Notes category only. The selection still starts on the windows
+                let pinnedTabs = chromePins.prefix(maxPinnedOnTop).map { Row.pin($0) }
+                shown = pinnedTabs + all.filter { $0.isOpen }.map { Row.window($0) }
             case .recent: shown = all.filter { !$0.isOpen }.map { Row.window($0) }
             case .notes: shown = notes.map { Row.note($0) }
             case .chrome: shown = chromePins.map { Row.pin($0) } + chromeWindows.map { Row.chrome($0) }
@@ -1132,7 +1132,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         resize()
         if !shown.isEmpty {
             // in Active the first window is the one that was active; from inside Cursor that is the one you are in, so
-            // the next one is selected. Pinned notes above the windows are reached with the up arrow
+            // the next one is selected. Pinned Chrome tabs above the windows are reached with the up arrow
             var first = 0
             if query.isEmpty && category == .active {
                 let lead = shown.prefix {
