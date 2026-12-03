@@ -3,7 +3,8 @@
  * Saved text only ever reaches the page through `textContent` and element properties, never as markup, and every
  * link comes from an item that passed `parseItem` (http and https only).
  */
-import type { OpenSavedRequest, SavedBroadcast } from './background.ts';
+import type { SavedBroadcast } from './background.ts';
+import { openExtensionPage } from './pages.ts';
 import { groupByDay, timeLabel } from './dates.ts';
 import { chipsOf, copyText, matchItem, openUrl, type KindFilter } from './display.ts';
 import { buildExport, exportFileName, importItems, parseExport } from './exchange.ts';
@@ -315,12 +316,7 @@ reload();
 
 // with "Save to pf" on, catch up with pf when the page opens: other profiles' saves arrive, this one's go over
 $('settings').addEventListener('click', () => {
-  void (chrome.runtime.sendMessage({ type: 'open-settings' } satisfies OpenSavedRequest) as Promise<{ ok: boolean; message?: string } | undefined>).then(
-    (reply) => {
-      if (reply && !reply.ok) toast(`Could not open settings: ${reply.message ?? 'unknown error'}`);
-    },
-    (e: unknown) => toast(`Could not open settings: ${e instanceof Error ? e.message : String(e)}`),
-  );
+  openExtensionPage('options.html').catch((e: unknown) => toast(`Could not open settings: ${e instanceof Error ? e.message : String(e)}`));
 });
 void (async () => {
   if (!(await syncEnabled().catch(() => false))) return;

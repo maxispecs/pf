@@ -1,4 +1,5 @@
 import type { OpenSavedRequest, SaveReply, SaveRequest } from './background.ts';
+import { openExtensionPage } from './pages.ts';
 
 const status = document.getElementById('status')!;
 const buttons = Array.from(document.querySelectorAll('button'));
@@ -32,5 +33,8 @@ document.getElementById('open-saved')!.addEventListener('click', () => {
   void send({ type: 'open-saved' }).then(() => window.close());
 });
 document.getElementById('open-settings')!.addEventListener('click', () => {
-  void send({ type: 'open-settings' }).then(() => window.close());
+  openExtensionPage('options.html').then(
+    () => window.close(),
+    (e: unknown) => show(`Could not open settings: ${e instanceof Error ? e.message : String(e)}`, false),
+  );
 });
