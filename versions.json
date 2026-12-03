@@ -56,7 +56,8 @@
       "version": "1.5",
       "since": "2026-12-03",
       "type": "node",
-      "category": "integrations"
+      "category": "integrations",
+      "featured": "regular"
     },
     "packages/ext-pulpfixer-vscode": {
       "version": "2.33",
