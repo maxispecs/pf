@@ -32,7 +32,8 @@ export interface CardCommit {
 }
 
 export interface CardActions {
-	buttons: Array<{ id: string; label: string; icon: string }>;
+	/** `kind` is the color family (`actionKind`); a snapshot cached by an older version has none. */
+	buttons: Array<{ id: string; label: string; icon: string; kind?: string }>;
 	canEdit: boolean;
 	hint: string;
 }

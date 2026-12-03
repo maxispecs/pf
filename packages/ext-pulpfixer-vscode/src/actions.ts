@@ -207,6 +207,54 @@ export function commandLine(pf: string, argv: string[], platform: string = proce
  */
 const BUTTON_FLAGS: Readonly<Record<string, string>> = { 'repo:commit': '--yes', cycle: '--yes' };
 
+/**
+ * The color family of a button. A closed list: the webview turns it into a class name (`kind-<kind>`),
+ * so only these values ever reach the class attribute.
+ */
+export const ACTION_KINDS = ['run', 'build', 'check', 'commit', 'push', 'deploy', 'production', 'publish', 'docs', 'agent', 'update', 'other'] as const;
+export type ActionKind = (typeof ACTION_KINDS)[number];
+
+const KIND_BY_ID: Readonly<Record<string, ActionKind>> = {
+	dev: 'run',
+	start: 'run',
+	run: 'run',
+	serve: 'run',
+	build: 'build',
+	install: 'build',
+	test: 'check',
+	lint: 'check',
+	doctor: 'check',
+	'repo:commit': 'commit',
+	'git:push': 'push',
+	deploy: 'deploy',
+	'deploy:staging': 'deploy',
+	'deploy:production': 'production',
+	doc: 'docs',
+	docs: 'docs',
+	agent: 'agent',
+	troubleshoot: 'agent',
+	cycle: 'update',
+	update: 'update',
+};
+
+/** Which color family an action belongs to, from its id (`dev` run, `repo:commit` commit, `publish:*` publish, ...). */
+export function actionKind(id: string): ActionKind {
+	// Own keys only: an id like `constructor` must not find something on Object.prototype.
+	const own = (key: string): ActionKind | undefined => (Object.hasOwn(KIND_BY_ID, key) ? KIND_BY_ID[key] : undefined);
+	const exact = own(id);
+	if (exact) {
+		return exact;
+	}
+	const head = id.split(':')[0] ?? '';
+	if (head === 'publish') {
+		return 'publish';
+	}
+	if (head === 'deploy') {
+		return id.endsWith(':production') || id.endsWith(':prod') ? 'production' : 'deploy';
+	}
+	return own(head) ?? 'other';
+}
+
 /** The pf arguments a button click runs: the action's argv plus its non-interactive flag, once. */
 export function buttonArgv(action: Pick<RepoAction, 'id' | 'argv'>): string[] {
 	const flag = BUTTON_FLAGS[action.id];

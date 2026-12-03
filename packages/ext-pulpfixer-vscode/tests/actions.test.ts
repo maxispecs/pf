@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compareStack, conditionHolds, evaluateWhen, parsePfInfo, type ActionFacts, buttonArgv, commandLine, diffFeatured, isMissingInterpreter, mergePath, parseAction, parseActions, quoteArg, statusNotice } from '../src/actions.ts';
+import { actionKind, ACTION_KINDS, compareStack, conditionHolds, evaluateWhen, parsePfInfo, type ActionFacts, buttonArgv, commandLine, diffFeatured, isMissingInterpreter, mergePath, parseAction, parseActions, quoteArg, statusNotice } from '../src/actions.ts';
 
 const doc = (actions: unknown[], over: Record<string, unknown> = {}) =>
 	JSON.stringify({ schema: 1, repo: 'arbiter', actions, ...over });
@@ -167,4 +167,23 @@ test('evaluateWhen needs every condition; none or an unknown one counts as holdi
 	assert.equal(evaluateWhen(['whatever'], facts()), true);
 	assert.equal(evaluateWhen(['changes', 'unpushed'], facts({ changes: 1, unpushed: 0 })), false);
 	assert.equal(evaluateWhen(['changes', 'unpushed'], facts({ changes: 1, unpushed: 3 })), true);
+});
+
+test('actionKind groups actions into color families', () => {
+	assert.equal(actionKind('dev'), 'run');
+	assert.equal(actionKind('build'), 'build');
+	assert.equal(actionKind('test'), 'check');
+	assert.equal(actionKind('repo:commit'), 'commit');
+	assert.equal(actionKind('git:push'), 'push');
+	assert.equal(actionKind('deploy:staging'), 'deploy');
+	assert.equal(actionKind('deploy:production'), 'production');
+	assert.equal(actionKind('publish:staging'), 'publish');
+	assert.equal(actionKind('publish'), 'publish');
+	assert.equal(actionKind('doc'), 'docs');
+	assert.equal(actionKind('agent'), 'agent');
+	assert.equal(actionKind('my-custom'), 'other');
+	assert.equal(actionKind('constructor'), 'other');
+	for (const id of ['dev', 'x', 'deploy:prod', 'publish:a']) {
+		assert.ok((ACTION_KINDS as readonly string[]).includes(actionKind(id)));
+	}
 });

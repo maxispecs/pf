@@ -18,7 +18,7 @@ import * as fsp from 'node:fs/promises';
 import { runGit } from './git.ts';
 import { type LineStats, NO_LINES, addStats, countChangedFiles, countLines, parseNumstat, untrackedPaths } from './gitChanges.ts';
 import { parseAheadCount } from './gitAhead.ts';
-import { ActionFacts, evaluateWhen } from './actions.ts';
+import { ActionFacts, actionKind, evaluateWhen } from './actions.ts';
 import { LOG_ARGS_FORMAT, parseHashSet, parseRecentCommits } from './gitLog.ts';
 
 /** How often the card re-reads the agent transcripts (cheap: one directory scan, two small reads). */
@@ -472,7 +472,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 		return {
 			buttons: this.actions.featured
 				.filter(a => evaluateWhen(a.when, this.facts(counts)))
-				.map(({ id, label, icon }) => ({ id, label, icon })),
+				.map(({ id, label, icon }) => ({ id, label, icon, kind: actionKind(id) })),
 			canEdit: status.type === 'ready' && this.actions.actions.length > 0,
 			hint,
 		};

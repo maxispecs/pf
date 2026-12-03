@@ -17,6 +17,8 @@
 	}
 
 	const ICON_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+	const ACTION_KINDS = ['run', 'build', 'check', 'commit', 'push', 'deploy', 'production', 'publish', 'docs', 'agent', 'update', 'other'];
+
 	let actionsKey = '';
 	let actionsEl = null;
 
@@ -52,7 +54,9 @@
 		row.setAttribute('role', 'toolbar');
 		row.setAttribute('aria-label', 'Repo actions');
 		for (const b of buttons) {
-			row.append(iconButton(b.icon, b.label, () => vscode.postMessage({ type: 'run', id: b.id })));
+			// The color family is a whitelist (src/actions.ts ACTION_KINDS): only these names reach the class attribute.
+			const kind = ACTION_KINDS.includes(b.kind) ? b.kind : 'other';
+			row.append(iconButton(b.icon, b.label, () => vscode.postMessage({ type: 'run', id: b.id }), 'kind-' + kind));
 		}
 		if (a.canEdit) {
 			row.append(iconButton('edit', 'Choose featured actions...', () => vscode.postMessage({ type: 'editActions' }), 'act-edit'));
