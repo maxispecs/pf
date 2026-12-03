@@ -1,5 +1,6 @@
 import type { Entry } from '@pulpfixer/kit/types';
 import type { Plugin } from '@pulpfixer/kit/plugin';
+import { likeyCommand } from './commands/likey.js';
 import { serviceCommand } from './commands/service.js';
 import { suiteCommand } from './commands/suite.js';
 import { switcherCommand } from './commands/switcher.js';
@@ -30,7 +31,7 @@ export { systemVersions, type SystemVersions } from './versions.js';
 export const systemPlugin: Plugin = {
   name: 'system',
   summary: 'Apply standard app configuration presets (pf sys)',
-  commands: [sysCommand, suiteCommand, serviceCommand, switcherCommand],
+  commands: [sysCommand, suiteCommand, serviceCommand, switcherCommand, likeyCommand],
   entries(ctx): Entry[] {
     return [
       {

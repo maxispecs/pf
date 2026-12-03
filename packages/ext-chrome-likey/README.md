@@ -1,6 +1,6 @@
 # Likey
 
-A Chrome extension (Manifest V3) that saves a whole page (a product, an article, a service) or a text selection with where it came from, and lists what you saved, newest first. Local to your Chrome profile; no runtime dependencies.
+A Chrome extension (Manifest V3) that saves a whole page (a product, an article, a service) or a text selection with where it came from, and lists what you saved, newest first. Local to your Chrome profile by default; **Settings > Also save to pf** also writes every save to `~/.pf/likey` (one place for all profiles, through a native messaging helper `pf suite enable likey` registers; read with `pf likey`). No runtime dependencies.
 
 ```bash
 pnpm build        # from the repo root, or: node scripts/build.mjs

@@ -42,7 +42,27 @@ The shortcuts can be changed at `chrome://extensions/shortcuts`. A badge on the 
 
 The saved page lists everything by date and time, most recent first, grouped under *Today*, *Yesterday* and the day. Each row shows the time, whether it is a page or a selection, the title, the site, the quoted text (with its heading) for a selection, the price and the preset's facts as small chips, and your note. Per item: open it (a selection opens at its passage), **Copy**, **Add note**, **Delete** (with **Undo** for a few seconds). The search box matches every word against the title, site, address, note, selected text, description and preset facts, and the kind filter shows pages or selections only. The list loads in pages as you scroll and updates when you save something elsewhere.
 
-**Export** writes a JSON file (`likey-YYYY-MM-DD.json`, `{ "app": "likey", "schema": 1, "items": [...] }`); **Import** adds the items whose id is not there yet and counts the ones it skips. That file is the interchange format for a later bridge to pf.
+**Export** writes a JSON file (`likey-YYYY-MM-DD.json`, `{ "app": "likey", "schema": 1, "items": [...] }`); **Import** adds the items whose id is not there yet and counts the ones it skips. That file is the interchange format; **Also save to pf** (below) is the live bridge.
+
+## One place for every browser profile: Also save to pf
+
+Each browser profile has its own copy of what Likey saved (an extension's storage is per profile). To have **one common place**, turn on **Likey > Settings > Also save to pf** in each profile (the saved page's **Settings** button, or the extension's options). Everything you save, annotate or delete is then also written to pf's state folder, `~/.pf/likey/items/`, one JSON file per saved thing, the same for every profile and every Chromium browser on the machine.
+
+An extension cannot write outside the browser, so this uses Chrome's **native messaging**: `pf suite enable likey` (and `pf update`) register a small helper, `com.pulpfixer.likey`, in each browser's `NativeMessagingHosts` folder. Chrome starts it only when Likey asks, it writes into the state folder only, and only Likey's own extension id is allowed to start it. That id is the same in every profile because the manifest carries a `key`. Turning the option on asks Chrome once for the optional `nativeMessaging` permission, checks the helper answers, then **syncs**: items pf lacks are added, items other profiles saved arrive in this one.
+
+- **Same thing, one file.** The file is named by a hash of the kind, address and, for a selection, its text, so two profiles saving the same page write the same file (the newest facts win, an existing note is kept).
+- **Delete** removes pf's copy and leaves a small note that stops another profile's sync bringing it back; that other profile keeps its own local copy until you delete it there too. **Undo** or a later save restores it.
+- **Open the saved page** (or press **Sync now**) to catch up: it pulls what other profiles saved. A failure never stops the local save and shows on the settings page.
+- A profile that loaded Likey **before** the manifest had a key has a different extension id and its own storage. Export there, remove the old card, **Load unpacked** again and Import.
+
+```bash
+pf likey                    # what Likey saved, newest first
+pf likey --json --limit 20  # for scripts
+pf likey --kind selection
+pf likey path               # the folder the files are in
+```
+
+Windows is not covered yet (the helper registration needs the registry); macOS and Linux are.
 
 ## Presets
 
@@ -75,7 +95,7 @@ Put a site preset before the structural ones in `PRESETS`. A preset reads only t
 
 ## Privacy and permissions
 
-- Permissions: `activeTab`, `scripting`, `contextMenus` and `unlimitedStorage`. No host permissions and no always-on content script: the reader is injected into a tab only when you save, and only that tab.
+- Permissions: `activeTab`, `scripting`, `contextMenus`, `storage` and `unlimitedStorage`, plus the optional `nativeMessaging`, which Chrome asks for only when you turn on Also save to pf. No host permissions and no always-on content script: the reader is injected into a tab only when you save, and only that tab.
 - The reader returns the facts above. It never returns the page's HTML, form values or cookies, and a selection inside an input field or an editable area is refused.
 - Every address Likey stores or makes clickable passes one check (`http` or `https`), so an imported file cannot add a `javascript:` link, and saved text is shown with `textContent`, never as markup.
 - The saved page loads a site's icon from that site; delete an item to forget it.

@@ -4,7 +4,28 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { cachedExtensions } from '../src/extensions.js';
-import { browserDataDirs, checkBuild, enableLikey, likeyFeatureStatus, likeyPaths, listsUnpacked, loadedInBrowsers, stageBuild, stagedVersion, updateLikey } from '../src/likeyfeature.js';
+import { spawnSync } from 'node:child_process';
+import { likeyCommand, parseSaved, readSaved } from '../src/commands/likey.js';
+import {
+  browserDataDirs,
+  buildExtensionId,
+  checkBuild,
+  enableLikey,
+  extensionIdFromKey,
+  helperRegistered,
+  hostManifest,
+  hostWrapperText,
+  likeyFeatureStatus,
+  likeyPaths,
+  likeyStateDir,
+  listsUnpacked,
+  loadedInBrowsers,
+  setupHelper,
+  shellQuote,
+  stageBuild,
+  stagedVersion,
+  updateLikey,
+} from '../src/likeyfeature.js';
 import { featureStatuses } from '../src/suite.js';
 import { BUILTIN_FEATURES, withBuiltins } from '../src/suitefile.js';
 import { featureRecorded } from '../src/suitestate.js';
@@ -204,4 +225,120 @@ test('a Chrome build package is not listed with the editor extension packages', 
     if (prev === undefined) delete process.env.PF_HOME;
     else process.env.PF_HOME = prev;
   }
+});
+
+// ---- the native messaging host (Save to pf) -----------------------------------------------------------------
+
+const EXT_DIR = path.resolve(import.meta.dirname, '..', '..', 'ext-chrome-likey');
+const realKey = (): string => (JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'extension', 'manifest.json'), 'utf8')) as { key: string }).key;
+
+/** `<root>/dist/extension` with a manifest holding the real key, and `<root>/dist/host/likey-host.mjs` (a stub that echoes its arguments). */
+function makeLayout(version: string, opts: { key?: string | null; host?: boolean } = {}): string {
+  const root = tmp('likey-layout');
+  const dir = path.join(root, 'dist', 'extension');
+  const key = opts.key === undefined ? realKey() : opts.key;
+  write(path.join(dir, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Likey', version, ...(key ? { key } : {}), background: { service_worker: 'background.js' } }));
+  write(path.join(dir, 'background.js'), `// ${version}`);
+  if (opts.host !== false) write(path.join(root, 'dist', 'host', 'likey-host.mjs'), 'process.stdout.write(JSON.stringify(process.argv.slice(2)));');
+  return dir;
+}
+
+test('the extension id comes from the manifest key the way Chrome derives it, and is the one the extension ships with', () => {
+  const id = extensionIdFromKey(realKey());
+  assert.match(id ?? '', /^[a-p]{32}$/);
+  assert.equal(id, 'fdopabpbihlofjagkmkkpommnggnogak');
+  assert.equal(extensionIdFromKey('short'), null);
+  assert.equal(extensionIdFromKey('not base64 !!' + 'x'.repeat(120)), null);
+  assert.equal(buildExtensionId(makeLayout('1.0.0')), id);
+  assert.equal(buildExtensionId(makeLayout('1.0.0', { key: null })), null);
+});
+
+test('the wrapper script quotes every path and is valid shell', () => {
+  assert.equal(shellQuote("it's"), `'it'\\''s'`);
+  assert.throws(() => shellQuote('a\nb'), /cannot use/);
+  const dir = tmp('wrapper');
+  const file = path.join(dir, 'likey-host');
+  fs.writeFileSync(file, hostWrapperText("/odd 'node'/bin/node", '/tmp/it\'s/likey-host.mjs', '/tmp/a b/likey'));
+  assert.equal(spawnSync('/bin/sh', ['-n', file]).status, 0);
+  assert.match(fs.readFileSync(file, 'utf8'), /exec "\$n" '\/tmp\/it'\\''s\/likey-host\.mjs' '\/tmp\/a b\/likey'/);
+});
+
+test('the host manifest allows only Likey\'s own extension id', () => {
+  const m = hostManifest('abcdefghijklmnopabcdefghijklmnop', '/x/likey-host');
+  assert.deepEqual(m, { name: 'com.pulpfixer.likey', description: 'Likey saves into pf (pf suite enable likey)', path: '/x/likey-host', type: 'stdio', allowed_origins: ['chrome-extension://abcdefghijklmnopabcdefghijklmnop/'] });
+});
+
+test('enableLikey stages the helper and registers it in each browser folder that exists', async () => {
+  const source = makeLayout('1.3.0');
+  await withLikey({ source }, async ({ chromeDir }) => {
+    assert.equal(await enableLikey(likey, { yes: true }), 0);
+    const { hostWrapper, hostScript } = likeyPaths();
+    assert.ok(fs.existsSync(hostScript));
+    assert.ok(fs.statSync(hostWrapper).mode & 0o100, 'the wrapper is executable');
+    assert.ok(fs.existsSync(likeyStateDir()));
+    const manifest = JSON.parse(fs.readFileSync(path.join(chromeDir, 'NativeMessagingHosts', 'com.pulpfixer.likey.json'), 'utf8')) as { path: string; allowed_origins: string[] };
+    assert.equal(manifest.path, hostWrapper);
+    assert.deepEqual(manifest.allowed_origins, ['chrome-extension://fdopabpbihlofjagkmkkpommnggnogak/']);
+    assert.deepEqual(helperRegistered([chromeDir]), [path.basename(chromeDir)]);
+    // Chrome would start the wrapper: it runs node on the staged script with the state folder
+    const run = spawnSync(hostWrapper, { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout), [likeyStateDir()]); // the stub prints its arguments after the script
+    assert.match(likeyFeatureStatus(likey).detail, /Save to pf ready/);
+  });
+});
+
+test('a build without a key or without a host still stages, with a warning instead of a helper', async () => {
+  for (const source of [makeLayout('1.3.0', { key: null }), makeLayout('1.3.0', { host: false })]) {
+    await withLikey({ source }, async ({ chromeDir }) => {
+      assert.equal(await enableLikey(likey, { yes: true }), 0);
+      assert.equal(stagedVersion(), '1.3.0');
+      assert.deepEqual(helperRegistered([chromeDir]), []);
+      const r = setupHelper(source);
+      assert.ok('warning' in r);
+    });
+  }
+});
+
+test('updateLikey refreshes the helper even when the build is current, but not on a dry run', async () => {
+  const source = makeLayout('1.3.0');
+  await withLikey({ source }, async ({ chromeDir }) => {
+    assert.equal(await enableLikey(likey, { yes: true }), 0);
+    const manifestFile = path.join(chromeDir, 'NativeMessagingHosts', 'com.pulpfixer.likey.json');
+    fs.rmSync(manifestFile);
+    assert.equal(await updateLikey({ dryRun: true }), 0);
+    assert.ok(!fs.existsSync(manifestFile));
+    assert.equal(await updateLikey(), 0);
+    assert.ok(fs.existsSync(manifestFile));
+  });
+});
+
+test('pf likey reads what the extension saved, newest first, and skips damaged files', async () => {
+  const item = (id: string, savedAt: number, over: Record<string, unknown> = {}) => ({ schema: 1, id, kind: 'page', savedAt, url: `https://a.example/${id}`, sourceUrl: `https://a.example/${id}`, title: `T ${id}`, site: 'a.example', ...over });
+  await withLikey({}, async () => {
+    const dir = path.join(likeyStateDir(), 'items');
+    write(path.join(dir, `${'a'.repeat(32)}.json`), JSON.stringify(item('old', 1000)));
+    write(path.join(dir, `${'b'.repeat(32)}.json`), JSON.stringify(item('new', 3000, { kind: 'selection', selection: { text: 'hello' }, note: 'why' })));
+    write(path.join(dir, `${'c'.repeat(32)}.json`), '{broken');
+    write(path.join(dir, `${'d'.repeat(32)}.json`), JSON.stringify(item('js', 2000, { url: 'javascript:alert(1)' })));
+    write(path.join(dir, 'notes.txt'), 'not an item');
+    assert.deepEqual(readSaved().map((i) => i.id), ['new', 'old']);
+    assert.equal(parseSaved({ schema: 2 }), null);
+    assert.equal(readSaved()[0]?.selection?.text, 'hello');
+
+    const chunks: string[] = [];
+    const real = process.stdout.write.bind(process.stdout);
+    (process.stdout as { write: unknown }).write = (c: string) => (chunks.push(String(c)), true);
+    try {
+      assert.equal(await likeyCommand.run({} as never, ['--json', '--kind', 'selection']), 0);
+      assert.equal(await likeyCommand.run({} as never, ['path']), 0);
+    } finally {
+      (process.stdout as { write: unknown }).write = real;
+    }
+    const parsed = JSON.parse(chunks[0]!) as { schema: number; items: Array<{ id: string }> };
+    assert.deepEqual(parsed.items.map((i) => i.id), ['new']);
+    assert.equal(chunks[1]!.trim(), likeyStateDir());
+    assert.equal(await likeyCommand.run({} as never, ['--limit', '0']), 2);
+    assert.equal(await likeyCommand.run({} as never, ['nope']), 2);
+  });
 });

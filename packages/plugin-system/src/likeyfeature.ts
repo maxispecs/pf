@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +21,12 @@ import type { SuiteFeature } from './suitefile.js';
  * (`~/.pf/chrome/likey/extension`), records that you want it, keeps that folder current on `pf update`, and tells
  * you (and, in a terminal, shows you) the one step left: Load unpacked. Whether a Chrome profile has loaded it is
  * read from the browser's own preferences, read-only.
+ *
+ * **Save to pf** (the extension's setting) needs a native messaging host, because an extension cannot write to
+ * `~/.pf` itself: pf stages the build's `host/likey-host.mjs` and a small wrapper script in `~/.pf/chrome/likey/host`
+ * and registers `com.pulpfixer.likey` in each browser's `NativeMessagingHosts` folder, allowing only Likey's own
+ * extension id (derived from the `key` in the build's manifest, so it is the same in every browser profile).
+ * The host writes `~/.pf/likey/items/*.json`; `pf likey` reads them.
  */
 export const LIKEY_FEATURE = 'likey';
 export const LIKEY_PACKAGE = '@pulpfixer/ext-chrome-likey';
@@ -31,10 +38,14 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_PREFS_BYTES = 30 * 1024 * 1024;
 
 /** The folder to pick in Load unpacked. Stable across updates, so Chrome keeps pointing at it. */
-export const likeyPaths = (): { root: string; extension: string } => {
+export const likeyPaths = (): { root: string; extension: string; host: string; hostScript: string; hostWrapper: string } => {
   const root = path.join(pfHome(), 'chrome', 'likey');
-  return { root, extension: path.join(root, 'extension') };
+  const host = path.join(root, 'host');
+  return { root, extension: path.join(root, 'extension'), host, hostScript: path.join(host, 'likey-host.mjs'), hostWrapper: path.join(host, 'likey-host') };
 };
+
+/** Where Likey's saves land for pf (`items/<key>.json`, one file per saved thing; see the extension's `host/state.ts`). */
+export const likeyStateDir = (): string => path.join(pfHome(), 'likey');
 
 // ---- the build -------------------------------------------------------------------------------------------
 
@@ -253,6 +264,116 @@ export function loadedInBrowsers(dirs: string[] = browserDataDirs(), extension: 
   return { checked, loadedIn };
 }
 
+// ---- the native messaging host ---------------------------------------------------------------------------
+
+/** The name the host is registered under; the extension asks for the same one (`HOST_NAME` in its `remote.ts`). */
+export const HOST_NAME = 'com.pulpfixer.likey';
+
+/** Chrome's extension id for a manifest `key` (base64 of the DER public key): the first 16 bytes of its SHA-256, each nibble as a letter a to p. */
+export function extensionIdFromKey(key: string): string | null {
+  if (!/^[A-Za-z0-9+/]+=*$/.test(key) || key.length < 100) return null;
+  const hex = createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex').slice(0, 32);
+  return [...hex].map((h) => String.fromCharCode(97 + parseInt(h, 16))).join('');
+}
+
+/** The id of the build in `dir`, from its manifest `key`; null when the build has no key (then it has no stable id). */
+export function buildExtensionId(dir: string): string | null {
+  const key = readJson<{ key?: unknown }>(dir, 'manifest.json')?.key;
+  return typeof key === 'string' ? extensionIdFromKey(key) : null;
+}
+
+/** A path as one single-quoted shell word. Throws on a character that cannot be quoted safely. */
+export function shellQuote(value: string): string {
+  if (/[\n\r\0]/.test(value)) throw new Error(`cannot use ${JSON.stringify(value)} in a script`);
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The script Chrome starts as the host: pf's own node first (it ran this), then the usual places, then the PATH. */
+export function hostWrapperText(node: string, script: string, stateDir: string): string {
+  return [
+    '#!/bin/sh',
+    '# Written by pf (pf suite enable likey): Chrome starts this so Likey can save into pf\'s state folder.',
+    `for n in ${shellQuote(node)} /opt/homebrew/bin/node /usr/local/bin/node "$(command -v node 2>/dev/null)"; do`,
+    `  if [ -n "$n" ] && [ -x "$n" ]; then exec "$n" ${shellQuote(script)} ${shellQuote(stateDir)}; fi`,
+    'done',
+    'echo "pf: node was not found" >&2',
+    'exit 1',
+    '',
+  ].join('\n');
+}
+
+/** The manifest a browser reads to find the host: only Likey's own extension id may start it. */
+export function hostManifest(extensionId: string, wrapper: string): Record<string, unknown> {
+  return {
+    name: HOST_NAME,
+    description: 'Likey saves into pf (pf suite enable likey)',
+    path: wrapper,
+    type: 'stdio',
+    allowed_origins: [`chrome-extension://${extensionId}/`],
+  };
+}
+
+/** Copy the host script next to a wrapper that runs it. Returns an error message, or null. */
+export function stageHost(hostSource: string, node: string = process.execPath): string | null {
+  const { host, hostScript, hostWrapper } = likeyPaths();
+  try {
+    if (!fs.statSync(hostSource).isFile()) return `${hostSource} is not a file`;
+    fs.mkdirSync(host, { recursive: true, mode: 0o700 });
+    fs.copyFileSync(hostSource, hostScript);
+    fs.chmodSync(hostScript, 0o644);
+    const wrapper = `${hostWrapper}.tmp`;
+    fs.writeFileSync(wrapper, hostWrapperText(node, hostScript, likeyStateDir()), { mode: 0o755 });
+    fs.renameSync(wrapper, hostWrapper);
+    fs.mkdirSync(likeyStateDir(), { recursive: true, mode: 0o700 });
+    return null;
+  } catch (e) {
+    return `could not stage the helper in ${host}: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
+/** Register the host in every browser data folder that exists (macOS and Linux; Windows would need the registry). Returns the browsers. */
+export function registerHost(extensionId: string, dirs: string[] = browserDataDirs()): string[] {
+  const done: string[] = [];
+  const body = JSON.stringify(hostManifest(extensionId, likeyPaths().hostWrapper), null, 2) + '\n';
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    try {
+      const folder = path.join(dir, 'NativeMessagingHosts');
+      fs.mkdirSync(folder, { recursive: true });
+      const file = path.join(folder, `${HOST_NAME}.json`);
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, body, { mode: 0o644 });
+      fs.renameSync(tmp, file);
+      done.push(path.basename(dir));
+    } catch {
+      // this browser's folder is not writable: the others still get it
+    }
+  }
+  return done;
+}
+
+/** Browsers whose NativeMessagingHosts folder holds our manifest, with the wrapper in place. */
+export function helperRegistered(dirs: string[] = browserDataDirs()): string[] {
+  if (!fs.existsSync(likeyPaths().hostWrapper)) return [];
+  return dirs.filter((d) => fs.existsSync(path.join(d, 'NativeMessagingHosts', `${HOST_NAME}.json`))).map((d) => path.basename(d));
+}
+
+/**
+ * Stage and register the helper that "Save to pf" uses, from the `host` folder next to the build (`dist/host`).
+ * A build without it (an older one) or without a manifest key is a warning, not a failure.
+ */
+export function setupHelper(buildDir: string): { registered: string[]; extensionId: string } | { warning: string } {
+  const id = buildExtensionId(likeyPaths().extension);
+  if (!id) return { warning: 'this Likey build has no stable extension id, so Save to pf is not available yet' };
+  const source = path.join(path.dirname(buildDir), 'host', 'likey-host.mjs');
+  if (!fs.existsSync(source)) return { warning: 'this Likey build has no pf helper, so Save to pf is not available yet' };
+  const problem = stageHost(source);
+  if (problem) return { warning: problem };
+  const registered = registerHost(id);
+  if (!registered.length) return { warning: 'no browser data folder to register the pf helper in' };
+  return { registered, extensionId: id };
+}
+
 // ---- status, enable, update ------------------------------------------------------------------------------
 
 export function likeyFeatureStatus(feature: SuiteFeature): { feature: SuiteFeature; state: 'on' | 'partial' | 'off' | 'unavailable'; detail: string } {
@@ -267,9 +388,10 @@ export function likeyFeatureStatus(feature: SuiteFeature): { feature: SuiteFeatu
   const version = stagedVersion();
   if (!version) return { feature, state: 'partial', detail: `turned on, but ${where} holds no build: pf suite enable likey` };
   const loaded = loadedInBrowsers();
-  if (loaded.loadedIn.length) return { feature, state: 'on', detail: `v${version} loaded in ${loaded.loadedIn.join(', ')}` };
-  if (!loaded.checked) return { feature, state: 'on', detail: `v${version} ready in ${where} (no browser profile found to check)` };
-  return { feature, state: 'partial', detail: `v${version} ready in ${where}, not loaded in a browser yet: chrome://extensions, Load unpacked` };
+  const helper = helperRegistered().length ? '; Save to pf ready' : '';
+  if (loaded.loadedIn.length) return { feature, state: 'on', detail: `v${version} loaded in ${loaded.loadedIn.join(', ')}${helper}` };
+  if (!loaded.checked) return { feature, state: 'on', detail: `v${version} ready in ${where} (no browser profile found to check)${helper}` };
+  return { feature, state: 'partial', detail: `v${version} ready in ${where}, not loaded in a browser yet: chrome://extensions, Load unpacked${helper}` };
 }
 
 /** The steps left once the folder is staged. */
@@ -304,6 +426,7 @@ export async function enableLikey(feature: SuiteFeature, opts: { yes?: boolean; 
   say(c.bold('Likey (Chrome extension)'));
   say(`  does      saves a page or a selection from any site; its page lists them newest first`);
   say(`  copies    the latest ${c.dim(LIKEY_PACKAGE)} build to ${c.bold(shortHome(extension))} ${c.dim('(kept current by pf update)')}`);
+  say(`  registers a small helper for Chrome's native messaging (${c.dim('com.pulpfixer.likey')}, only for Likey) so the extension can save into ${c.bold(shortHome(likeyStateDir()))}`);
   say(`  records   ${c.dim('that it is on, in ' + shortHome(suiteStatePath()))}`);
   say(`  note      pf cannot install an extension into Chrome for you: loading it is one step in Chrome (below)`);
   if (opts.dryRun) {
@@ -327,13 +450,17 @@ export async function enableLikey(feature: SuiteFeature, opts: { yes?: boolean; 
   const saved = recordEnabled(feature.id, null, got.version);
   if (saved) return fail(saved);
   say(`${c.green('✔')} Likey v${got.version} is ready in ${shortHome(extension)}${before && before !== got.version ? c.dim(` (was v${before})`) : ''}`);
+  const helper = setupHelper(got.dir);
+  if ('warning' in helper) process.stderr.write(`${badgeLabel('warning', err())} ${helper.warning}\n`);
+  else say(`${c.green('✔')} pf helper registered for ${helper.registered.join(', ')} ${c.dim(`(Likey's Save to pf writes to ${shortHome(likeyStateDir())})`)}`);
 
   const loaded = loadedInBrowsers();
   if (loaded.loadedIn.length) {
-    say(`  ${c.dim(`already loaded in ${loaded.loadedIn.join(', ')}: press the reload arrow on its card at chrome://extensions`)}`);
+    say(`  ${c.dim(`already loaded in ${loaded.loadedIn.join(', ')}: press the reload arrow on its card at chrome://extensions, then Likey > Settings > Also save to pf`)}`);
     return 0;
   }
   for (const line of nextSteps(c, extension)) say(line);
+  say(`            then, in each browser profile, ${c.bold('Likey > Settings > Also save to pf')} puts every profile's saves in one place`);
   if (process.platform === 'darwin' && interactive() && !opts.yes && (await confirm('Open the folder and chrome://extensions now?', true))) openForLoading(extension);
   return 0;
 }
@@ -354,6 +481,10 @@ export async function updateLikey(opts: { check?: boolean; dryRun?: boolean; off
   if (got.note) r.warn(`${got.note}: using the cached Likey`);
   if (have && compareVersions(got.version, have) <= 0) {
     r.ok(`Likey is current (v${have})`);
+    if (!opts.check && !opts.dryRun) {
+      const helper = setupHelper(got.dir); // the helper follows pf's node, so it is refreshed even when the build is current
+      if ('warning' in helper) r.warn(`Likey: ${helper.warning}`);
+    }
     return 0;
   }
   const change = have ? `v${have} -> v${got.version}` : `v${got.version}`;
@@ -372,6 +503,8 @@ export async function updateLikey(opts: { check?: boolean; dryRun?: boolean; off
   }
   const saved = recordEnabled(LIKEY_FEATURE, null, got.version);
   if (saved) r.warn(saved);
+  const helper = setupHelper(got.dir);
+  if ('warning' in helper) r.warn(`Likey: ${helper.warning}`);
   r.ok(`updated Likey ${change} (press the reload arrow on its card at chrome://extensions)`);
   return 0;
 }

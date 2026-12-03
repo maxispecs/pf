@@ -4,7 +4,14 @@
   "version": "1.0.0",
   "description": "Save a whole page or a text selection with where it came from, and see what you saved, newest first.",
   "minimum_chrome_version": "114",
-  "permissions": ["activeTab", "scripting", "contextMenus", "unlimitedStorage"],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmOY7i8ClewA/rYlEmq6AA1zmH1g9SdAVBIXhr7JzKDd/eXY2M8oexlXM30iKjjOr8Aau6KCwNR5egEDYlJTxv0tUBzENQQ42FYWujTt+6wOJOLViRY1S9wGmTnPn8VADfoM/mOB+Q/wLlXxpDm1oi8pAGrzqoolBadcaRC1NlNJFR+FaFY8DkGJsstlMsYovuL5Yxq0snNPGzg01BrsibHJRM3Nu6B3TLnZsZXaeRwvJmyPSrE3dYULoxdCr0s1aoB9kWyd0HHrBO345XmAt4UWLkvUC1smg6gKMSOBnBAuGh1tv9hq//3pwiKsx8aj2Nm7gyuHeiqR50OZ/lgmNdQIDAQAB",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "contextMenus",
+    "unlimitedStorage",
+    "storage"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -25,19 +32,32 @@
   },
   "commands": {
     "save-page": {
-      "suggested_key": { "default": "Alt+Shift+L" },
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      },
       "description": "Likey: save this page"
     },
     "save-selection": {
-      "suggested_key": { "default": "Alt+Shift+K" },
+      "suggested_key": {
+        "default": "Alt+Shift+K"
+      },
       "description": "Likey: save the selected text"
     },
     "open-saved": {
-      "suggested_key": { "default": "Alt+Shift+O" },
+      "suggested_key": {
+        "default": "Alt+Shift+O"
+      },
       "description": "Likey: open the saved page"
     }
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
+  },
+  "optional_permissions": [
+    "nativeMessaging"
+  ],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   }
 }

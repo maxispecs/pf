@@ -8,6 +8,7 @@
 import { CaptureError, makeItem, pageDraft, selectionDraft, type SelectionRead, type TabInfo } from './capture.ts';
 import type { PageExtraction } from './extract/index.ts';
 import { saveItem } from './items.ts';
+import { mirror } from './mirror.ts';
 import { IdbStore } from './store/idb.ts';
 import type { LikeyHooks } from './content.ts';
 import type { ItemKind } from './types.ts';
@@ -69,10 +70,11 @@ async function save(tab: chrome.tabs.Tab | undefined, kind: ItemKind, menu?: { f
     if (!tab?.id) throw new CaptureError('There is no page to save');
     const info: TabInfo = { url: tab.url, title: tab.title, favIconUrl: tab.favIconUrl };
     const draft = kind === 'page' ? pageDraft(await readPage(tab.id), info) : selectionDraft(await readSelection(tab.id, menu?.frameId, menu?.selectionText), info);
-    const { updated } = await saveItem(store, makeItem(draft, Date.now(), crypto.randomUUID()));
+    const { item, updated } = await saveItem(store, makeItem(draft, Date.now(), crypto.randomUUID()));
     const message = `${kind === 'page' ? 'Page' : 'Selection'} ${updated ? 'updated' : 'saved'}`;
     void flash(tab.id, '✓', '#2e9d57', message);
     void chrome.runtime.sendMessage({ type: 'item-saved' } satisfies SavedBroadcast).catch(() => undefined); // nobody listening is fine
+    await mirror((remote) => remote.put(item, true), 'Save'); // waited for, so the worker is not stopped midway
     return { ok: true, message, updated };
   } catch (e) {
     const message = e instanceof CaptureError ? e.message : `Likey could not save: ${e instanceof Error ? e.message : String(e)}`;

@@ -8,6 +8,9 @@ import { groupByDay, timeLabel } from './dates.ts';
 import { chipsOf, copyText, matchItem, openUrl, type KindFilter } from './display.ts';
 import { buildExport, exportFileName, importItems, parseExport } from './exchange.ts';
 import { clip } from './items.ts';
+import { mirror } from './mirror.ts';
+import { syncEnabled } from './settings.ts';
+import { pushAll, syncNow } from './sync.ts';
 import { IdbStore } from './store/idb.ts';
 import type { Cursor } from './store/types.ts';
 import { LIMITS, type LikeyItem } from './types.ts';
@@ -155,6 +158,7 @@ function editNote(item: LikeyItem, slot: HTMLElement, restore: () => void): void
       if (note) next.note = note;
       else delete next.note;
       void store.put(next).then(() => {
+        void mirror((remote) => remote.put(next, false), 'Note');
         if (note) item.note = note;
         else delete item.note;
         restore();
@@ -169,12 +173,17 @@ function editNote(item: LikeyItem, slot: HTMLElement, restore: () => void): void
 
 async function remove(item: LikeyItem, row: HTMLElement): Promise<void> {
   await store.delete(item.id);
+  void mirror((remote) => remote.delete(item), 'Delete');
   row.remove();
   pruneEmptyDays();
   void refreshCount();
   toast('Deleted', {
     label: 'Undo',
-    run: () => void store.put(item).then(() => reload()),
+    run: () =>
+      void store.put(item).then(() => {
+        void mirror((remote) => remote.put(item, false), 'Undo');
+        reload();
+      }),
   });
 }
 
@@ -291,6 +300,7 @@ importFile.addEventListener('change', () => {
       const { items, skipped } = parseExport(text);
       const { added, existing } = await importItems(store, items);
       toast(`Imported ${added}${existing ? `, ${existing} already here` : ''}${skipped ? `, ${skipped} skipped` : ''}`);
+      void mirror((remote) => pushAll(store, remote), 'Import');
       reload();
     })
     .catch((e: unknown) => toast(`Could not import: ${e instanceof Error ? e.message : String(e)}`));
@@ -302,3 +312,16 @@ chrome.runtime.onMessage.addListener((message: SavedBroadcast) => {
 });
 
 reload();
+
+// with "Save to pf" on, catch up with pf when the page opens: other profiles' saves arrive, this one's go over
+$('settings').addEventListener('click', () => void chrome.runtime.openOptionsPage());
+void (async () => {
+  if (!(await syncEnabled().catch(() => false))) return;
+  await mirror(async (remote) => {
+    const { pulled } = await syncNow(store, remote);
+    if (pulled) {
+      reload();
+      toast(`${pulled} ${pulled === 1 ? 'item' : 'items'} from your other browser profiles`);
+    }
+  }, 'Sync');
+})();

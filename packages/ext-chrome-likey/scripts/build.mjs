@@ -14,6 +14,7 @@ import { build, context } from 'esbuild';
 
 const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(pkgDir, 'dist', 'extension');
+const host = path.join(pkgDir, 'dist', 'host');
 const watch = process.argv.includes('--watch');
 
 const pkg = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
@@ -31,6 +32,9 @@ const entries = [
   { entryPoints: [path.join(pkgDir, 'src', 'content.ts')], outfile: path.join(out, 'content.js'), format: 'iife' },
   { entryPoints: [path.join(pkgDir, 'src', 'popup.ts')], outfile: path.join(out, 'popup.js'), format: 'iife' },
   { entryPoints: [path.join(pkgDir, 'src', 'saved.ts')], outfile: path.join(out, 'saved.js'), format: 'iife' },
+  { entryPoints: [path.join(pkgDir, 'src', 'options.ts')], outfile: path.join(out, 'options.js'), format: 'iife' },
+  // the native messaging host pf registers for Chrome (dist/host, next to the extension, not inside the folder Chrome loads)
+  { entryPoints: [path.join(pkgDir, 'src', 'host', 'main.ts')], outfile: path.join(host, 'likey-host.mjs'), format: 'esm', platform: 'node', target: 'node18' },
 ];
 
 rmSync(path.join(pkgDir, 'dist'), { recursive: true, force: true });
