@@ -1,6 +1,6 @@
 {
   "name": "@pulpfixer/plugin-json",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "pf JSON plugin: read and write JSON files (an array of objects, or JSON Lines) as IO adapter for pipes",
   "license": "MIT",
   "type": "module",
