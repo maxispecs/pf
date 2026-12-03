@@ -23,7 +23,10 @@ import {
   shouldResetPermissions,
   signRequirement,
   tccResetArgv,
-  unlockSigningKeychain,
+  clearSigningFailure,
+  recentSigningFailure,
+  recordSigningFailure,
+  withSigningKeychain,
   type Signing,
   type SigningKind,
 } from './signing.js';
@@ -521,16 +524,19 @@ async function buildAndLoad(version?: string, canCreate: boolean = canCreateIden
     if (made.ok) signing = { kind: 'local', identity: made.identity };
     else {
       say(out().yellow(`  no signing certificate: ${made.reason}`));
+      recordSigningFailure(made.reason);
       const before = findIdentity(); // a renew that failed keeps signing with the one that was there
       if (before) signing = { kind: before.kind, identity: before.identity };
     }
   }
   const requirement = signing.kind === 'local' && signing.identity ? signRequirement(LABEL, signing.identity.hash) : SIGN_REQUIREMENT;
-  if (signing.identity) unlockSigningKeychain(signing.identity);
-  let signed = capture(codesignArgv(LABEL, signing, requirement, staged), { timeout: 60_000 });
+  const signNow = (): ReturnType<typeof capture> => withSigningKeychain(signing.identity, () => capture(codesignArgv(LABEL, signing, requirement, staged), { timeout: 60_000 }));
+  let signed = signNow();
   if (!signed.ok && signing.kind !== 'adhoc') {
     // the key could not be used (the keychain prompt was refused): an ad hoc build still works
-    say(out().yellow(`  signing with the certificate failed (${(signed.stderr || signed.stdout).trim().split('\n').slice(-1)[0] ?? 'no reason'}): signing ad hoc`));
+    const why = (signed.stderr || signed.stdout).trim().split('\n').slice(-1)[0] ?? 'no reason';
+    say(out().yellow(`  signing with the certificate failed (${why}): signing ad hoc`));
+    recordSigningFailure(`signing failed: ${why}`);
     signing = { kind: 'adhoc' };
     signed = capture(codesignArgv(LABEL, signing, SIGN_REQUIREMENT, staged), { timeout: 30_000 });
   }
@@ -538,6 +544,7 @@ async function buildAndLoad(version?: string, canCreate: boolean = canCreateIden
     fs.rmSync(staged, { recursive: true, force: true });
     return { message: 'signing the service failed', hint: (signed.stderr || signed.stdout).trim().split('\n').slice(-4).join('\n') };
   }
+  if (signing.kind !== 'adhoc') clearSigningFailure();
   if (signing.kind === 'adhoc') {
     say(out().dim('  signed ad hoc: macOS forgets the permissions of an ad hoc app when it is rebuilt. pf service sign makes a certificate that keeps them.'));
   }
@@ -810,16 +817,17 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
     // no config or unreadable: the service cannot run without it, so it is rebuilt
   }
 
-  // the signing certificate exists but the app was built before it (signed ad hoc): sign it again
-  const resign = !!now && have === now && findIdentity()?.kind === 'local' && installedSigning(paths.app) === 'adhoc';
+  // the app is signed ad hoc (built before the certificate existed, or a certificate could not be used then): sign it again
+  // when a certificate exists, or when one can be made (a terminal, and no failed attempt in the last day)
+  const resign = !!now && have === now && installedSigning(paths.app) === 'adhoc' && (findIdentity() !== null || (canCreateIdentity() && !recentSigningFailure()));
 
   if ((now && have !== now) || resign) {
     if (opts.check) {
-      r.info(resign ? 'the pulpfixer service can be signed with the local certificate (pf update does it)' : 'the pulpfixer service can update (this pf ships a newer one)');
+      r.info(resign ? 'the pulpfixer service is signed ad hoc (macOS forgets its permissions on rebuilds): pf update signs it with a stable certificate' : 'the pulpfixer service can update (this pf ships a newer one)');
       return 0;
     }
     if (opts.dryRun) {
-      r.info(resign ? 'would sign the pulpfixer service with the local certificate and restart it' : 'would rebuild the pulpfixer service and restart it');
+      r.info(resign ? 'would sign the pulpfixer service with a stable local certificate (made once, macOS asks to trust it) and restart it' : 'would rebuild the pulpfixer service and restart it');
       return 0;
     }
     const failed = await buildAndLoad();
@@ -827,7 +835,7 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
       r.fail(`pulpfixer service: ${failed.message}${failed.hint ? ` (${failed.hint.split('\n')[0]})` : ''}`);
       return 1;
     }
-    r.ok(resign ? 'signed the pulpfixer service with the local certificate and restarted it' : 'updated the pulpfixer service and restarted it');
+    r.ok(resign ? 'signed the pulpfixer service with a stable certificate and restarted it' : 'updated the pulpfixer service and restarted it');
     return 0;
   }
 
@@ -845,6 +853,7 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
   const haveResources = resourcesCurrent(paths);
   if (current === wanted && running && haveCommand && haveResources) {
     r.ok('pulpfixer service is current and running');
+    if (installedSigning(paths.app) === 'adhoc') r.info('the service is signed ad hoc, so a rebuild resets its permissions: pf service sign (needs a terminal)');
     return 0;
   }
   if (opts.check || opts.dryRun) {

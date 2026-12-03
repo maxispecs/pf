@@ -11,6 +11,12 @@ import {
   allIdentities,
   findIdentity,
   trustCertificate,
+  userKeychains,
+  withSigningKeychain,
+  recordSigningFailure,
+  recentSigningFailure,
+  clearSigningFailure,
+  SIGNING_RETRY_MS,
   codesignArgv,
   createIdentity,
   opensslConfig,
@@ -209,5 +215,53 @@ test('the identity in pf\'s keychain is signed with --keychain and found before 
     assert.equal(allIdentities(exec, path.join(kc, 'nope')).length, 1, 'no private keychain yet: the search list only');
   } finally {
     fs.rmSync(kc, { recursive: true, force: true });
+  }
+});
+
+test('userKeychains parses the search list', () => {
+  const exec: Exec = () => ({ ok: true, stdout: '    "/Users/w/Library/Keychains/login.keychain-db"\n    "/Library/Keychains/System.keychain"\n', stderr: '' });
+  assert.deepEqual(userKeychains(exec), ['/Users/w/Library/Keychains/login.keychain-db', '/Library/Keychains/System.keychain']);
+});
+
+test('withSigningKeychain adds pf\'s keychain to the search list for the call only, and restores the list even on a throw', () => {
+  const calls: string[][] = [];
+  const exec: Exec = (argv) => {
+    calls.push(argv);
+    if (argv[1] === 'list-keychains' && !argv.includes('-s')) return { ok: true, stdout: '    "/login.keychain-db"\n', stderr: '' };
+    return { ok: true, stdout: '', stderr: '' };
+  };
+  const id = { hash: HASH, name: IDENTITY_NAME, keychain: '/k/signing.keychain-db' };
+  let during: string[] | undefined;
+  const got = withSigningKeychain(id, () => {
+    during = calls.filter((c) => c.includes('-s')).map((c) => c.join(' '));
+    return 42;
+  }, exec);
+  assert.equal(got, 42);
+  assert.ok(during!.some((l) => l.endsWith('/login.keychain-db /k/signing.keychain-db')));
+  assert.ok(calls.some((c) => c[1] === 'unlock-keychain' && c.includes('/k/signing.keychain-db')));
+  const sets = calls.filter((c) => c.includes('-s'));
+  assert.equal(sets.at(-1)!.at(-1), '/login.keychain-db', 'the list is put back');
+
+  calls.length = 0;
+  assert.throws(() => withSigningKeychain(id, () => { throw new Error('boom'); }, exec), /boom/);
+  assert.equal(calls.filter((c) => c.includes('-s')).at(-1)!.at(-1), '/login.keychain-db');
+
+  calls.length = 0;
+  assert.equal(withSigningKeychain({ hash: HASH, name: 'x' }, () => 1, exec), 1);
+  assert.equal(calls.length, 0, 'an identity already in the search list needs nothing');
+});
+
+test('a failed attempt is remembered for a day so an update does not ask again and again', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-fail-'));
+  const file = path.join(dir, 'service', 'signing-failure.json');
+  try {
+    assert.equal(recentSigningFailure(Date.now(), file), false);
+    recordSigningFailure('cancelled', file);
+    assert.equal(recentSigningFailure(Date.now(), file), true);
+    assert.equal(recentSigningFailure(Date.now() + SIGNING_RETRY_MS + 1000, file), false);
+    clearSigningFailure(file);
+    assert.equal(recentSigningFailure(Date.now(), file), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

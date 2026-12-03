@@ -188,9 +188,65 @@ export function findIdentity(
   return pickIdentity(allIdentities(exec, keychain), env.PF_SIGN_IDENTITY);
 }
 
-/** Unlock pf's keychain (its password is empty) before `codesign` uses it; the login keychain needs nothing. */
-export function unlockSigningKeychain(identity: Identity, exec: Exec = run): void {
-  if (identity.keychain) exec([SECURITY, 'unlock-keychain', '-p', '', identity.keychain], { timeout: 20_000 });
+/** The user's keychain search list (`security list-keychains -d user`), as file paths. */
+export function userKeychains(exec: Exec = run): string[] {
+  const r = exec([SECURITY, 'list-keychains', '-d', 'user'], { timeout: 20_000 });
+  if (!r.ok) return [];
+  return r.stdout
+    .split('\n')
+    .map((l) => /^\s*"(.*)"\s*$/.exec(l)?.[1])
+    .filter((l): l is string => !!l);
+}
+
+/**
+ * Run `fn` with pf's keychain in the user's search list, then put the list back as it was. `codesign --sign <hash>`
+ * only finds an identity in the search list (`--keychain` does not widen it), and a lasting change to the list is
+ * more than pf should make. An identity in the search list already (`keychain` unset) needs nothing.
+ */
+export function withSigningKeychain<T>(identity: Identity | undefined, fn: () => T, exec: Exec = run): T {
+  const kc = identity?.keychain;
+  if (!kc) return fn();
+  exec([SECURITY, 'unlock-keychain', '-p', '', kc], { timeout: 20_000 });
+  const before = userKeychains(exec);
+  if (before.includes(kc)) return fn();
+  const set = exec([SECURITY, 'list-keychains', '-d', 'user', '-s', ...before, kc], { timeout: 20_000 });
+  try {
+    return fn();
+  } finally {
+    if (set.ok && before.length) exec([SECURITY, 'list-keychains', '-d', 'user', '-s', ...before], { timeout: 20_000 });
+  }
+}
+
+/** Where the last failed attempt to make or use the certificate is noted, so `pf update` does not ask again every time. */
+export function signingFailurePath(): string {
+  return path.join(pfHome(), 'service', 'signing-failure.json');
+}
+
+export const SIGNING_RETRY_MS = 24 * 60 * 60 * 1000;
+
+export function recordSigningFailure(reason: string, file: string = signingFailurePath()): void {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ at: Date.now(), reason: reason.slice(0, 300) }) + '\n', { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch {
+    // a note that cannot be written only means the next update tries again
+  }
+}
+
+export function clearSigningFailure(file: string = signingFailurePath()): void {
+  fs.rmSync(file, { force: true });
+}
+
+/** Did an attempt fail in the last `SIGNING_RETRY_MS`? (Then an update does not try on its own; `pf service sign` always does.) */
+export function recentSigningFailure(now: number = Date.now(), file: string = signingFailurePath()): boolean {
+  try {
+    const at = (JSON.parse(fs.readFileSync(file, 'utf8')) as { at?: number }).at;
+    return typeof at === 'number' && now - at < SIGNING_RETRY_MS;
+  } catch {
+    return false;
+  }
 }
 
 export type CreateResult = { ok: true; identity: Identity } | { ok: false; reason: string };
