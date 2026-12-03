@@ -3,13 +3,14 @@ import { shortHome } from '@pulpfixer/kit/suite-settings';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag } from '@pulpfixer/kit/util';
-import { installService, repairService, restartService, serviceStatus, signService, uninstallService } from '../service/install.js';
+import { installService, openServiceWindow, repairService, restartService, serviceStatus, signService, uninstallService } from '../service/install.js';
 
 const USAGE = `Usage:
   pf service [status] [--json]           is the pulpfixer service installed and running, and its modules
   pf service install [--yes] [--dry-run] compile the service (needs the Xcode command line tools) and start it at login
   pf service uninstall [--yes] [--dry-run]
                                          stop the service and remove it
+  pf service open                        show the Settings window (starts the service first when it is not running)
   pf service restart                     restart it (reads its config again)
   pf service sign [--renew] [--yes] [--dry-run]
                                          sign it with a stable local certificate (made once; macOS asks once for Touch ID
@@ -57,7 +58,7 @@ export const serviceCommand: Command = {
   name: 'service',
   summary: 'The pulpfixer background service: a menu bar app that runs modules such as the window switcher (macOS)',
   group: 'Tools',
-  usage: 'pf service [status [--json] | install [--yes] [--dry-run] | uninstall [--yes] [--dry-run] | restart | sign [--renew] [--yes] [--dry-run] | repair [--yes] [--dry-run]]',
+  usage: 'pf service [status [--json] | install [--yes] [--dry-run] | uninstall [--yes] [--dry-run] | open | restart | sign [--renew] [--yes] [--dry-run] | repair [--yes] [--dry-run]]',
   async run(_ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
@@ -65,7 +66,7 @@ export const serviceCommand: Command = {
     const dryRun = takeFlag(rest, '--dry-run', '-n');
     const renew = takeFlag(rest, '--renew');
     const sub = rest.shift() ?? 'status';
-    const known = ['status', 'install', 'uninstall', 'restart', 'sign', 'repair'];
+    const known = ['status', 'install', 'uninstall', 'open', 'restart', 'sign', 'repair'];
     if (!known.includes(sub)) return problem(`unknown subcommand "${sub}"\n${USAGE}`, 2);
     const extra = rest.find((a) => a.startsWith('-')) ?? rest[0];
     if (extra !== undefined) return problem(`unexpected "${extra}"\n${USAGE}`, 2);
@@ -76,6 +77,8 @@ export const serviceCommand: Command = {
         return installService({ yes, dryRun });
       case 'uninstall':
         return uninstallService({ yes, dryRun });
+      case 'open':
+        return openServiceWindow();
       case 'sign':
         return signService({ yes, dryRun, renew });
       case 'repair':

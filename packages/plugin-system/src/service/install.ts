@@ -660,13 +660,32 @@ export async function uninstallService(opts: { yes?: boolean; dryRun?: boolean }
  * After a setting a module reads changed (the hotkey): rewrite `service.json` and restart the service, when it is
  * installed. Returns a note for the user, or null when there is nothing installed to update.
  */
-export function refreshService(): string | null {
+export function refreshService(opts: { restart?: boolean } = {}): string | null {
   const paths = servicePaths();
   if (!fs.existsSync(paths.binary)) return null;
   writeServiceConfig(paths);
   if (process.platform !== 'darwin') return 'saved';
+  // the Settings window asks for no restart: the app reads `service.json` again itself (it must not be killed under its own window)
+  if (opts.restart === false) return 'saved';
   const kicked = capture(['launchctl', 'kickstart', '-k', `${domain()}/${LABEL}`], { timeout: 10_000 });
   return kicked.ok ? 'the service was restarted' : 'saved; restart it with pf service restart';
+}
+
+/**
+ * `pf service open`: show the Settings window. The service is started through launchd when it is not running (never
+ * a second copy), then `/usr/bin/open <app>` is the "reopen" Apple event, which the app answers by showing the window.
+ */
+export async function openServiceWindow(): Promise<number> {
+  if (process.platform !== 'darwin') return problem('the pulpfixer service is for macOS only');
+  const paths = servicePaths();
+  if (!fs.existsSync(paths.binary) || !fs.existsSync(paths.launchAgent)) return problem('the pulpfixer service is not installed', 'install it: pf service install');
+  if (!isRunning()) {
+    const failed = await ensureRunning(paths);
+    if (failed) return problem('the pulpfixer service did not start', failed);
+  }
+  const opened = capture(['/usr/bin/open', paths.app], { timeout: 10_000 });
+  if (!opened.ok) return problem('could not open the Settings window', (opened.stderr || opened.stdout).trim());
+  return 0;
 }
 
 /** `pf service restart`: restart the installed service (reads `service.json` again, starts it when it was quit). */

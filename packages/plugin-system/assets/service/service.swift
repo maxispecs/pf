@@ -178,6 +178,8 @@ extension ServiceModule {
 extension Notification.Name {
     /// Posted (on the main thread) by a module whose `attention` changed.
     static let moduleAttentionChanged = Notification.Name("com.pulpfixer.service.moduleAttentionChanged")
+    /// Posted (on the main thread) after the core reloaded `service.json`; the Settings window draws again.
+    static let serviceStateChanged = Notification.Name("com.pulpfixer.service.stateChanged")
 }
 
 /// Every module this build knows, by id. A new module is one class plus one line here (and one in `modules.ts`).
@@ -259,39 +261,144 @@ final class HotkeyCenter {
 // MARK: - The app: modules and the menu bar
 
 final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private var config: ServiceConfig?
-    private var problem: String?
-    private var modules: [ServiceModule] = []
-    private var failed: [(id: String, why: String)] = []
+    // read by the Settings window (settings.swift)
+    private(set) var config: ServiceConfig?
+    private(set) var problem: String?
+    private(set) var modules: [ServiceModule] = []
+    private(set) var failed: [(id: String, why: String)] = []
+    /// `modules` of `service.json` as read from the file, to tell which module's options changed on a reload.
+    private var rawOptions: [String: NSDictionary] = [:]
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private lazy var settings = SettingsWindowController(host: self)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let loaded = loadServiceConfig()
         config = loaded.0
         problem = loaded.1
+        rawOptions = readRawModuleOptions()
         if let why = problem { log(why + " (reinstall: pf service install)") }
         NotificationCenter.default.addObserver(self, selector: #selector(attentionChanged), name: .moduleAttentionChanged, object: nil)
         if let config = config { startModules(config) }
+        buildMainMenu()
         buildStatusItem()
         log("ready: " + (modules.isEmpty ? "no module running" : modules.map { "\($0.id) \($0.statusLine)" }.joined(separator: "; ")))
     }
 
+    /// `open pulpfixer.app` on the running app (`pf service open`) is the reopen event: show the Settings window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return false
+    }
+
     private func startModules(_ config: ServiceConfig) {
-        let known = knownModules()
         for (id, options) in config.modules.sorted(by: { $0.key < $1.key }) {
-            guard let make = known[id] else {
-                log("unknown module \"\(id)\": this build does not have it (pf update rebuilds the service)")
-                failed.append((id, "not in this build: pf update"))
-                continue
-            }
-            let module = make()
-            if let why = module.start(config: config, options: options) {
-                log("\(id): \(why)")
-                failed.append((id, why))
-            } else {
-                modules.append(module)
-            }
+            startModule(id, options, config)
         }
+    }
+
+    private func startModule(_ id: String, _ options: ModuleOptions, _ config: ServiceConfig) {
+        guard let make = knownModules()[id] else {
+            log("unknown module \"\(id)\": this build does not have it (pf update rebuilds the service)")
+            failed.append((id, "not in this build: pf update"))
+            return
+        }
+        let module = make()
+        if let why = module.start(config: config, options: options) {
+            log("\(id): \(why)")
+            failed.append((id, why))
+        } else {
+            modules.append(module)
+        }
+    }
+
+    /// The `modules` object of `service.json` untouched, so two reads can be compared without the module knowing its options.
+    private func readRawModuleOptions() -> [String: NSDictionary] {
+        let url = serviceFolder().appendingPathComponent("service.json")
+        guard let data = try? Data(contentsOf: url),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let mods = obj["modules"] as? [String: Any] else { return [:] }
+        var out: [String: NSDictionary] = [:]
+        for (key, value) in mods { if let d = value as? NSDictionary { out[key] = d } }
+        return out
+    }
+
+    /// Read `service.json` again without the process restarting (the Settings window changes a setting through pf with
+    /// `--no-restart`): a module whose options changed or that failed is stopped and started again, the others keep running
+    /// (the updates module keeps what it knows). Returns nil, or why the file could not be used.
+    @discardableResult
+    func reload() -> String? {
+        let loaded = loadServiceConfig()
+        guard let cfg = loaded.0 else {
+            problem = loaded.1
+            log((loaded.1 ?? "service.json unreadable") + " (reinstall: pf service install)")
+            NotificationCenter.default.post(name: .serviceStateChanged, object: nil)
+            return loaded.1
+        }
+        problem = nil
+        config = cfg
+        let raw = readRawModuleOptions()
+        modules.removeAll { module in
+            if let now = raw[module.id], let was = rawOptions[module.id], now.isEqual(was) { return false }
+            module.stop()
+            return true
+        }
+        failed.removeAll()
+        for (id, options) in cfg.modules.sorted(by: { $0.key < $1.key }) where !modules.contains(where: { $0.id == id }) {
+            startModule(id, options, cfg)
+        }
+        modules.sort { $0.id < $1.id }
+        rawOptions = raw
+        refreshIcon()
+        log("reloaded: " + (modules.isEmpty ? "no module running" : modules.map { "\($0.id) \($0.statusLine)" }.joined(separator: "; ")))
+        NotificationCenter.default.post(name: .serviceStateChanged, object: nil)
+        return nil
+    }
+
+    // MARK: main menu and Settings
+
+    /// An accessory app has no main menu, and without an Edit menu a text field takes neither Cmd+V nor Cmd+C. This one is never
+    /// shown in the menu bar (the app has no Dock icon), its key equivalents work while the Settings window is active.
+    private func buildMainMenu() {
+        let main = NSMenu()
+        func submenu(_ title: String) -> NSMenu {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            item.submenu = menu
+            main.addItem(item)
+            return menu
+        }
+        let appMenu = submenu("pulpfixer")
+        let prefs = appMenu.addItem(withTitle: "Settings...", action: #selector(openSettingsWindow), keyEquivalent: ",")
+        prefs.target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide pulpfixer", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        let quitItem = appMenu.addItem(withTitle: "Quit pulpfixer", action: #selector(quit), keyEquivalent: "q")
+        quitItem.target = self
+
+        let edit = submenu("Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let window = submenu("Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        NSApp.mainMenu = main
+        NSApp.windowsMenu = window
+    }
+
+    func showSettings() {
+        settings.show()
+    }
+
+    @objc private func openSettingsWindow() {
+        showSettings()
     }
 
     // MARK: menu bar
@@ -373,6 +480,9 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let head = NSMenuItem(title: "pulpfixer", action: nil, keyEquivalent: "")
         head.isEnabled = false
         menu.addItem(head)
+        let settingsItem = NSMenuItem(title: "Settings...", action: #selector(openSettingsWindow), keyEquivalent: "")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
         if let why = problem {
             let item = NSMenuItem(title: why, action: nil, keyEquivalent: "")
             item.isEnabled = false
@@ -435,13 +545,13 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openLoginItems() { openSettings(config, "loginItems") }
 
     /// launchd restarts a process that exits with an error (KeepAlive), which also reloads `service.json`.
-    @objc private func restart() {
+    @objc func restart() {
         for m in modules { m.stop() }
         exit(1)
     }
 
     /// Exit 0: launchd leaves it stopped until the next login or `pf service restart`.
-    @objc private func quit() {
+    @objc func quit() {
         for m in modules { m.stop() }
         NSApp.terminate(nil)
     }

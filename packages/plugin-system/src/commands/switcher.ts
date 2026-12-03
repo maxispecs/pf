@@ -26,8 +26,9 @@ const USAGE = `Usage:
   pf switcher notes pin <note> [--vault <name>] [--dry-run]
   pf switcher notes unpin <note> [--vault <name>] [--dry-run]
                                          pin a note (a path inside the vault, or an absolute one) or take its pin away
-  pf switcher config [set <hotkey> | unset]
-                                         show or change the hotkey (option+space, ctrl+option+k, ...)
+  pf switcher config [set <hotkey> | unset] [--no-restart]
+                                         show or change the hotkey (option+space, ctrl+option+k, ...); --no-restart only rewrites
+                                         service.json (the Settings window reloads the service itself)
 
 The hotkey panel itself is a module of the pulpfixer service: pf service install`;
 
@@ -177,7 +178,7 @@ function runNotes(args: string[], json: boolean, dryRun: boolean): number {
   return 0;
 }
 
-function runConfig(args: string[]): number {
+function runConfig(args: string[], noRestart = false): number {
   const [action = 'show', ...rest] = args;
   const c = out();
   if (action === 'show') {
@@ -200,7 +201,7 @@ function runConfig(args: string[]): number {
   if (!done.ok) return problem(done.error, done.kind === 'save' ? 1 : 2);
   process.stdout.write(`${c.green('✔')} hotkey is ${c.bold(suiteSetting('switcherHotkey')!.value)}\n`);
   if (done.value === 'cmd+space') process.stderr.write(`${badgeLabel('warning', err())} cmd+space is Spotlight's own hotkey\n`);
-  const note = refreshService();
+  const note = refreshService({ restart: !noRestart });
   if (note) process.stdout.write(c.dim(note) + '\n');
   return 0;
 }
@@ -209,12 +210,13 @@ export const switcherCommand: Command = {
   name: 'switcher',
   summary: 'The data and hotkey of the Cursor window switcher: windows with each project\'s logo and tone color (the panel is a pulpfixer service module)',
   group: 'Tools',
-  usage: 'pf switcher [list [--json] [--open-only] | record <folder> | close <folder> [--dry-run] | notes [--json] [find <text> | pin|unpin <note> [--vault <name>]] | config [set <hotkey> | unset]]',
+  usage: 'pf switcher [list [--json] [--open-only] | record <folder> | close <folder> [--dry-run] | notes [--json] [find <text> | pin|unpin <note> [--vault <name>]] | config [set <hotkey> | unset] [--no-restart]]',
   async run(_ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
     const openOnly = takeFlag(rest, '--open-only');
     const dryRun = takeFlag(rest, '--dry-run');
+    const noRestart = takeFlag(rest, '--no-restart');
     const sub = rest.shift() ?? 'list';
     const known = ['list', 'ls', 'record', 'close', 'notes', 'config'];
     if (!known.includes(sub)) return problem(`unknown subcommand "${sub}"\n${USAGE}`, 2);
@@ -225,6 +227,7 @@ export const switcherCommand: Command = {
       const extra = rest.find((a) => a.startsWith('-')) ?? rest[0];
       if (extra !== undefined) return problem(`unexpected "${extra}"\n${USAGE}`, 2);
     }
-    return sub === 'config' ? runConfig(rest) : runList(json, openOnly);
+    if (noRestart && sub !== 'config') return problem(`--no-restart only goes with config\n${USAGE}`, 2);
+    return sub === 'config' ? runConfig(rest, noRestart) : runList(json, openOnly);
   },
 };
