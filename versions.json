@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "5.4",
+    "version": "5.5",
     "since": "2026-12-04"
   },
   "categories": {
@@ -73,15 +73,15 @@
       "featured": "regular"
     },
     "packages/ext-pulpfixer-vscode": {
-      "version": "2.34",
-      "since": "2026-12-03",
+      "version": "2.35",
+      "since": "2026-12-04",
       "type": "node",
       "category": "integrations",
       "featured": "regular"
     },
     "packages/kit": {
-      "version": "6.24",
-      "since": "2026-12-03",
+      "version": "6.25",
+      "since": "2026-12-04",
       "type": "node",
       "category": "sdk"
     },
@@ -142,8 +142,8 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.37",
-      "since": "2026-12-03",
+      "version": "1.38",
+      "since": "2026-12-04",
       "type": "node",
       "category": "system",
       "featured": "regular"
