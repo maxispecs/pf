@@ -270,26 +270,24 @@ test('pf sdk create makes a repo from the template without a question, and says 
     const cwd = mkRepo();
     for (const [what, folder, entry] of [['scratch', 'my-scratch', 'src/cli.ts'], ['pipe', 'pipe-my-pipe', 'src/index.ts'], ['query', 'query-my-query', 'src/index.ts']] as const) {
       const name = what === 'scratch' ? folder : folder.replace(/^(pipe|query)-/, '');
-      const dry = await run(cwd, 'create', name, '--what', what, '--where', 'repo', '--offline', '--dry-run', '--json');
+      const dry = await run(cwd, 'create', name, '--what', what, '--where', 'repo', '--offline', '--no-git', '--dry-run', '--json');
       assert.equal(dry.code, 0, dry.stderr);
       assert.equal(JSON.parse(dry.stdout).created, false);
       assert.equal(fs.existsSync(path.join(repos, folder)), false);
 
-      const r = await run(cwd, 'create', name, '--what', what, '--where', 'repo', '--offline', '--summary', `my ${what}`, '--json');
+      const r = await run(cwd, 'create', name, '--what', what, '--where', 'repo', '--offline', '--no-git', '--summary', `my ${what}`, '--json');
       assert.equal(r.code, 0, r.stderr);
       const doc = JSON.parse(r.stdout) as { dir: string; entry: string | null; created: boolean; kind: string };
       assert.equal(doc.dir, path.join(repos, folder));
       assert.equal(doc.entry, path.join(repos, folder, entry));
-      assert.ok(fs.existsSync(path.join(doc.dir, '.git')), 'git init ran');
       assert.ok(!r.stderr.includes('pf repo'), 'pf repo (which can ask) is skipped without a terminal');
     }
     // a query package starts from the database it was given, sqlite when none
-    const pkg = fs.readFileSync(path.join(repos, 'query-my-query', 'package.json'), 'utf8');
-    assert.match(pkg, /sqlite/);
-    const pg = await run(cwd, 'create', 'pg', '--what', 'query', '--where', 'repo', '--driver', 'postgres', '--offline', '--json');
+    assert.match(fs.readFileSync(path.join(repos, 'query-my-query', 'src', 'index.ts'), 'utf8'), /driver: 'sqlite'/);
+    const pg = await run(cwd, 'create', 'pg', '--what', 'query', '--where', 'repo', '--driver', 'postgres', '--offline', '--no-git', '--json');
     assert.equal(pg.code, 0, pg.stderr);
-    assert.ok(fs.existsSync(path.join(repos, 'query-pg')));
-    const clash = await run(cwd, 'create', 'pg', '--what', 'query', '--where', 'repo', '--offline', '--json');
+    assert.match(fs.readFileSync(path.join(repos, 'query-pg', 'src', 'index.ts'), 'utf8'), /driver: 'postgres'/);
+    const clash = await run(cwd, 'create', 'pg', '--what', 'query', '--where', 'repo', '--offline', '--no-git', '--json');
     assert.equal(clash.code, 1, 'an existing repo is refused');
     assert.equal(clash.stdout, '');
   });

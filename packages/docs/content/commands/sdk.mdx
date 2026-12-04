@@ -55,6 +55,28 @@ pf sdk repo query revrec --driver mysql
 
 `query`, `pipe`, `scratch` and `empty` are [`pf new`](/templates#pf-new); `io`, `plugin` and `skill` are [`pf template apply`](/templates) with the `io-adapter`, `plugin` and `skill` templates. The repos folder is `~/dev` unless `pf suite config set reposDir <folder>` says otherwise, or `--dir <path>` (relative to where you run pf). Each repo gets `AGENTS.md` with its rules, pf's repo setup (`pf repo --no-deploy`), and a `Next:` list that starts with `cd <the new folder>`; `pf a` there follows the bundled skill named in the last column.
 
+## Create and library (for tools)
+
+`pf sdk create` makes **one thing with no menu and no question**. It is what the desktop app's Create screen runs (see [the Settings window](/plugins/system#the-settings-window)), and it is the three things people make most, in the two places they make them:
+
+```bash
+pf sdk create orders --what pipe --where local              # = pf sdk scratch pipes orders --global
+pf sdk create revrec --what query --where repo --driver mysql   # = pf sdk repo query revrec --driver mysql
+pf sdk create try-it --what scratch --where repo --summary "A place to try things" --json
+```
+
+| `--what` | `--where local` (a scratch action in `~/.pf/actions`) | `--where repo` (a new repo in the repos folder) |
+|----------|------|------|
+| `scratch` | a `script` | a scratch repo |
+| `pipe` | `pipes` | a pipe package |
+| `query` | `queries` | a query package (`--driver sqlite`, `postgres` or `mysql`; sqlite when not given) |
+
+`--summary`, `--dry-run`, and for a repo `--offline` and `--no-git`, go to the command that owns the kind. A repo is made with `--no-repo` unless there is a terminal, because `pf repo --no-deploy` can ask questions; run `pf rp` in it afterwards. Exit 2 is a usage error (no name, an unknown `--what`, `--where` or `--driver`, a bad name), 1 a failure (the name is taken, the template could not be fetched). With `--json` stdout is one line, `{ schema: 1, what, where, kind, name, dir, entry, created }`: the folder, the file worth opening first (null when none) and `created` false on a dry run; everything else stays on stderr.
+
+`pf sdk list --json` has an additive `create` section (`whats`, `wheres`, `drivers` and the six `choices`, each with where it `lands` and the extra `options` it takes, read at run time because the repos folder is a setting), so a screen draws its choices from pf.
+
+`pf sdk library [--json]` lists what exists: the **scratch actions** (those of the repo pf runs in, then the global ones; name, scope, kind, summary, shortcuts, folder, entry file) with the folders that could not be read (`problems`), and the packages **imported** from the registry (`pf plugin install`: name, package, version, kind `pipes` / `queries` / `io` / `database` / `plugin`, folder, whether it loaded and why not). It reads folders and `~/.pf/plugins/package.json`; nothing is imported or run.
+
 ## The workbench
 
 The `workbench/` folder of the pf checkout (`pf wb-new`, `pf wb-promote`) is separate and unchanged: it is for ad-hoc tools of the pf repo itself. `pf sdk` works from any folder.

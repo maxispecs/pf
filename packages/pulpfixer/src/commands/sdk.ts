@@ -37,7 +37,7 @@ const USAGE = `Usage:
   pf sdk repo <kind> [<name>] [<template flags>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]
                                              a new repo; kind is one of: query, pipe, io, plugin, skill, scratch, empty
   pf sdk list [--json]                       every kind, what it makes and where it lands
-  pf sdk create <name> --what <scratch|pipe|query> --where <local|repo> [--summary <text>] [--driver <db>] [--dry-run] [--json]
+  pf sdk create <name> --what <scratch|pipe|query> --where <local|repo> [--summary <text>] [--driver <db>] [--dry-run] [--no-git] [--json]
                                              one thing, no questions: locally is a scratch action in ~/.pf/actions,
                                              a repo is a new repo in the repos folder (--json prints where it went)
   pf sdk library [--json]                    your scratch actions and the packages imported from the registry`;
@@ -183,6 +183,7 @@ async function create(ctx: Context, args: string[]): Promise<number> {
   const json = takeFlag(rest, '--json');
   const dryRun = takeFlag(rest, '--dry-run', '-n');
   const offline = takeFlag(rest, '--offline');
+  const noGit = takeFlag(rest, '--no-git');
   const what = takeOption(rest, '--what');
   const where = takeOption(rest, '--where');
   const summary = takeOption(rest, '--summary');
@@ -195,6 +196,7 @@ async function create(ctx: Context, args: string[]): Promise<number> {
   if (summary !== undefined && summary.trim() === '') return fail('--summary is empty', 2);
   const pair = `${what as CreateWhat}:${where as CreateWhere}` as const;
   const takesDriver = pair === 'query:repo';
+  if ((noGit || offline) && where === 'local') return fail(`${noGit ? '--no-git' : '--offline'} goes with --where repo`, 2);
   if (driver !== undefined && !takesDriver) return fail('--driver goes with --what query --where repo', 2);
   if (driver !== undefined && !CREATE_DRIVERS.includes(driver)) return fail(`--driver is one of ${CREATE_DRIVERS.join(', ')}`, 2);
 
@@ -211,7 +213,7 @@ async function create(ctx: Context, args: string[]): Promise<number> {
   if (where === 'local') {
     code = await makeKind(ctx, kind, [name, '--global', ...tail], report);
   } else {
-    const extra = [...(takesDriver ? ['--driver', driver ?? 'sqlite'] : []), ...(offline ? ['--offline'] : []), ...(interactive() ? [] : ['--no-repo'])];
+    const extra = [...(takesDriver ? ['--driver', driver ?? 'sqlite'] : []), ...(offline ? ['--offline'] : []), ...(noGit ? ['--no-git'] : []), ...(interactive() ? [] : ['--no-repo'])];
     code = await makeKind(ctx, kind, [name, ...tail, ...extra], report);
   }
   if (code !== 0) return code;
