@@ -24,6 +24,7 @@ import { interactive, takeFlag, takeOption } from '@pulpfixer/kit/util';
 import { runScratchAction } from '../scratch.js';
 import { SHORTCUTS } from './shortcuts.js';
 import { shortcutNameProblem } from './shortcut.js';
+import type { CreatedReport } from './template.js';
 
 /**
  * `pf action`: scratch actions, small custom actions of your own.
@@ -159,8 +160,8 @@ export function scaffoldFiles(name: string, summary: string, kind: Kind): { mani
   return { manifest: { schema: 1, summary, shortcuts: [], package: { entry: 'index.mjs' }, contains }, files: { 'index.mjs': { text } } };
 }
 
-/** `pf action new`. Returns an exit code; `created` is set when something was written. */
-export async function newAction(ctx: Context, args: string[]): Promise<number> {
+/** `pf action new`. Returns an exit code. `report` hears the action's folder (and whether it was written, false on a dry run). */
+export async function newAction(ctx: Context, args: string[], report?: CreatedReport): Promise<number> {
   const c = err();
   const rest = [...args];
   const dryRun = takeFlag(rest, '--dry-run', '-n');
@@ -235,6 +236,7 @@ export async function newAction(ctx: Context, args: string[]): Promise<number> {
   for (const f of ['action.json', ...Object.keys(files)]) process.stderr.write(`  ${c.dim(f)}\n`);
   if (dryRun) {
     process.stderr.write(c.dim('\ndry run: nothing was written\n'));
+    report?.(dir, false);
     return 0;
   }
   try {
@@ -251,6 +253,7 @@ export async function newAction(ctx: Context, args: string[]): Promise<number> {
   } catch (e) {
     return fail(`could not write ${shown}: ${(e as Error).message}`);
   }
+  report?.(dir, true);
   const entry = Object.keys(files)[0]!;
   process.stderr.write(`\n${c.dim('Next:')}\n  ${termLine(`pf ${name}`, c)}  ${c.dim(`run it; edit ${path.join(shown, entry)}`)}\n  ${termLine(`pf action shortcut ${name} <short>`, c)}  ${c.dim('give it a short name')}\n`);
   return 0;

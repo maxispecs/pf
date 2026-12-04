@@ -1,6 +1,8 @@
 // The Settings window of the pulpfixer service: a small window (a sidebar of categories on the left and one page on the right)
-// that the menu bar item "Settings..." and `pf service open` show. Each category is a tab and shows or edits what pf already
-// keeps: General (the hotkey and the new-repos folder), Modules, Permissions, Updates and Service.
+// that the menu bar item "Settings..." and `pf service open` show. Each category is a tab: Create (the main screen: make a scratch,
+// a pipe or a query, locally or in a new repo, and open it in Cursor; `create.swift`), Library (the scratch actions made here and the
+// packages imported from the registry), and what pf already keeps: General (the hotkey and the new-repos folder), Modules,
+// Permissions, Updates and Service.
 //
 // Rules (the same as the rest of the service): this file holds mechanism only. Values, defaults, descriptions and validation come
 // from pf (`pf suite config --json`, `pf service status --json`); a change is a pf command run without a shell, never a write to
@@ -24,6 +26,75 @@ final class ActionButton: NSButton {
     }
 
     @objc private func fire() { handler?() }
+}
+
+/// A segmented control that runs a closure with the chosen segment.
+final class SegmentControl: NSSegmentedControl {
+    private var handler: ((Int) -> Void)?
+
+    convenience init(_ labels: [String], selected: Int, _ handler: @escaping (Int) -> Void) {
+        self.init(frame: .zero)
+        segmentCount = labels.count
+        for (index, label) in labels.enumerated() { setLabel(label, forSegment: index) }
+        trackingMode = .selectOne
+        selectedSegment = selected
+        self.handler = handler
+        target = self
+        action = #selector(fire)
+    }
+
+    @objc private func fire() { handler?(selectedSegment) }
+}
+
+/// A pop-up list that runs a closure with the chosen title.
+final class PopUpControl: NSPopUpButton {
+    private var handler: ((String) -> Void)?
+
+    convenience init(_ titles: [String], selected: String, _ handler: @escaping (String) -> Void) {
+        self.init(frame: .zero, pullsDown: false)
+        addItems(withTitles: titles)
+        selectItem(withTitle: selected)
+        self.handler = handler
+        target = self
+        action = #selector(fire)
+    }
+
+    @objc private func fire() { if let title = titleOfSelectedItem { handler?(title) } }
+}
+
+/// A check box that runs a closure with its new state.
+final class CheckControl: NSButton {
+    private var handler: ((Bool) -> Void)?
+
+    convenience init(_ title: String, on: Bool, _ handler: @escaping (Bool) -> Void) {
+        self.init(frame: .zero)
+        self.title = title
+        setButtonType(.switch)
+        state = on ? .on : .off
+        self.handler = handler
+        target = self
+        action = #selector(fire)
+    }
+
+    @objc private func fire() { handler?(state == .on) }
+}
+
+/// The answers of the pf calls that run side by side (each is written once, from its own queue).
+final class PfAnswers {
+    private let lock = NSLock()
+    private var values: [String: PfResult] = [:]
+
+    func set(_ key: String, _ value: PfResult?) {
+        lock.lock()
+        defer { lock.unlock() }
+        values[key] = value
+    }
+
+    func get(_ key: String) -> PfResult? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values[key]
+    }
 }
 
 /// A rounded panel behind a section; its colors follow light and dark mode (`updateLayer` runs again when the appearance changes).
@@ -70,7 +141,7 @@ final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-private func makeLabel(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = .labelColor, wraps: Bool = false) -> NSTextField {
+func makeLabel(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = .labelColor, wraps: Bool = false) -> NSTextField {
     let field = NSTextField(labelWithString: text)
     field.font = NSFont.systemFont(ofSize: size, weight: weight)
     field.textColor = color
@@ -83,7 +154,7 @@ private func makeLabel(_ text: String, size: CGFloat = 13, weight: NSFont.Weight
     return field
 }
 
-private func vertical(_ views: [NSView], spacing: CGFloat) -> NSStackView {
+func vertical(_ views: [NSView], spacing: CGFloat) -> NSStackView {
     let stack = NSStackView(views: views)
     stack.orientation = .vertical
     stack.alignment = .leading
@@ -92,7 +163,7 @@ private func vertical(_ views: [NSView], spacing: CGFloat) -> NSStackView {
     return stack
 }
 
-private func horizontal(_ views: [NSView], spacing: CGFloat) -> NSStackView {
+func horizontal(_ views: [NSView], spacing: CGFloat) -> NSStackView {
     let stack = NSStackView(views: views)
     stack.orientation = .horizontal
     stack.alignment = .centerY
@@ -164,10 +235,12 @@ struct PfSetting {
 
 /// The categories of the window: one tab in the sidebar and one page each. A new category is one case here, a `render` line and its rows.
 enum SettingsPage: CaseIterable {
-    case general, modules, permissions, updates, service
+    case create, library, general, modules, permissions, updates, service
 
     var title: String {
         switch self {
+        case .create: return "Create"
+        case .library: return "Library"
         case .general: return "General"
         case .modules: return "Modules"
         case .permissions: return "Permissions"
@@ -178,6 +251,8 @@ enum SettingsPage: CaseIterable {
 
     var symbol: String {
         switch self {
+        case .create: return "plus.square.on.square"
+        case .library: return "tray.full"
         case .general: return "gearshape"
         case .modules: return "square.grid.2x2"
         case .permissions: return "lock.shield"
@@ -189,6 +264,8 @@ enum SettingsPage: CaseIterable {
     /// One line under the page title.
     var summary: String {
         switch self {
+        case .create: return "Start a scratch, a pipe or a query, locally or in a new repo, and open it in Cursor."
+        case .library: return "The scratch actions you made and the packages imported from the registry."
         case .general: return "How pulpfixer behaves and where it puts things."
         case .modules: return "What the service does in the background."
         case .permissions: return "What macOS has to allow for pulpfixer to work."
@@ -199,22 +276,25 @@ enum SettingsPage: CaseIterable {
 }
 
 final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
-    private unowned let host: ServiceApp
-    private var window: NSWindow?
+    unowned let host: ServiceApp
+    var window: NSWindow?
     private let stack = NSStackView()
-    private var page: SettingsPage = .general
+    private var page: SettingsPage = .create
     private var scroll: NSScrollView?
     private var sidebarButtons: [SettingsPage: NSButton] = [:]
 
     /// What pf said last (nil until the first answer arrives).
-    private var settings: [String: PfSetting] = [:]
+    var settings: [String: PfSetting] = [:]
+
+    /// The Create and Library screens (create.swift).
+    let create = CreateModel()
     private var signing: String?
     private var running: Bool?
     private var loadFailure: String?
     private var loading = false
 
     /// What the user typed and has not saved, per setting key; messages and busy marks likewise.
-    private var drafts: [String: String] = [:]
+    var drafts: [String: String] = [:]
     private var messages: [String: String] = [:]
     private var busy: Set<String> = []
     private var saveButtons: [String: NSButton] = [:]
@@ -235,7 +315,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
 
     // MARK: showing
 
-    func show() {
+    /// Show the window; `page` picks a category (the menu bar's "Create..."), else the last one stays.
+    func show(page target: SettingsPage? = nil) {
+        if let target = target { page = target }
         if window == nil { buildWindow() }
         guard let window = window else { return }
         // a fresh look every time the window opens; the drawn page is replaced when pf answers
@@ -342,9 +424,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     /// Show another category: the sidebar follows, the page starts at its top.
-    private func select(_ next: SettingsPage) {
+    func select(_ next: SettingsPage) {
         page = next
         render(force: true)
+        // the Create and Library screens show what pf lists now
+        if next == .create || next == .library { loadData() }
         if let scroll = scroll {
             scroll.contentView.scroll(to: .zero)
             scroll.reflectScrolledClipView(scroll.contentView)
@@ -370,19 +454,35 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     // MARK: data
 
     /// Ask pf for the settings and the service's own state, off the main thread, then draw.
-    private func loadData() {
+    func loadData() {
         guard let config = host.config, !loading else { return }
         loading = true
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let suite = runPf(config.pf + ["suite", "config", "--json"], path: config.path)
-            let status = runPf(config.pf + ["service", "status", "--json"], path: config.path)
-            DispatchQueue.main.async { self?.loaded(suite, status) }
+        // the four questions are independent: ask them at once, draw when the last one answered
+        let answers = PfAnswers()
+        let group = DispatchGroup()
+        let questions: [(String, [String])] = [
+            ("suite", ["suite", "config", "--json"]),
+            ("status", ["service", "status", "--json"]),
+            ("sdk", ["sdk", "list", "--json"]),
+            ("library", ["sdk", "library", "--json"]),
+        ]
+        for (key, args) in questions {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                answers.set(key, runPf(config.pf + args, path: config.path))
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) { [weak self] in
+            self?.loaded(answers.get("suite"), answers.get("status"), sdk: answers.get("sdk"), library: answers.get("library"))
         }
     }
 
-    private func loaded(_ suite: PfResult?, _ status: PfResult?) {
+    private func loaded(_ suite: PfResult?, _ status: PfResult?, sdk: PfResult?, library: PfResult?) {
         loading = false
         loadFailure = nil
+        create.loadedChoices(sdk)
+        create.loadedLibrary(library)
         if let suite = suite, suite.status == 0,
            let obj = (try? JSONSerialization.jsonObject(with: suite.stdout)) as? [String: Any],
            let rows = obj["settings"] as? [[String: Any]] {
@@ -414,12 +514,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     // MARK: drawing
 
     /// True while a text field of the window is being edited: drawing again would throw the typed text away.
-    private func isEditing() -> Bool {
+    func isEditing() -> Bool {
         guard let text = window?.firstResponder as? NSTextView else { return false }
         return text.isFieldEditor
     }
 
-    private func render(force: Bool) {
+    func render(force: Bool) {
         if !force && isEditing() {
             needsRender = true
             return
@@ -437,6 +537,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
             add(card("Configuration", [row("service.json cannot be used", why + ". Run: pf service install", [])]))
         }
         switch page {
+        case .create: renderCreate()
+        case .library: renderLibrary()
         case .general: renderGeneral()
         case .modules: add(card("Running modules", moduleRows()))
         case .permissions: add(card("macOS access", permissionRows()))
@@ -445,7 +547,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
         }
     }
 
-    private func add(_ view: NSView) {
+    func add(_ view: NSView) {
         stack.addArrangedSubview(view)
         view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
@@ -477,7 +579,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     /// A titled section: a small heading and its rows inside a rounded panel, with a thin line between rows.
-    private func card(_ title: String, _ rows: [NSView]) -> NSView {
+    func card(_ title: String, _ rows: [NSView]) -> NSView {
         let section = vertical([], spacing: 8)
         section.addArrangedSubview(makeLabel(title.uppercased(), size: 11, weight: .semibold, color: .secondaryLabelColor))
         let panel = CardView()
@@ -507,7 +609,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     /// A title, a detail line under it and controls on the right.
-    private func row(_ title: String, _ detail: String?, _ controls: [NSView]) -> NSView {
+    func row(_ title: String, _ detail: String?, _ controls: [NSView]) -> NSView {
         var texts: [NSView] = [makeLabel(title, weight: .medium)]
         if let detail = detail, !detail.isEmpty {
             texts.append(makeLabel(detail, size: 12, color: .secondaryLabelColor, wraps: true))
@@ -593,6 +695,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     func controlTextDidChange(_ obj: Notification) {
         guard let field = obj.object as? NSTextField, let key = field.identifier?.rawValue else { return }
         drafts[key] = field.stringValue
+        if key.hasPrefix("create.") {
+            createFieldChanged()
+            return
+        }
         messages[key] = nil
         saveButtons[key]?.isEnabled = !busy.contains(key) && field.stringValue != (settings[key]?.value ?? "")
     }

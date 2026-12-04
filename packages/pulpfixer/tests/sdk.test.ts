@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { buildContext } from '@pulpfixer/kit/context';
 import { allCommands } from '../src/commands/index.js';
 import { NEW_KINDS } from '../src/commands/new.js';
-import { commandOf, findKind, kindsOf, SDK_KINDS, sdkCommand } from '../src/commands/sdk.js';
+import { commandOf, CREATE_DRIVERS, createChoices, findKind, importedKind, kindsOf, SDK_KINDS, sdkCommand } from '../src/commands/sdk.js';
 import { entriesFor } from '../src/menu.js';
 import { mkRepo } from './helpers.js';
 
@@ -193,4 +193,155 @@ test('pf sdk repo query, pipe and empty go through pf new', async () => {
       }
     });
   });
+});
+
+// ---- create and library (the desktop app's Create and Library screens) ----
+
+test('pf sdk list --json carries what create takes: six choices that each point at a real kind', async () => {
+  const repos = mkRepo();
+  await withEnv({ PF_REPOS_DIR: repos, PF_HOME: mkRepo() }, async () => {
+    const r = await run(mkRepo(), 'list', '--json');
+    const doc = JSON.parse(r.stdout) as { create: { whats: { id: string }[]; wheres: { id: string }[]; drivers: string[]; choices: { what: string; where: string; kind: string; lands: string; options: string[] }[] } };
+    assert.deepEqual(doc.create.whats.map((w) => w.id), ['scratch', 'pipe', 'query']);
+    assert.deepEqual(doc.create.wheres.map((w) => w.id), ['local', 'repo']);
+    assert.deepEqual(doc.create.drivers, CREATE_DRIVERS);
+    assert.equal(doc.create.choices.length, 6);
+    for (const c of createChoices()) {
+      const [group, id] = c.kind.split(':');
+      assert.ok(findKind(group as 'scratch' | 'repo', id!), c.kind);
+      assert.match(c.lands, /<name>/);
+    }
+    const lands = Object.fromEntries(doc.create.choices.map((c) => [`${c.what}:${c.where}`, c.lands]));
+    assert.equal(lands['query:repo'], `${repos}/query-<name>`, 'a new repo lands in the repos folder');
+    assert.equal(lands['pipe:repo'], `${repos}/pipe-<name>`);
+    assert.match(lands['query:local']!, /actions\/<name>$/);
+    assert.deepEqual(doc.create.choices.filter((c) => c.options.length).map((c) => `${c.what}:${c.where}`), ['query:repo']);
+  });
+});
+
+test('pf sdk create makes a scratch action locally and says where, in json', async () => {
+  const home = mkRepo();
+  await withEnv({ PF_HOME: home }, async () => {
+    const cwd = mkRepo();
+    const dry = await run(cwd, 'create', 'try-it', '--what', 'pipe', '--where', 'local', '--dry-run', '--json');
+    assert.equal(dry.code, 0, dry.stderr);
+    assert.equal(JSON.parse(dry.stdout).created, false);
+    assert.equal(fs.existsSync(path.join(home, 'actions')), false, 'a dry run writes nothing');
+
+    for (const [what, kind, entry] of [['scratch', 'scratch:script', 'run.sh'], ['pipe', 'scratch:pipes', 'index.mjs'], ['query', 'scratch:queries', 'index.mjs']] as const) {
+      const r = await run(cwd, 'create', `made-${what}`, '--what', what, '--where', 'local', '--summary', `a ${what}`, '--json');
+      assert.equal(r.code, 0, r.stderr);
+      const doc = JSON.parse(r.stdout) as { schema: number; kind: string; name: string; dir: string; entry: string; created: boolean };
+      assert.equal(doc.schema, 1);
+      assert.equal(doc.kind, kind);
+      assert.equal(doc.created, true);
+      assert.equal(fs.realpathSync(doc.dir), fs.realpathSync(path.join(home, 'actions', `made-${what}`)));
+      assert.equal(path.basename(doc.entry), entry);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(doc.dir, 'action.json'), 'utf8')).summary, `a ${what}`);
+    }
+    // stdout is the json and nothing else; without --json there is none
+    const plain = await run(cwd, 'create', 'made-plain', '--what', 'scratch', '--where', 'local');
+    assert.equal(plain.code, 0);
+    assert.equal(plain.stdout, '');
+  });
+});
+
+test('pf sdk create refuses what it cannot make, with exit 2 for usage and 1 for a clash', async () => {
+  await withEnv({ PF_HOME: mkRepo(), PF_REPOS_DIR: mkRepo() }, async () => {
+    const cwd = mkRepo();
+    assert.equal((await run(cwd, 'create', '--what', 'pipe', '--where', 'local')).code, 2, 'a name is needed');
+    assert.equal((await run(cwd, 'create', 'x1', '--what', 'nope', '--where', 'local')).code, 2);
+    assert.equal((await run(cwd, 'create', 'x1', '--what', 'pipe', '--where', 'there')).code, 2);
+    assert.equal((await run(cwd, 'create', 'x1', '--what', 'pipe', '--where', 'local', '--driver', 'postgres')).code, 2, '--driver is for a query repo');
+    assert.equal((await run(cwd, 'create', 'x1', '--what', 'query', '--where', 'repo', '--driver', 'oracle')).code, 2);
+    assert.equal((await run(cwd, 'create', 'Bad Name', '--what', 'pipe', '--where', 'local')).code, 2);
+    assert.equal((await run(cwd, 'create', 'x1', '--what', 'pipe', '--where', 'local', '--summary', ' ')).code, 2);
+    assert.equal((await run(cwd, 'create', 'x1', '--what', 'pipe', '--where', 'local')).code, 0);
+    const again = await run(cwd, 'create', 'x1', '--what', 'pipe', '--where', 'local', '--json');
+    assert.equal(again.code, 1, 'an existing action is not overwritten');
+    assert.equal(again.stdout, '');
+  });
+});
+
+test('pf sdk create makes a repo from the template without a question, and says where', async () => {
+  const home = cacheTemplates('scratch', 'query-package', 'pipe-package');
+  const repos = mkRepo();
+  await withEnv({ PF_HOME: home, PF_REPOS_DIR: repos }, async () => {
+    const cwd = mkRepo();
+    for (const [what, folder, entry] of [['scratch', 'my-scratch', 'src/cli.ts'], ['pipe', 'pipe-my-pipe', 'src/index.ts'], ['query', 'query-my-query', 'src/index.ts']] as const) {
+      const name = what === 'scratch' ? folder : folder.replace(/^(pipe|query)-/, '');
+      const dry = await run(cwd, 'create', name, '--what', what, '--where', 'repo', '--offline', '--dry-run', '--json');
+      assert.equal(dry.code, 0, dry.stderr);
+      assert.equal(JSON.parse(dry.stdout).created, false);
+      assert.equal(fs.existsSync(path.join(repos, folder)), false);
+
+      const r = await run(cwd, 'create', name, '--what', what, '--where', 'repo', '--offline', '--summary', `my ${what}`, '--json');
+      assert.equal(r.code, 0, r.stderr);
+      const doc = JSON.parse(r.stdout) as { dir: string; entry: string | null; created: boolean; kind: string };
+      assert.equal(doc.dir, path.join(repos, folder));
+      assert.equal(doc.entry, path.join(repos, folder, entry));
+      assert.ok(fs.existsSync(path.join(doc.dir, '.git')), 'git init ran');
+      assert.ok(!r.stderr.includes('pf repo'), 'pf repo (which can ask) is skipped without a terminal');
+    }
+    // a query package starts from the database it was given, sqlite when none
+    const pkg = fs.readFileSync(path.join(repos, 'query-my-query', 'package.json'), 'utf8');
+    assert.match(pkg, /sqlite/);
+    const pg = await run(cwd, 'create', 'pg', '--what', 'query', '--where', 'repo', '--driver', 'postgres', '--offline', '--json');
+    assert.equal(pg.code, 0, pg.stderr);
+    assert.ok(fs.existsSync(path.join(repos, 'query-pg')));
+    const clash = await run(cwd, 'create', 'pg', '--what', 'query', '--where', 'repo', '--offline', '--json');
+    assert.equal(clash.code, 1, 'an existing repo is refused');
+    assert.equal(clash.stdout, '');
+  });
+});
+
+test('pf sdk library lists scratch actions and imported packages', async () => {
+  const home = mkRepo();
+  await withEnv({ PF_HOME: home }, async () => {
+    const cwd = mkRepo();
+    const empty = JSON.parse((await run(cwd, 'library', '--json')).stdout) as { schema: number; scratches: unknown[]; problems: unknown[]; imported: unknown[] };
+    assert.deepEqual([empty.schema, empty.scratches, empty.problems, empty.imported], [1, [], [], []]);
+    assert.match((await run(cwd, 'library')).stdout, /none yet/);
+
+    await run(cwd, 'create', 'one-script', '--what', 'scratch', '--where', 'local', '--summary', 'does one thing');
+    await run(cwd, 'create', 'two-queries', '--what', 'query', '--where', 'local');
+    fs.mkdirSync(path.join(home, 'actions', 'broken'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'actions', 'broken', 'action.json'), '{ not json');
+    // imported: what `pf plugin install` remembers in ~/.pf/plugins
+    for (const [pkg, version] of [['@pulpfixer/pipe-billing', '1.2.0'], ['@pulpfixer/io-s3', '0.4.0'], ['@pf-plugins/jira', '2.0.0']] as const) {
+      const dir = path.join(home, 'plugins', 'node_modules', ...pkg.split('/'));
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: pkg, version }));
+    }
+    fs.writeFileSync(path.join(home, 'plugins', 'package.json'), JSON.stringify({ name: 'pf-plugins', private: true, dependencies: { '@pulpfixer/pipe-billing': '1.2.0', '@pulpfixer/io-s3': '0.4.0', '@pf-plugins/jira': '2.0.0' } }));
+
+    const doc = JSON.parse((await run(cwd, 'library', '--json')).stdout) as {
+      scratches: { name: string; scope: string; kind: string; summary: string; dir: string; entry: string | null }[];
+      problems: { dir: string; error: string }[];
+      imported: { name: string; package: string; version: string; kind: string; loaded: boolean; dir: string }[];
+    };
+    assert.deepEqual(doc.scratches.map((a) => [a.name, a.scope, a.kind]), [['one-script', 'global', 'script'], ['two-queries', 'global', 'queries']]);
+    assert.equal(doc.scratches[0]!.summary, 'does one thing');
+    assert.equal(path.basename(doc.scratches[0]!.entry!), 'run.sh');
+    assert.equal(path.basename(doc.scratches[1]!.entry!), 'index.mjs');
+    assert.equal(doc.problems.length, 1);
+    assert.match(doc.problems[0]!.error, /not valid JSON/);
+    assert.deepEqual(doc.imported.map((p) => [p.name, p.package, p.version, p.kind]), [
+      ['jira', '@pf-plugins/jira', '2.0.0', 'plugin'],
+      ['io-s3', '@pulpfixer/io-s3', '0.4.0', 'io'],
+      ['pipe-billing', '@pulpfixer/pipe-billing', '1.2.0', 'pipes'],
+    ]);
+    const text = (await run(cwd, 'library')).stdout;
+    assert.match(text, /one-script/);
+    assert.match(text, /pipe-billing/);
+    assert.equal((await run(cwd, 'library', 'extra')).code, 2);
+  });
+});
+
+test('importedKind names what a package holds from its name', () => {
+  assert.equal(importedKind('@pulpfixer/pipe-x'), 'pipes');
+  assert.equal(importedKind('@pulpfixer/query-x'), 'queries');
+  assert.equal(importedKind('@pulpfixer/io-x'), 'io');
+  assert.equal(importedKind('@pulpfixer/db-x'), 'database');
+  assert.equal(importedKind('@pf-plugins/x'), 'plugin');
 });

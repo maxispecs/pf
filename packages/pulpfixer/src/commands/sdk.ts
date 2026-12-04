@@ -1,12 +1,18 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Context } from '@pulpfixer/kit/context';
+import { actionsDir, scanScratchActions } from '@pulpfixer/kit/scratch-actions';
+import { reposDir, shortHome } from '@pulpfixer/kit/suite-settings';
 import type { Command } from '@pulpfixer/kit/types';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { pick } from '@pulpfixer/kit/ui/picker';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
-import { interactive, takeFlag } from '@pulpfixer/kit/util';
+import { interactive, takeFlag, takeOption } from '@pulpfixer/kit/util';
+import { loadFailures } from '../plugins/loader.js';
+import { installedPlugins } from '../plugins/registry.js';
 import { newAction } from './action.js';
 import { makeNew, type NewKind } from './new.js';
-import { applyTemplate } from './template.js';
+import { applyTemplate, type CreatedReport } from './template.js';
 
 /**
  * `pf sdk`: make the things pf can be extended with, from one menu.
@@ -15,6 +21,9 @@ import { applyTemplate } from './template.js';
  *   pf sdk scratch [script|pipes|queries|bundle] [<name>] [pf action new flags]
  *   pf sdk repo <query|pipe|io|plugin|skill|scratch|empty> [<name>] [template flags]
  *   pf sdk list [--json]                     every kind, what it makes and where it lands
+ *   pf sdk create <name> --what scratch|pipe|query --where local|repo [--summary <text>] [--driver <db>] [--json]
+ *                                            make one without a menu or a question (the desktop app's Create screen)
+ *   pf sdk library [--json]                  the scratch actions made here and the packages imported from the registry
  *
  * It scaffolds nothing itself: a scratch action is `pf action new`, a query / pipe / scratch / empty repo is
  * `pf new`, an IO adapter / plugin / skill repo is `pf template apply`. Every flag, `--dry-run` and the
@@ -27,7 +36,11 @@ const USAGE = `Usage:
                                              a scratch action (pf action new); without a kind it asks
   pf sdk repo <kind> [<name>] [<template flags>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]
                                              a new repo; kind is one of: query, pipe, io, plugin, skill, scratch, empty
-  pf sdk list [--json]                       every kind, what it makes and where it lands`;
+  pf sdk list [--json]                       every kind, what it makes and where it lands
+  pf sdk create <name> --what <scratch|pipe|query> --where <local|repo> [--summary <text>] [--driver <db>] [--dry-run] [--json]
+                                             one thing, no questions: locally is a scratch action in ~/.pf/actions,
+                                             a repo is a new repo in the repos folder (--json prints where it went)
+  pf sdk library [--json]                    your scratch actions and the packages imported from the registry`;
 
 export type SdkGroup = 'scratch' | 'repo';
 
@@ -81,16 +94,218 @@ const fail = (msg: string, code = 1): number => {
 };
 
 /** Hand the work to the command that owns it. `args` are what followed the kind. Each of them prints its own "Next:" steps. */
-export function makeKind(ctx: Context, k: SdkKind, args: string[]): Promise<number> {
-  if (k.via === 'action') return newAction(ctx, [k.flag, ...args]);
-  if (k.via === 'new') return makeNew(ctx.cwd, k.kind, args);
-  return applyTemplate(ctx.cwd, [k.template, ...args]);
+export function makeKind(ctx: Context, k: SdkKind, args: string[], report?: CreatedReport): Promise<number> {
+  if (k.via === 'action') return newAction(ctx, [k.flag, ...args], report);
+  if (k.via === 'new') return makeNew(ctx.cwd, k.kind, args, report);
+  return applyTemplate(ctx.cwd, [k.template, ...args], report);
+}
+
+// ---- create: the three things people make most, in the two places they make them ----
+
+export type CreateWhat = 'scratch' | 'pipe' | 'query';
+export type CreateWhere = 'local' | 'repo';
+
+/** What can be made, in the order a screen lists it. */
+export const CREATE_WHATS: { id: CreateWhat; label: string; hint: string }[] = [
+  { id: 'scratch', label: 'Scratch', hint: 'something to try: a script, or a small repo with a sample CLI and tests' },
+  { id: 'pipe', label: 'Pipe', hint: 'scripted IO: rows from a database or a file to another' },
+  { id: 'query', label: 'Query', hint: 'named SQL queries on one database connection' },
+];
+
+/** Where it can live. */
+export const CREATE_WHERES: { id: CreateWhere; label: string; hint: string }[] = [
+  { id: 'local', label: 'Locally', hint: 'a folder under ~/.pf/actions on this machine; runs as pf <name>' },
+  { id: 'repo', label: 'New repo', hint: 'its own git repo in your repos folder, set up for pf' },
+];
+
+/** Databases a query package can start from (the template's own choices). */
+export const CREATE_DRIVERS = ['sqlite', 'postgres', 'mysql'];
+
+/** Which `SDK_KINDS` row makes each pair. */
+const CREATE_KIND: Record<`${CreateWhat}:${CreateWhere}`, { group: SdkGroup; id: string }> = {
+  'scratch:local': { group: 'scratch', id: 'script' },
+  'scratch:repo': { group: 'repo', id: 'scratch' },
+  'pipe:local': { group: 'scratch', id: 'pipes' },
+  'pipe:repo': { group: 'repo', id: 'pipe' },
+  'query:local': { group: 'scratch', id: 'queries' },
+  'query:repo': { group: 'repo', id: 'query' },
+};
+
+/** The file worth opening first in what a pair makes (relative to its folder), when it exists. */
+const CREATE_ENTRY: Record<string, string[]> = {
+  'scratch:local': ['run.sh'],
+  'pipe:local': ['index.mjs'],
+  'query:local': ['index.mjs'],
+  'scratch:repo': ['src/cli.ts', 'src/lib.ts'],
+  'pipe:repo': ['src/index.ts'],
+  'query:repo': ['src/index.ts'],
+};
+
+export interface CreateChoice {
+  what: CreateWhat;
+  where: CreateWhere;
+  /** The `SDK_KINDS` row behind it: `scratch:script`, `repo:query`, ... */
+  kind: string;
+  label: string;
+  summary: string;
+  /** Where it will land, as a path with `<name>` in it (`~/dev/query-<name>`). */
+  lands: string;
+  /** Extra inputs it takes besides the name and summary: `driver`. */
+  options: string[];
+}
+
+/** The six pairs with where each lands now (the repos folder is a setting, so this is read at run time). */
+export function createChoices(): CreateChoice[] {
+  const out: CreateChoice[] = [];
+  for (const w of CREATE_WHATS) {
+    for (const p of CREATE_WHERES) {
+      const ref = CREATE_KIND[`${w.id}:${p.id}`];
+      const k = findKind(ref.group, ref.id)!;
+      const lands = p.id === 'local' ? `${shortHome(actionsDir('global')!)}/<name>` : k.where.replace('<repos folder>', shortHome(reposDir()));
+      out.push({ what: w.id, where: p.id, kind: `${k.group}:${k.id}`, label: `${w.label}, ${p.label.toLowerCase()}`, summary: k.hint, lands, options: w.id === 'query' && p.id === 'repo' ? ['driver'] : [] });
+    }
+  }
+  return out;
+}
+
+/** The first of `candidates` that exists inside `dir`. */
+const firstFile = (dir: string, candidates: string[]): string | null => {
+  for (const f of candidates) if (fs.existsSync(path.join(dir, f))) return path.join(dir, f);
+  return null;
+};
+
+/**
+ * `pf sdk create`: make one thing with no questions. A repo is made without `pf repo` unless there is a terminal (that step
+ * can ask things); `--json` prints `{ dir, entry, created }` on stdout and everything else stays on stderr.
+ */
+async function create(ctx: Context, args: string[]): Promise<number> {
+  const rest = [...args];
+  const json = takeFlag(rest, '--json');
+  const dryRun = takeFlag(rest, '--dry-run', '-n');
+  const offline = takeFlag(rest, '--offline');
+  const what = takeOption(rest, '--what');
+  const where = takeOption(rest, '--where');
+  const summary = takeOption(rest, '--summary');
+  const driver = takeOption(rest, '--driver');
+  const name = rest[0] !== undefined && !rest[0].startsWith('-') ? rest.shift() : undefined;
+  if (rest.length) return fail(`unexpected ${rest.join(' ')}\n${USAGE}`, 2);
+  if (!name) return fail(`name it: pf sdk create <name> --what <scratch|pipe|query> --where <local|repo>`, 2);
+  if (!CREATE_WHATS.some((w) => w.id === what)) return fail(`--what is one of ${CREATE_WHATS.map((w) => w.id).join(', ')}`, 2);
+  if (!CREATE_WHERES.some((p) => p.id === where)) return fail(`--where is one of ${CREATE_WHERES.map((p) => p.id).join(', ')}`, 2);
+  if (summary !== undefined && summary.trim() === '') return fail('--summary is empty', 2);
+  const pair = `${what as CreateWhat}:${where as CreateWhere}` as const;
+  const takesDriver = pair === 'query:repo';
+  if (driver !== undefined && !takesDriver) return fail('--driver goes with --what query --where repo', 2);
+  if (driver !== undefined && !CREATE_DRIVERS.includes(driver)) return fail(`--driver is one of ${CREATE_DRIVERS.join(', ')}`, 2);
+
+  const ref = CREATE_KIND[pair];
+  const kind = findKind(ref.group, ref.id)!;
+  const tail: string[] = [];
+  if (summary !== undefined) tail.push('--summary', summary.trim());
+  if (dryRun) tail.push('--dry-run');
+  let made: { dir: string; written: boolean } | null = null;
+  const report: CreatedReport = (dir, written) => {
+    made = { dir, written };
+  };
+  let code: number;
+  if (where === 'local') {
+    code = await makeKind(ctx, kind, [name, '--global', ...tail], report);
+  } else {
+    const extra = [...(takesDriver ? ['--driver', driver ?? 'sqlite'] : []), ...(offline ? ['--offline'] : []), ...(interactive() ? [] : ['--no-repo'])];
+    code = await makeKind(ctx, kind, [name, ...tail, ...extra], report);
+  }
+  if (code !== 0) return code;
+  const result = made as { dir: string; written: boolean } | null;
+  if (!result) return fail('nothing was made');
+  if (json) {
+    const entry = result.written ? firstFile(result.dir, CREATE_ENTRY[pair] ?? []) : null;
+    process.stdout.write(JSON.stringify({ schema: 1, what, where, kind: `${kind.group}:${kind.id}`, name, dir: result.dir, entry, created: result.written }) + '\n');
+  }
+  return 0;
+}
+
+// ---- library: what exists ----
+
+/** What an imported package holds, from its name. */
+export function importedKind(pkg: string): 'pipes' | 'queries' | 'io' | 'database' | 'plugin' {
+  const m = /^@pulpfixer\/(pipe|query|io|db)-/.exec(pkg);
+  if (!m) return 'plugin';
+  return m[1] === 'pipe' ? 'pipes' : m[1] === 'query' ? 'queries' : m[1] === 'io' ? 'io' : 'database';
+}
+
+export interface LibraryScratch {
+  name: string;
+  scope: 'repo' | 'global';
+  kind: string;
+  summary: string;
+  shortcuts: string[];
+  dir: string;
+  /** The file to open first (absolute), when it exists. */
+  entry: string | null;
+}
+
+export interface LibraryImported {
+  name: string;
+  package: string;
+  version: string;
+  kind: string;
+  dir: string;
+  loaded: boolean;
+  error: string | null;
+}
+
+/** The scratch actions of this machine (and of the repo pf runs in) and the registry packages pf imported (`pf plugin install`). */
+export function libraryDocument(ctx: Context): { schema: number; scratches: LibraryScratch[]; problems: { dir: string; error: string }[]; imported: LibraryImported[] } {
+  const { actions, problems } = scanScratchActions(ctx.repo?.root);
+  const failed = new Map(loadFailures().map((f) => [f.package, f.error]));
+  return {
+    schema: 1,
+    scratches: actions.map((a) => ({
+      name: a.name,
+      scope: a.scope,
+      kind: a.kind,
+      summary: a.manifest.summary,
+      shortcuts: a.manifest.shortcuts,
+      dir: a.dir,
+      entry: firstFile(a.dir, [a.manifest.package?.entry ?? '', a.manifest.run?.replace(/^\.\//, '') ?? ''].filter((f) => f && !f.includes(' '))),
+    })),
+    problems,
+    imported: installedPlugins().map((p) => ({ name: p.name, package: p.package, version: p.version, kind: importedKind(p.package), dir: p.dir, loaded: !failed.has(p.package), error: failed.get(p.package) ?? null })),
+  };
+}
+
+function library(ctx: Context, json: boolean): number {
+  const doc = libraryDocument(ctx);
+  if (json) {
+    process.stdout.write(JSON.stringify(doc, null, 2) + '\n');
+    return 0;
+  }
+  const c = out();
+  const w = (s: string) => process.stdout.write(`${s}\n`);
+  w(c.bold('Scratch actions') + c.dim('  pf action new, or pf sdk create'));
+  if (!doc.scratches.length) w(`  ${c.dim('none yet')}`);
+  for (const a of doc.scratches) w(`  ${c.bold(a.name.padEnd(Math.max(...doc.scratches.map((x) => x.name.length))))}  ${c.dim(`${a.scope} · ${a.kind}`)}  ${a.summary}`);
+  for (const p of doc.problems) w(`  ${c.yellow('!')} ${c.dim(`${shortHome(p.dir)}: ${p.error}`)}`);
+  w('');
+  w(c.bold('Imported') + c.dim('  packages installed from the registry (pf plugin install)'));
+  if (!doc.imported.length) w(`  ${c.dim('none yet')}`);
+  for (const p of doc.imported) w(`  ${c.bold(p.name.padEnd(Math.max(...doc.imported.map((x) => x.name.length))))}  ${c.dim(`v${p.version || '?'} · ${p.kind}`)}  ${p.loaded ? c.green('loaded') : c.red(`not loaded: ${p.error ?? ''}`)}`);
+  return 0;
 }
 
 function list(json: boolean): number {
   if (json) {
     process.stdout.write(
-      JSON.stringify({ schema: 1, kinds: SDK_KINDS.map((k) => ({ group: k.group, id: k.id, label: k.label, summary: k.hint, where: k.where, command: commandOf(k), skill: k.skill ?? null })) }, null, 2) + '\n',
+      JSON.stringify(
+        {
+          schema: 1,
+          kinds: SDK_KINDS.map((k) => ({ group: k.group, id: k.id, label: k.label, summary: k.hint, where: k.where, command: commandOf(k), skill: k.skill ?? null })),
+          // additive: what `pf sdk create` takes (the desktop app's Create screen draws its choices from this)
+          create: { whats: CREATE_WHATS, wheres: CREATE_WHERES, drivers: CREATE_DRIVERS, choices: createChoices() },
+        },
+        null,
+        2,
+      ) + '\n',
     );
     return 0;
   }
@@ -121,7 +336,7 @@ export const sdkCommand: Command = {
   name: 'sdk',
   summary: 'Make scratch actions, plugins, skills, packages and repos from one menu',
   group: 'Tools',
-  usage: 'pf sdk [scratch [script|pipes|queries|bundle] | repo <query|pipe|io|plugin|skill|scratch|empty> | list] [<name>] [--dry-run]',
+  usage: 'pf sdk [scratch [script|pipes|queries|bundle] | repo <query|pipe|io|plugin|skill|scratch|empty> | create <name> --what <..> --where <..> | library | list] [<name>] [--dry-run]',
   async run(ctx, args) {
     const [sub, ...rest] = args;
     if (!sub) {
@@ -134,6 +349,12 @@ export const sdkCommand: Command = {
       const json = takeFlag(rest, '--json');
       if (rest.length) return fail(`unexpected ${rest.join(' ')}`, 2);
       return list(json);
+    }
+    if (sub === 'create') return create(ctx, rest);
+    if (sub === 'library') {
+      const json = takeFlag(rest, '--json');
+      if (rest.length) return fail(`unexpected ${rest.join(' ')}`, 2);
+      return library(ctx, json);
     }
     if (sub === 'scratch') {
       // The kind is optional: without it `pf action new` asks (a terminal) or makes a script.

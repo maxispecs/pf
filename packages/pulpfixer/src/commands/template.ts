@@ -129,7 +129,10 @@ export function shellPath(abs: string): string {
   return `'${abs.replaceAll("'", "'\\''")}'`;
 }
 
-export async function applyTemplate(cwd: string, args: string[]): Promise<number> {
+/** Told where the repo went; `written` is false on a dry run (the folder is only planned). */
+export type CreatedReport = (dir: string, written: boolean) => void;
+
+export async function applyTemplate(cwd: string, args: string[], report?: CreatedReport): Promise<number> {
   const c = err();
   const rest = [...args];
   const dryRun = takeFlag(rest, '--dry-run', '-n');
@@ -181,6 +184,8 @@ export async function applyTemplate(cwd: string, args: string[]): Promise<number
       fs.writeFileSync(file, f.content);
     }
   }
+
+  report?.(target, !dryRun);
 
   if (!noGit) {
     if (!which('git')) process.stderr.write(`${badgeLabel('warning', c)} git is not on PATH: the folder is not a git repo yet\n`);

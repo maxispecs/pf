@@ -9,7 +9,7 @@ import { pick } from '@pulpfixer/kit/ui/picker';
 import { ask } from '@pulpfixer/kit/ui/prompt';
 import { badgeLabel, h2, termLine } from '@pulpfixer/kit/ui/text';
 import { interactive, takeFlag, takeOption, which } from '@pulpfixer/kit/util';
-import { applyTemplate, insideGitRepo, shellPath, templateTarget } from './template.js';
+import { applyTemplate, insideGitRepo, shellPath, templateTarget, type CreatedReport } from './template.js';
 import { repoCommand } from './repo.js';
 
 /**
@@ -81,7 +81,7 @@ async function askName(): Promise<string | null> {
   return asked === null ? null : asked.trim();
 }
 
-async function newEmpty(cwd: string, args: string[]): Promise<number> {
+async function newEmpty(cwd: string, args: string[], report?: CreatedReport): Promise<number> {
   const c = err();
   const rest = [...args];
   const dryRun = takeFlag(rest, '--dry-run', '-n');
@@ -112,6 +112,7 @@ async function newEmpty(cwd: string, args: string[]): Promise<number> {
 
   process.stderr.write(`${h2(`${dryRun ? 'Would create' : 'Creating'} ${rel}`, c)}\n`);
   if (!dryRun) fs.mkdirSync(target, { recursive: true });
+  report?.(target, !dryRun);
 
   if (!noGit) {
     if (!which('git')) process.stderr.write(`${badgeLabel('warning', c)} git is not on PATH: the folder is not a git repo yet\n`);
@@ -137,16 +138,16 @@ async function newEmpty(cwd: string, args: string[]): Promise<number> {
 }
 
 /** Make one kind of thing; `args` are what followed its name on the command line. */
-export async function makeNew(cwd: string, kind: NewKind, args: string[]): Promise<number> {
+export async function makeNew(cwd: string, kind: NewKind, args: string[], report?: CreatedReport): Promise<number> {
   const template = templateOfKind(kind);
-  if (!template) return newEmpty(cwd, args);
+  if (!template) return newEmpty(cwd, args, report);
   const named = (args[0] !== undefined && !args[0].startsWith('-')) || args.includes('--name');
   if (kind === 'scratch' && !named && tty()) {
     const name = await askName();
     if (name === null) return (process.stderr.write(err().dim('cancelled, nothing was written\n')), 130);
-    return applyTemplate(cwd, [template, name, ...args]);
+    return applyTemplate(cwd, [template, name, ...args], report);
   }
-  return applyTemplate(cwd, [template, ...args]);
+  return applyTemplate(cwd, [template, ...args], report);
 }
 
 async function menu(cwd: string): Promise<number> {

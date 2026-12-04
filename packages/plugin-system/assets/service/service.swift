@@ -368,6 +368,8 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return menu
         }
         let appMenu = submenu("pulpfixer")
+        let create = appMenu.addItem(withTitle: "Create...", action: #selector(openCreateScreen), keyEquivalent: "n")
+        create.target = self
         let prefs = appMenu.addItem(withTitle: "Settings...", action: #selector(openSettingsWindow), keyEquivalent: ",")
         prefs.target = self
         appMenu.addItem(.separator())
@@ -393,12 +395,17 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.windowsMenu = window
     }
 
-    func showSettings() {
-        settings.show()
+    func showSettings(page: SettingsPage? = nil) {
+        settings.show(page: page)
     }
 
     @objc private func openSettingsWindow() {
         showSettings()
+    }
+
+    /// The Create screen: the main one, where a scratch, a pipe or a query is made and opened in Cursor.
+    @objc private func openCreateScreen() {
+        showSettings(page: .create)
     }
 
     // MARK: menu bar
@@ -499,6 +506,9 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let head = NSMenuItem(title: "pulpfixer", action: nil, keyEquivalent: "")
         head.isEnabled = false
         menu.addItem(head)
+        let createItem = NSMenuItem(title: "Create scratch, pipe or query...", action: #selector(openCreateScreen), keyEquivalent: "")
+        createItem.target = self
+        menu.addItem(createItem)
         let settingsItem = NSMenuItem(title: "Settings...", action: #selector(openSettingsWindow), keyEquivalent: "")
         settingsItem.target = self
         menu.addItem(settingsItem)

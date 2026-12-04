@@ -79,7 +79,7 @@ function oldSwitcher(): void {
 
 test('the service sources ship with the package: core, switcher and updates modules, the Settings window and main', () => {
   const names = serviceSources().map((f) => path.basename(f));
-  assert.deepEqual(names, ['main.swift', 'service.swift', 'settings.swift', 'switcher.swift', 'updates.swift']);
+  assert.deepEqual(names, ['create.swift', 'main.swift', 'service.swift', 'settings.swift', 'switcher.swift', 'updates.swift']);
   const core = fs.readFileSync(path.join(serviceSourceDir(), 'service.swift'), 'utf8');
   assert.match(core, /protocol ServiceModule/);
   assert.match(core, /RegisterEventHotKey/);
@@ -90,7 +90,7 @@ test('the service sources ship with the package: core, switcher and updates modu
   assert.match(core, /statusItem\.menu = nil/);
   // top-level code lives in main.swift only
   assert.match(fs.readFileSync(path.join(serviceSourceDir(), 'main.swift'), 'utf8'), /app\.run\(\)/);
-  for (const f of ['service.swift', 'settings.swift', 'switcher.swift', 'updates.swift']) assert.doesNotMatch(fs.readFileSync(path.join(serviceSourceDir(), f), 'utf8'), /app\.run\(\)/);
+  for (const f of ['create.swift', 'service.swift', 'settings.swift', 'switcher.swift', 'updates.swift']) assert.doesNotMatch(fs.readFileSync(path.join(serviceSourceDir(), f), 'utf8'), /app\.run\(\)/);
   // no module uses a shell
   for (const f of serviceSources()) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /\/bin\/(ba|z)?sh/);
 });
@@ -450,9 +450,32 @@ test('the Settings window shows what pf keeps: General (hotkey, repos folder), m
   assert.match(win, /"reposDir"/);
   assert.match(win, /enum SettingsPage/);
   // one sidebar tab per category, each a click that switches the page
-  for (const title of ['General', 'Modules', 'Permissions', 'Updates', 'Service']) assert.match(win, new RegExp(`return "${title}"`));
-  assert.match(win, /case general, modules, permissions, updates, service/);
+  for (const title of ['Create', 'Library', 'General', 'Modules', 'Permissions', 'Updates', 'Service']) assert.match(win, new RegExp(`return "${title}"`));
+  assert.match(win, /case create, library, general, modules, permissions, updates, service/);
+  // Create is the main screen: the window opens on it
+  assert.match(win, /private var page: SettingsPage = \.create/);
   assert.match(win, /self\?\.select\(page\)/);
+});
+
+test('the Create and Library screens run pf, never a shell, and open only a path pf printed', () => {
+  const dir = serviceSourceDir();
+  const screen = fs.readFileSync(path.join(dir, 'create.swift'), 'utf8');
+  const win = fs.readFileSync(path.join(dir, 'settings.swift'), 'utf8');
+  const core = fs.readFileSync(path.join(dir, 'service.swift'), 'utf8');
+  // what can be made, where it lands and what exists come from pf
+  assert.match(screen, /"sdk", "create"/);
+  assert.match(win, /"sdk", "list", "--json"/);
+  assert.match(win, /"sdk", "library", "--json"/);
+  for (const flag of ['--what', '--where', '--summary', '--driver', '--json']) assert.ok(screen.includes(`"${flag}"`), flag);
+  // a value pf would read as a flag is refused; only an absolute path is opened, in Cursor or Finder, with no shell
+  assert.match(screen, /hasPrefix\("-"\)/);
+  assert.match(screen, /dir\.hasPrefix\("\/"\)/);
+  assert.match(screen, /\[cursor, "-n", dir\]/);
+  assert.doesNotMatch(screen, /\/bin\/(ba|z)?sh|"-c"/);
+  assert.doesNotMatch(screen, /write\(to:|createDirectory|removeItem/);
+  // the menu bar item and the main menu open the Create screen directly
+  assert.match(core, /showSettings\(page: \.create\)/);
+  assert.match(core, /Create scratch, pipe or query\.\.\./);
 });
 
 test('refreshService({ restart: false }) rewrites service.json and does not restart the service', async () => {
