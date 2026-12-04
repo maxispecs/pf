@@ -154,7 +154,7 @@ The `switcher` module is a Spotlight-style window switcher for Cursor. A global 
 ```bash
 pf switcher                         # the open windows (last used first), then the folders from Cursor's history, with tone color and logo: what the panel can show
 pf switcher list --open-only        # only the open windows
-pf switcher list --json             # the same as JSON (schema 1: name, path, color, logo, icon, iconGlyph, active, lastUsed, agents, open)
+pf switcher list --json             # the same as JSON (schema 1: name, path, color, logo, logoFit, logoAlign, icon, iconGlyph, active, lastUsed, agents, open)
 pf switcher record <folder>         # log that a folder was just used (the panel runs it when you pick a row)
 pf switcher close <folder>          # ask the Cursor window of a folder to close (the Delete key in the panel); --dry-run shows it only
 pf switcher notes                   # the Notes category: pinned notes, Obsidian Bookmarks and the notes last open

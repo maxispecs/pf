@@ -31,15 +31,13 @@ body {
 .logo.logo-empty:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 .logo .codicon[class*='codicon-'] { font-size: 20px; }
 /* Alignment: where the image sits in the box. In `contain` mode the image keeps the box's size and is placed inside
-   it with object-position; in `height` mode the box itself is as wide as the image (see below) and only a logo that
-   is wider than the cap is cropped, on the side opposite the alignment. */
+   it with object-position; in `height` mode the box stays square and the image, as tall as the box, is placed by the
+   flex alignment, so a logo wider than the box is cropped on the side opposite the alignment (both sides when centered). */
 .logo.align-left { justify-content: flex-start; }
 .logo.align-right { justify-content: flex-end; }
 .logo.align-left img { object-position: left center; }
 .logo.align-right img { object-position: right center; }
-/* Sized by height: the image is as tall as the box and keeps its shape. The box grows with it, up to half the card;
-   past that the image is cropped. */
-.logo.fit-height { width: auto; max-width: 50%; }
+/* Sized by height: the image is as tall as the box and keeps its shape; the box stays square and crops what is wider. */
 .logo.fit-height img { width: auto; max-width: none; height: 100%; flex: none; object-fit: fill; }
 /* While an image is dragged over the card: the logo is where it lands. */
 body.logo-drop { background: var(--vscode-list-dropBackground, transparent); }

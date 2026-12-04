@@ -144,7 +144,7 @@ test('listWindows gives name, tone color and logo per open folder', () => {
   const a = path.join(root, 'alpha');
   const b = path.join(root, 'beta');
   const gone = path.join(root, 'gone');
-  write(path.join(a, 'pulpfixer.json'), JSON.stringify({ id: 'alpha-app-0123abcd', bgTone: { color: '#EAB308', logo: 'img/l.png' } }));
+  write(path.join(a, 'pulpfixer.json'), JSON.stringify({ id: 'alpha-app-0123abcd', bgTone: { color: '#EAB308', logo: 'img/l.png', logoFit: 'height', logoAlign: 'right' } }));
   write(path.join(a, 'img', 'l.png'), Buffer.from([1]));
   fs.mkdirSync(b);
   const file = path.join(root, 'storage.json');
@@ -153,8 +153,8 @@ test('listWindows gives name, tone color and logo per open folder', () => {
   const got = listWindows(file, undefined, { home: tmp('nohome'), recent: false, activity: new Map() });
   assert.ok('windows' in got);
   assert.deepEqual(got.windows, [
-    { path: b, name: 'beta', color: NEUTRAL_COLOR, logo: null, icon: null, iconGlyph: null, active: true, lastUsed: null, agents: NO_AGENTS, open: true },
-    { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), icon: null, iconGlyph: null, active: false, lastUsed: null, agents: NO_AGENTS, open: true },
+    { path: b, name: 'beta', color: NEUTRAL_COLOR, logo: null, logoFit: 'contain', logoAlign: 'center', icon: null, iconGlyph: null, active: true, lastUsed: null, agents: NO_AGENTS, open: true },
+    { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), logoFit: 'height', logoAlign: 'right', icon: null, iconGlyph: null, active: false, lastUsed: null, agents: NO_AGENTS, open: true },
   ]);
   assert.deepEqual(switcherJson(got.windows).schema, SWITCHER_SCHEMA);
 });
@@ -524,6 +524,8 @@ const win = (folder: string, logo: string | null): Parameters<typeof cacheLogos>
   name: path.basename(folder),
   color: NEUTRAL_COLOR,
   logo,
+  logoFit: 'contain',
+  logoAlign: 'center',
   icon: null,
   iconGlyph: null,
   active: false,

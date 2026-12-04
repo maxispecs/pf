@@ -71,7 +71,7 @@ customization keys are left alone.
 | `bgTone.palette` | `[]` | Extra picker colors, e.g. `[{ "label": "Brand", "color": "#ff6600" }]`. |
 | `bgTone.logo` | `""` | Image inside the repo, relative to the repo root (png, svg, jpg, jpeg, webp, gif, ico). |
 | `bgTone.icon` | `""` | A codicon name (e.g. `rocket`) drawn in the logo's place on the Repo Identity card and the Explorer item while there is no logo. Empty shows the repo name's first letter. |
-| `bgTone.logoFit` | `"contain"` | How the logo is sized in the Repo Identity card: `contain` fits the whole image in the square box, `height` makes it as tall as the box (a wide logo widens the box up to half the card, then is cropped). |
+| `bgTone.logoFit` | `"contain"` | How the logo is sized in the Repo Identity card: `contain` fits the whole image in the square box, `height` makes it as tall as the box, which stays square (a wide logo is cropped). The window switcher draws it the same way. |
 | `bgTone.logoAlign` | `"center"` | Where the logo sits in its box: `left`, `center` or `right` (with `height`, also the side that is kept when the logo is cropped). |
 | `bgTone.logoLocations` | `["identityCard", "explorerItem", "scmCard"]` | Where to show the identity: `identityCard`, `explorerItem`, `scmCard` (the Repo Identity card in Source Control), `windowTitle`. |
 | `bgTone.titleEmoji` | `""` | Emoji or short text (max 8 characters) used as the window title prefix. |
@@ -126,7 +126,7 @@ into a webview through with Shift), and it becomes the logo. The same rule appli
 
 No logo image yet? Click the logo box on the Repo Identity card (or run **Choose Repo Icon...**, or use the **Repo icon** section of the Logo tab) to pick an icon from the whole codicon set instead of the name's first letter. It is saved as `icon` in `pulpfixer.json`, shows on the card and the Explorer item until a logo is set, and the logo wins when both exist.
 
-A wide logo gets small in the square box. On the **Logo** tab of the Repo Settings page, **Size** *Fit height* makes the image as tall as the box and widens the box to fit it (up to half the card, cropped past that), and **Align** *Left / Center / Right* places it inside its box (with *Fit height*, it also decides which side is cropped). Both are saved as `logoFit` and `logoAlign` in `pulpfixer.json`, and apply to the Repo Identity card. The logo shows in:
+A wide logo gets small in the square box. On the **Logo** tab of the Repo Settings page, **Size** *Fit height* makes the image as tall as the box (the box stays square, a wider logo is cropped), and **Align** *Left / Center / Right* places it inside its box (with *Fit height*, it also decides which side is cropped). Both are saved as `logoFit` and `logoAlign` in `pulpfixer.json`, and apply to the Repo Identity card. The logo shows in:
 
 - the **Repo Identity** card at the top of the Explorer (it also shows, without a logo or color, in a repo that has a `pulpfixer.json`, which `pf rp` creates; the logo is then a letter) (logo, a large repo name, and a list with the
   last 3 Cursor agent chats for this repo: each one's agent tab title and how long ago it was active ("running" while it works). Chats are found in

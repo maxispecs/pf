@@ -35,6 +35,9 @@ export interface OpenFolder {
   active: boolean;
 }
 
+export type LogoFit = 'contain' | 'height';
+export type LogoAlign = 'left' | 'center' | 'right';
+
 export interface SwitcherWindow {
   /** Absolute folder path, what `cursor <path>` is given. */
   path: string;
@@ -44,6 +47,10 @@ export interface SwitcherWindow {
   color: string;
   /** Absolute path of the logo image inside the repo, or null. */
   logo: string | null;
+  /** The repo's `bgTone.logoFit` (`contain` or `height`, else `contain`): how the logo is sized in its square (additive field of schema 1). */
+  logoFit: LogoFit;
+  /** The repo's `bgTone.logoAlign` (`left`, `center` or `right`, else `center`): where the logo sits in its square (additive field of schema 1). */
+  logoAlign: LogoAlign;
   /** The repo's `bgTone.icon` (a codicon name), drawn in the logo's place while there is no logo image; null when unset or not a codicon name (additive field of schema 1). */
   icon: string | null;
   /** The code point of `icon` in the codicon font the service ships; null when the font has no such icon (additive field of schema 1). */
@@ -241,6 +248,8 @@ export function describeFolder(open: OpenFolder, files: FileSystem = nodeFs, isO
     name: projectName(cfg.id, open.path),
     color: normalizeColor(tone.color) ?? NEUTRAL_COLOR,
     logo: files.isDir(dir) ? resolveLogo(dir, tone.logo, files) : null,
+    logoFit: tone.logoFit === 'height' ? 'height' : 'contain',
+    logoAlign: tone.logoAlign === 'left' || tone.logoAlign === 'right' ? tone.logoAlign : 'center',
     icon,
     iconGlyph: codiconGlyph(icon),
     active: open.active,

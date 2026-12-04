@@ -59,7 +59,6 @@ header.page .titles h1 { overflow: hidden; text-overflow: ellipsis; white-space:
 .logo-box.align-right { justify-content: flex-end; }
 .logo-box.align-left img { object-position: left center; }
 .logo-box.align-right img { object-position: right center; }
-.logo-box.fit-height { width: auto; max-width: 192px; }
 .logo-box.fit-height img { width: auto; max-width: none; height: 100%; flex: none; object-fit: fill; }
 
 .seg-label { min-width: 48px; }

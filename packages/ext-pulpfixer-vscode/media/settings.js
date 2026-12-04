@@ -694,7 +694,7 @@
 
 	const FIT_CHOICES = [
 		['contain', 'Fit inside', 'The whole image fits the square box. A wide logo gets small.'],
-		['height', 'Fit height', 'As tall as the box. A wide logo widens the box (up to half the card) and is cropped past that.'],
+		['height', 'Fit height', 'As tall as the box, which stays square. A wide logo is cropped.'],
 	];
 	const ALIGN_CHOICES = [
 		['left', 'Left'],
@@ -729,7 +729,7 @@
 		ui.logoSizing.replaceChildren(
 			segmented('Size', FIT_CHOICES, fit, id => setSetting('logoFit', id)),
 			segmented('Align', ALIGN_CHOICES, align, id => setSetting('logoAlign', id)),
-			h('p', { class: 'muted small', text: 'These apply to the Repo Identity card. In "Fit height" the alignment decides which side is cropped when the logo is wider than its box.' }));
+			h('p', { class: 'muted small', text: 'These apply to the Repo Identity card and the window switcher. In "Fit height" the alignment decides which side is cropped when the logo is wider than its box.' }));
 	}
 
 	function renderLogo() {

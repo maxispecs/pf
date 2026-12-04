@@ -69,6 +69,14 @@ function storeCopy(dir: string, key: string, source: string): string | null {
     const tmp = `${target}.${process.pid}.tmp`;
     try {
       fs.copyFileSync(source, tmp);
+      // a logo being written while we copy it would replace a good copy with a cut one: the copy must be the size the
+      // source had before and still has after, else the old copy stays until the next list
+      const copied = fs.statSync(tmp);
+      const after = fs.statSync(source);
+      if (copied.size !== src.size || after.size !== src.size || after.mtimeMs !== src.mtimeMs) {
+        fs.rmSync(tmp, { force: true });
+        return copiesOf(dir, key).length ? path.join(dir, copiesOf(dir, key)[0]!) : null;
+      }
       fs.chmodSync(tmp, 0o600);
       fs.utimesSync(tmp, src.atime, src.mtime);
       fs.renameSync(tmp, target);

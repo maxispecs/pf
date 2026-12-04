@@ -43,6 +43,10 @@ struct WindowItem: Decodable {
     let name: String
     let color: String
     let logo: String?
+    // added later in schema 1: an older pf leaves them out. How the logo sits in its square (`bgTone.logoFit`
+    // "contain" | "height", `bgTone.logoAlign` "left" | "center" | "right"), the same as the Repo Identity card.
+    let logoFit: String?
+    let logoAlign: String?
     // added later in schema 1: an older pf leaves them out. The repo's codicon (`bgTone.icon`) and its code point in
     // the codicon font this app ships, drawn where the logo would be while the repo has no logo image.
     let icon: String?
@@ -252,11 +256,25 @@ final class TintRowView: NSTableRowView {
 
 /// The codicon font of the pulpfixer extension, shipped in this app's Resources (`codicon.ttf`, made by
 /// `scripts/codicons.mjs`). Read from `resources/` next to the app (`resourceURL`); nil when it is missing, and the row keeps its letter.
-let codiconDescriptor: CTFontDescriptor? = {
+///
+/// Only a success is kept: a lazy global would keep a failure (the file briefly missing while `pf update` rewrote `resources/`,
+/// a font manager hiccup) until the app restarted, so every row would show its letter. A failure is asked again after a few seconds.
+var codiconDescriptorCache: CTFontDescriptor?
+var codiconDescriptorFailedAt: Date?
+
+var codiconDescriptor: CTFontDescriptor? {
+    if let cached = codiconDescriptorCache { return cached }
+    if let failed = codiconDescriptorFailedAt, Date().timeIntervalSince(failed) < 3 { return nil }
     guard let url = resourceURL("codicon", "ttf"),
-          let list = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] else { return nil }
-    return list.first
-}()
+          let list = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
+          let first = list.first else {
+        codiconDescriptorFailedAt = Date()
+        return nil
+    }
+    codiconDescriptorCache = first
+    codiconDescriptorFailedAt = nil
+    return first
+}
 
 /// The codicon with this code point as text in the font, or nil (no font, or a code point that is not a character).
 func codiconText(_ glyph: Int?, size: CGFloat, color: NSColor) -> NSAttributedString? {
@@ -266,9 +284,53 @@ func codiconText(_ glyph: Int?, size: CGFloat, color: NSColor) -> NSAttributedSt
     return NSAttributedString(string: String(Character(scalar)), attributes: [.font: font, .foregroundColor: color])
 }
 
+/// Decoded logos by file path with the file's modification time, and the last logo that decoded for each folder. A copy
+/// pf is replacing, or one that cannot be decoded for a moment, then shows the folder's previous logo instead of a letter;
+/// a folder whose list entry has no logo at all (pf says it has none) is not given an old one.
+var logoImages: [String: (mtime: Date?, image: NSImage)] = [:]
+var lastLogoByFolder: [String: NSImage] = [:]
+
+func loadedLogo(for item: WindowItem) -> NSImage? {
+    guard let logo = item.logo, logo.hasPrefix("/") else {
+        lastLogoByFolder[item.path] = nil
+        return nil
+    }
+    let mtime = (try? FileManager.default.attributesOfItem(atPath: logo))?[.modificationDate] as? Date
+    if let hit = logoImages[logo], hit.mtime == mtime { return hit.image }
+    if let img = NSImage(contentsOfFile: logo), img.size.width > 0, img.size.height > 0 {
+        if logoImages.count > 400 { logoImages.removeAll() }
+        logoImages[logo] = (mtime, img)
+        lastLogoByFolder[item.path] = img
+        return img
+    }
+    return logoImages[logo]?.image ?? lastLogoByFolder[item.path]
+}
+
+/// The logo drawn in a square the way the Repo Identity card does: the square stays a square. "contain" (the default)
+/// fits the whole image inside it; "height" makes the image as tall as the square and keeps its shape, so a wide logo
+/// is cropped (both sides when centered, the side away from the alignment otherwise). `align` places it horizontally.
+func placedLogo(_ img: NSImage, fit: String?, align: String?, size: CGFloat) -> NSImage {
+    let iw = img.size.width, ih = img.size.height
+    let scale = fit == "height" ? size / ih : min(size / iw, size / ih)
+    let w = iw * scale, h = ih * scale
+    let x: CGFloat
+    switch align {
+    case "left": x = 0
+    case "right": x = size - w
+    default: x = (size - w) / 2
+    }
+    let dest = NSRect(x: x, y: (size - h) / 2, width: w, height: h)
+    // a plain contain-and-center logo is the image itself: no redraw needed
+    if fit != "height" && align != "left" && align != "right" { return img }
+    return NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
+        img.draw(in: dest, from: .zero, operation: .sourceOver, fraction: 1)
+        return true
+    }
+}
+
 /// The logo; else the repo's codicon in white on a square in its tint color; else that square with the project's first letter.
 func logoImage(for item: WindowItem, size: CGFloat) -> NSImage {
-    if let logo = item.logo, logo.hasPrefix("/"), let img = NSImage(contentsOfFile: logo) { return img }
+    if let img = loadedLogo(for: item) { return placedLogo(img, fit: item.logoFit, align: item.logoAlign, size: size) }
     let tint = color(hex: item.color)
     let letter = String(item.name.first ?? "?").uppercased()
     let glyph = codiconText(item.iconGlyph, size: size * 0.62, color: .white)
@@ -892,6 +954,9 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
                 if let list = list, list.schema == supportedListSchema {
                     self.all = list.windows
                     self.message = list.windows.isEmpty ? "No Cursor windows are open" : ""
+                } else if list == nil && !self.all.isEmpty {
+                    // a failed read (Cursor rewriting its state, pf busy) keeps the last good list, logos included, instead of
+                    // blanking the panel; the next open asks again
                 } else {
                     self.all = []
                     self.message = list == nil ? "Could not run pf switcher list (is pf on this machine?)" : "Update pf: this helper is older than pf"

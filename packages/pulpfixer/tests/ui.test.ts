@@ -50,9 +50,14 @@ test('banner paints the name gray when PF_BANNER_GRAY is set', () => {
     assert.match(red, /\x1b\[31mpf/);
     process.env.PF_BANNER_GRAY = '1';
     const gray = renderBanner({ version: '2.0.0', stack: '12.4.0' }, palette(process.stderr));
-    assert.match(gray, /\x1b\[38;5;245mpf/);
+    assert.match(gray, /\x1b\[38;5;245mpf v2\.0/);
+    assert.match(gray, /\x1b\[38;5;245m\(v12\.4\)/);
     assert.doesNotMatch(gray, /\x1b\[31m/);
+    assert.doesNotMatch(gray, /\x1b\[1m/, 'the signature is not bold');
     assert.equal(stripAnsi(gray), 'pf v2.0 (v12.4)');
+    const withRepo = renderBanner({ version: '2.0.0', stack: '12.4.0', repo: 'web', stacks: ['Node (pnpm)'] }, palette(process.stderr));
+    assert.match(withRepo, /\x1b\[1m\x1b\[36mweb/, 'the repo name is bold cyan');
+    assert.equal(stripAnsi(withRepo), 'pf v2.0 (v12.4)  ·  web  Node (pnpm)');
   } finally {
     for (const [k, v] of [['PF_BANNER_GRAY', saved.gray], ['FORCE_COLOR', saved.force], ['NO_COLOR', saved.no]] as const) {
       if (v === undefined) delete process.env[k];

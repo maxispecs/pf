@@ -86,7 +86,7 @@
           "enum": ["contain", "height"],
           "enumDescriptions": [
             "Fit the whole image inside the square logo box.",
-            "Make the image as tall as the logo box. A wide logo widens the box (up to half the card) and is cropped past that."
+            "Make the image as tall as the logo box. The box stays square and a wide logo is cropped."
           ],
           "default": "contain",
           "scope": "window",

@@ -114,8 +114,8 @@ export function normalizeLogoLocations(input: unknown): LogoLocation[] {
 
 /**
  * How the logo image is sized in the card. `contain` fits the whole image inside the square box (a wide logo gets
- * small). `height` makes the image as tall as the box and lets the box grow in width for a wide logo (up to a
- * share of the card); what still does not fit is cropped, on the side `LogoAlign` says.
+ * small). `height` makes the image as tall as the (still square) box; a wide logo is cropped, both sides when
+ * centered, else on the side away from `LogoAlign`. The window switcher draws it the same way.
  */
 export type LogoFit = 'contain' | 'height';
 export const ALL_LOGO_FITS: readonly LogoFit[] = ['contain', 'height'];
