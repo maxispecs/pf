@@ -1,0 +1,26 @@
+{
+  "summary": "An agent skill: @pf-skills/<name>, a SKILL.md (and optional helper scripts) installed with pf skill install, published to cellars",
+  "dir": "skill-{{name}}",
+  "params": {
+    "name": {
+      "prompt": "Skill name",
+      "help": "the skill's name and folder once installed (pf skill <name>); lowercase letters, digits and dashes",
+      "pattern": "[a-z][a-z0-9]*(-[a-z0-9]+)*"
+    },
+    "summary": {
+      "prompt": "What it does and when to use it (one line)",
+      "default": "Do {{name}} tasks. Use when the user asks for {{name}}."
+    }
+  },
+  "rename": {
+    "_package.json": "package.json",
+    "_gitignore": ".gitignore",
+    "_npmrc": ".npmrc"
+  },
+  "next": [
+    "pf a   (ask the agent to write the skill: it follows AGENTS.md and the skill skill)",
+    "pnpm test",
+    "pf skill install {{name}}   (after publishing, on a machine that should have it)",
+    "pf ps  (publish @pf-skills/{{name}} to cellars; asks first)"
+  ]
+}

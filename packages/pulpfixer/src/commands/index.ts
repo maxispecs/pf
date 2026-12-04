@@ -13,6 +13,8 @@ import { initCommand } from './init.js';
 import { installCommand } from './install.js';
 import { setupCommand } from './setup.js';
 import { shortcutsCommand } from './shortcutlist.js';
+import { shortcutCommand } from './shortcut.js';
+import { actionCommand } from './action.js';
 import { SHORTCUTS, shortcutCommands } from './shortcuts.js';
 import { skillCommand } from './skill.js';
 import { TASK_COMMANDS } from './tasks.js';
@@ -27,6 +29,8 @@ import { pluginCommand } from './plugin.js';
 import { profileCommand } from './profile.js';
 import { publishCommand } from './publish.js';
 import { repoCommand } from './repo.js';
+import { newCommand } from './new.js';
+import { sdkCommand } from './sdk.js';
 import { templateCommand } from './template.js';
 import { pluginCommands } from '../plugins/index.js';
 
@@ -47,10 +51,13 @@ export function allCommands(): Command[] {
     versionsCommand,
     toolsCommand,
     actionsCommand,
+    actionCommand,
     skillCommand,
     initCommand,
     repoCommand,
     templateCommand,
+    newCommand,
+    sdkCommand,
     profileCommand,
     doctorCommand,
     setupCommand,
@@ -58,6 +65,7 @@ export function allCommands(): Command[] {
     pluginCommand,
     ...cycleCommands,
     shortcutsCommand,
+    shortcutCommand,
     ...SHORTCUTS.flatMap((sc) => shortcutCommands(sc, findCommand)),
     updateCommand,
     uninstallCommand,

@@ -6,7 +6,7 @@ import { loadRepoConfig } from '@pulpfixer/kit/config';
 import { setupTone, setupToneExtension, setupToneLogo, type ToneDeps } from '../src/commands/tone.js';
 import { json, mkRepo } from './helpers.js';
 
-const status = (over: Partial<ReturnType<ToneDeps['status']>> = {}) => ({ cursor: true, cli: true, installed: null, unknown: false, ...over });
+const status = (over: Partial<ReturnType<ToneDeps['status']>> = {}): ReturnType<ToneDeps['status']> => ({ cursor: true, cli: true, installed: null, legacy: null, unknown: false, ...over });
 
 function deps(over: Partial<ToneDeps> = {}): ToneDeps & { installed: number; asked: string[] } {
   const d = {
@@ -88,7 +88,21 @@ test('the extension is offered when Cursor lacks it, and installed on yes', asyn
   assert.equal(await setupToneExtension(false, done, d), 0);
   assert.equal(d.installed, 1);
   assert.equal(d.asked.length, 1);
-  assert.match(done[0]!, /Background Tone installed in Cursor/);
+  assert.match(done[0]!, /pulpfixer installed in Cursor/);
+});
+
+test('the old Background Tone extension alone is offered the switch to the pulpfixer extension', async () => {
+  const d = deps({ status: () => status({ legacy: 'local.bg-tone' }) });
+  const done: string[] = [];
+  assert.equal(await setupToneExtension(false, done, d), 0);
+  assert.equal(d.installed, 1);
+  assert.match(d.asked[0]!, /Replace Background Tone with the pulpfixer extension/);
+
+  const quiet = deps({ interactive: () => false, status: () => status({ legacy: 'local.bg-tone' }) });
+  const d2: string[] = [];
+  await setupToneExtension(false, d2, quiet);
+  assert.equal(quiet.installed, 0);
+  assert.match(d2[0]!, /old Background Tone extension \(local\.bg-tone\)/);
 });
 
 test('without a terminal, or on a dry run, the extension is only mentioned', async () => {
@@ -96,7 +110,7 @@ test('without a terminal, or on a dry run, the extension is only mentioned', asy
   const done: string[] = [];
   await setupToneExtension(false, done, quiet);
   assert.equal(quiet.installed, 0);
-  assert.match(done[0]!, /run .*pf sys apply suite.* to install it/);
+  assert.match(done[0]!, /run .*pf suite enable cursor.* to install it/);
 
   const dry = deps();
   const d2: string[] = [];
@@ -125,7 +139,7 @@ test('an installed extension is reported with its version and never reinstalled'
   await setupToneExtension(false, done, d);
   assert.equal(d.installed, 0);
   assert.equal(d.asked.length, 0);
-  assert.match(done[0]!, /Background Tone v1\.0 is installed in Cursor/);
+  assert.match(done[0]!, /pulpfixer v1\.0 is installed in Cursor/);
 });
 
 test('no Cursor, no launcher, or an unreadable list: nothing to do', async () => {

@@ -1,0 +1,111 @@
+---
+title: Likey (Chrome extension)
+---
+
+# Likey
+
+Likey (`@pulpfixer/ext-chrome-likey`) is a Chrome extension (Manifest V3) that saves things from the web and lists them for you, newest first. It saves either **a whole page** (a product, an article, a service) or **a selection** of text together with where it came from. It is separate from the [Chrome plugin](/plugins/chrome), which drives Chrome from outside; Likey runs inside Chrome. Chrome extensions in this repo are named `ext-chrome-<name>`.
+
+It has no runtime dependencies and keeps everything in your Chrome profile (IndexedDB). Nothing is sent anywhere.
+
+## Install
+
+Likey is an **optional** feature of the [pulpfixer suite](/plugins/system): it is not installed by default, and a bare `pf suite enable` (the install one-liner) leaves it alone.
+
+```bash
+pf suite enable likey               # fetch the latest build into ~/.pf/chrome/likey/extension (asks first)
+pf suite                            # shows it: off, partial (staged, not loaded yet) or on (loaded in Chrome)
+```
+
+pf cannot install an extension into Chrome for you, so one step is yours: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick `~/.pf/chrome/likey/extension`. In a terminal on a Mac, `pf suite enable likey` offers to open that page and the folder. After that `pf update` keeps the folder current; press the reload arrow on the Likey card to use a new version. Any Chromium browser (Chrome, Brave, Edge) can load it.
+
+From a checkout, build it and load the build folder directly:
+
+```bash
+pnpm build                                  # or: node packages/ext-chrome-likey/scripts/build.mjs
+```
+
+then **Load unpacked** on `packages/ext-chrome-likey/dist/extension` (or stage it the way pf does: `PF_LIKEY_SOURCE=packages/ext-chrome-likey/dist/extension pf suite enable likey`).
+
+## Saving
+
+| How | What it saves |
+|-----|---------------|
+| Click the toolbar button | The selected text if there is some (as below), else the page: title, address, site, icon, description, image, author, date, price, and what a preset adds |
+| Right-click the page, **Likey: save page**, or `Alt+Shift+L` | The same |
+| Select text, right-click, **Likey: save selection**, or `Alt+Shift+K` | The selected text, the heading it sits under, the address, and a link that reopens the page with that passage highlighted |
+| Right-click the toolbar icon, **Open saved**, or `Alt+Shift+O` | Opens the saved page |
+
+The shortcuts can be changed at `chrome://extensions/shortcuts`. A badge on the toolbar icon says what happened (a tick, or `!` with the reason as its tooltip). Saving the same page again updates the item (new facts and time, your note kept) instead of adding another; each different selection is its own item. Only `http` and `https` pages can be saved.
+
+## The saved page
+
+The saved page lists everything by date and time, most recent first, grouped under *Today*, *Yesterday* and the day. Each row shows the time, whether it is a page or a selection, the title, the site, the quoted text (with its heading) for a selection, the price and the preset's facts as small chips, and your note. Per item: open it (a selection opens at its passage), **Copy**, **Add note**, **Delete** (with **Undo** for a few seconds). The search box matches every word against the title, site, address, note, selected text, description and preset facts, and the kind filter shows pages or selections only. The list loads in pages as you scroll and updates when you save something elsewhere.
+
+**Export** writes a JSON file (`likey-YYYY-MM-DD.json`, `{ "app": "likey", "schema": 1, "items": [...] }`); **Import** adds the items whose id is not there yet and counts the ones it skips. That file is the interchange format; **Also save to pf** (below) is the live bridge.
+
+## One place for every browser profile: Also save to pf
+
+Each browser profile has its own copy of what Likey saved (an extension's storage is per profile). To have **one common place**, turn on **Likey > Settings > Also save to pf** in each profile (**Settings** on the saved page, or **Settings** in the right-click menu of the toolbar icon). Everything you save, annotate or delete is then also written to pf's state folder, `~/.pf/likey/items/`, one JSON file per saved thing, the same for every profile and every Chromium browser on the machine.
+
+An extension cannot write outside the browser, so this uses Chrome's **native messaging**: `pf suite enable likey` (and `pf update`) register a small helper, `com.pulpfixer.likey`, in each browser's `NativeMessagingHosts` folder. Chrome starts it only when Likey asks, it writes into the state folder only, and only Likey's own extension id is allowed to start it. That id is the same in every profile because the manifest carries a `key`. Turning the option on asks Chrome once for the optional `nativeMessaging` permission, checks the helper answers, then **syncs**: items pf lacks are added, items other profiles saved arrive in this one.
+
+- **Same thing, one file.** The file is named by a hash of the kind, address and, for a selection, its text, so two profiles saving the same page write the same file (the newest facts win, an existing note is kept).
+- **Delete** removes pf's copy and leaves a small note that stops another profile's sync bringing it back; that other profile keeps its own local copy until you delete it there too. **Undo** or a later save restores it.
+- **Open the saved page** (or press **Sync now**) to catch up: it pulls what other profiles saved. A failure never stops the local save and shows on the settings page.
+- A profile that loaded Likey **before** the manifest had a key has a different extension id and its own storage. Export there, remove the old card, **Load unpacked** again and Import.
+
+```bash
+pf likey                    # what Likey saved, newest first
+pf likey --json --limit 20  # for scripts
+pf likey --kind selection
+pf likey path               # the folder the files are in
+```
+
+Windows is not covered yet (the helper registration needs the registry); macOS and Linux are.
+
+## Presets
+
+Beyond the page's own metadata (canonical address, Open Graph, schema.org JSON-LD) Likey tries **presets**: a preset recognizes a kind of page or one site by its structure and reads more from it. The first preset that matches wins, its id is stored on the item (`preset`) and what it found is stored as `extra`.
+
+The extension ships two:
+
+| Preset | Recognizes | Adds |
+|--------|-----------|------|
+| `product` | schema.org `Product` or Open Graph `product` | brand, sku, availability, rating, number of reviews |
+| `article` | schema.org article types, Open Graph `article`, or an `<article>` with three or more paragraphs | section, publisher, keywords, reading time |
+
+A new preset ships with a new version of the extension. It is one file in `packages/ext-chrome-likey/src/extract/presets/` and one line in `presets/index.ts`:
+
+```ts
+import type { Preset } from './types.ts';
+
+export const shopPreset: Preset = {
+  id: 'shop-example',
+  label: 'shop.example',
+  matches: (view) => view.url.hostname === 'shop.example' && view.has('.product-page'),
+  extract: (view) => ({
+    page: { price: { amount: view.text('.price .now') ?? '', currency: 'EUR' } },
+    extra: { shelf: view.attr('.product-page', 'data-shelf') ?? '' },
+  }),
+};
+```
+
+Put a site preset before the structural ones in `PRESETS`. A preset reads only through a `PageView` (`meta`, `link`, `jsonLd`, `text`, `texts`, `attr`, `has`): it never gets the HTML or a form field's value, can be tested with a plain object, and a preset that throws is skipped so the save still happens. Presets are code inside the extension; nothing is downloaded at run time.
+
+## Privacy and permissions
+
+- Permissions: `activeTab`, `scripting`, `contextMenus`, `storage` and `unlimitedStorage`, plus the optional `nativeMessaging`, which Chrome asks for only when you turn on Also save to pf. No host permissions and no always-on content script: the reader is injected into a tab only when you save, and only that tab.
+- The reader returns the facts above. It never returns the page's HTML, form values or cookies, and a selection inside an input field or an editable area is refused.
+- Every address Likey stores or makes clickable passes one check (`http` or `https`), so an imported file cannot add a `javascript:` link, and saved text is shown with `textContent`, never as markup.
+- The saved page loads a site's icon from that site; delete an item to forget it.
+
+## Development
+
+```bash
+pnpm --filter @pulpfixer/ext-chrome-likey typecheck
+node packages/ext-chrome-likey/scripts/build.mjs --watch    # rebuild on change
+pnpm test                                                   # includes the extension's tests
+```
+
+Tests run in Node: the extractors, presets, the store (an in-memory twin of the IndexedDB store with the same ordering and paging), dedupe, import and export, and the day grouping. `src/saved.ts`, `src/background.ts` and `src/content.ts` are thin and use the Chrome API, so check them in the browser.

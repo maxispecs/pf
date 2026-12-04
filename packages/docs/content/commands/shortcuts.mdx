@@ -6,7 +6,7 @@ title: Shortcuts
 
 A shortcut is a short name for a full command. Extra arguments pass through to the target, so `pf ds --dry-run` is `pf deploy staging --dry-run`. That includes a commit message for the deploy shortcuts: `pf d "fix login"`.
 
-`pf s` (or `pf shortcuts`) lists them in the terminal, grouped by what they are for (Agent, Develop, Docs & deploy, ...). Add a word to filter: `pf s deploy`. The menu and `pf list` do not repeat the list.
+`pf s` (or `pf shortcuts`) lists them in the terminal, one compact line each (the short name, the full command, the description), grouped by what they are for (Agent, Develop, Docs & deploy, ...). In a terminal the list is interactive: ↑/↓ move, type to filter, Enter runs the shortcut, Esc exits. Without a terminal, or with `--list`, it prints the plain list. Add a word to filter: `pf s deploy`. The menu and `pf list` do not repeat the list.
 
 | Shortcut | Same as | Notes |
 |----------|---------|-------|
@@ -20,7 +20,7 @@ A shortcut is a short name for a full command. Extra arguments pass through to t
 | `pf i` | `pf install` | The repo's install target (`install:local` first), else dependencies |
 | `pf il`, `pf install-local` | `pf install local` | Runs the repo's `install:local` |
 | `pf gp` | `pf git push` | Push to the primary remote, then the backup remotes set up on this machine |
-| `pf g` | `pf repo commit` | Commit everything with a message written from the last Cursor chat; asks first |
+| `pf g` | `pf repo commit` | Commit everything with a message the agent writes from what the changes do; asks first |
 | `pf s` | `pf shortcuts` | List the shortcuts, grouped |
 | `pf rp` | `pf repo` | Hook pf's tools into this repo |
 | `pf u` | `pf update` | Update pf, plugins, suite extensions and skills |
@@ -29,7 +29,11 @@ A shortcut is a short name for a full command. Extra arguments pass through to t
 | `pf t` | `pf troubleshoot` | Troubleshoot with the agent and AWS |
 | `pf up` | `pf s3` | Upload to the exchange bucket |
 
-## Adding one
+## Your own
+
+`pf shortcut add <name> <command...>` makes one of your own (saved in `~/.pf/config.json`, or the repo's `pulpfixer.json` with `--repo`), and a scratch action can list short names too. They show in `pf s` with their origin. See [Scratch actions](/commands/scratch-actions#your-own-shortcuts). An unknown command offers to create one.
+
+## Adding a built-in one
 
 A shortcut is one entry in `SHORTCUTS` in `packages/pulpfixer/src/commands/shortcuts.ts`:
 
@@ -37,6 +41,6 @@ A shortcut is one entry in `SHORTCUTS` in `packages/pulpfixer/src/commands/short
 { names: ['docs'], target: ['doc'], summary: 'Run the docs site locally (pf doc)', group: 'Docs & deploy' },
 ```
 
-`group` is one of the command groups; `pf s` shows the shortcut under it.
+`group` is one of the command groups; `pf s` shows the shortcut under it (shortcuts you configure bring their own groups, `Yours` and `Scratch actions`).
 
 `names` can hold several short names for the same target, and `target` can have fixed arguments, such as `['deploy', 'staging']`. Add a test in `packages/pulpfixer/tests/shortcuts.test.ts`.

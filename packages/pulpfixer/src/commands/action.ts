@@ -1,0 +1,375 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { SHORT_NAME } from '@pulpfixer/kit/config';
+import type { Context } from '@pulpfixer/kit/context';
+import {
+  actionLabel,
+  actionsDir,
+  findScratchAction,
+  scanScratchActions,
+  writeActionManifest,
+  type ActionManifest,
+  type ActionScope,
+  type Contained,
+  type ScratchAction,
+} from '@pulpfixer/kit/scratch-actions';
+import { ensureLocalIgnored } from '@pulpfixer/kit/local-state';
+import { shortHome } from '@pulpfixer/kit/suite-settings';
+import type { Command } from '@pulpfixer/kit/types';
+import { err, out } from '@pulpfixer/kit/ui/palette';
+import { pick } from '@pulpfixer/kit/ui/picker';
+import { ask, confirm } from '@pulpfixer/kit/ui/prompt';
+import { badgeLabel, h2, termLine } from '@pulpfixer/kit/ui/text';
+import { interactive, takeFlag, takeOption } from '@pulpfixer/kit/util';
+import { runScratchAction } from '../scratch.js';
+import { SHORTCUTS } from './shortcuts.js';
+import { shortcutNameProblem } from './shortcut.js';
+
+/**
+ * `pf action`: scratch actions, small custom actions of your own.
+ *
+ *   pf action [list] [--json]
+ *   pf action new <name> [--script | --pipes | --queries | --bundle] [--repo | --global] [--summary <text>] [--dry-run]
+ *   pf action run <name> [args]            (the same as pf <name> [args])
+ *   pf action shortcut <name> <short...> [--remove]
+ *   pf action rm <name> [--yes] [--dry-run]
+ *
+ * An action is a folder: `<repo>/.pf/actions/<name>/` (this repo, on this machine) or `~/.pf/actions/<name>/`
+ * (everywhere), holding an `action.json`. A script action runs a command line in its folder; a bundle action
+ * holds pipes and/or queries in a module that pf imports after you trusted the folder. `pf actions` lists them
+ * next to the repo's own actions, and the `pf` menu shows them as `scratch`.
+ */
+
+const USAGE = `Usage:
+  pf action [list] [--json]                     your scratch actions (this repo's, then the global ones)
+  pf action new <name> [--script|--pipes|--queries|--bundle] [--repo|--global] [--summary <text>] [--dry-run]
+                                                a new action: a script (default), pipes, queries or both
+  pf action run <name> [args]                   same as pf <name> [args]
+  pf action shortcut <name> <short...> [--remove]   short names that run it
+  pf action rm <name> [--yes] [--dry-run]       delete an action folder`;
+
+const fail = (msg: string, code = 1): number => {
+  process.stderr.write(`${badgeLabel('error', err())} ${msg}\n`);
+  return code;
+};
+
+/** Words of a pf command line that an action may not take: every command and shortcut name. */
+async function builtinTaken(name: string): Promise<boolean> {
+  const { allCommands } = await import('./index.js');
+  return allCommands().some((c) => c.name === name) || SHORTCUTS.some((s) => s.names.includes(name)) || ['list', 'ask', 'menu', 'help', 'version', 'cycle', 'c'].includes(name);
+}
+
+export async function actionNameProblem(ctx: Context, name: string): Promise<string | null> {
+  if (!SHORT_NAME.test(name)) return `"${name}" is not a usable name (lowercase letters, digits and dashes, starting with a letter)`;
+  if (await builtinTaken(name)) return `"${name}" is a built-in command or shortcut`;
+  if (ctx.config.commands[name]) return `"${name}" is a command of this repo (pulpfixer.json)`;
+  return null;
+}
+
+type Kind = 'script' | 'pipes' | 'queries' | 'bundle';
+
+const SCRIPT = (name: string, summary: string): string => `#!/usr/bin/env bash
+# pf ${name}: ${summary}
+# Runs in this folder. pf sets PF_CWD (where you ran it), PF_REPO_ROOT (when in a repo) and PF_ACTION_DIR.
+# Arguments after the name come through as $1, $2, ...; --dry-run / -n are pf's and only print this command.
+set -euo pipefail
+
+echo "hello from ${name} (run from $PF_CWD)"
+`;
+
+const PIPES = (name: string, summary: string): string => `// pf ${name}: ${summary}
+// A bundle exports a function: pf hands it its own APIs (io, db, csv, pdf), because a folder under ~/.pf
+// has no node_modules. It returns a Plugin. Everything here is plain JavaScript; nothing is compiled.
+export default ({ io }) =>
+  io.definePipes({
+    name: '${name}',
+    summary: ${JSON.stringify(summary)},
+    pipes: {
+      sample: {
+        summary: 'Print two sample rows (replace with your own input and output)',
+        inputs: { rows: io.memorySource([{ id: 1, name: 'one' }, { id: 2, name: 'two' }]) },
+        outputs: { out: io.stdoutSink('table') },
+      },
+    },
+  });
+`;
+
+const QUERIES = (name: string, summary: string): string => `// pf ${name}: ${summary}
+// A bundle exports a function: pf hands it its own APIs (io, db, csv, pdf). It returns a Plugin.
+// The connection is one you made with \`pf db add\`; no host or password belongs in this file.
+export default ({ db }) =>
+  db.defineQueries({
+    name: '${name}',
+    summary: ${JSON.stringify(summary)},
+    connection: 'main',
+    queries: {
+      ping: {
+        summary: 'Check the connection: the database server time',
+        run: (d) => d.all(db.sql\`SELECT CURRENT_TIMESTAMP AS now\`),
+      },
+    },
+  });
+`;
+
+const BOTH = (name: string, summary: string): string => `// pf ${name}: ${summary}
+// A bundle exports a function: pf hands it its own APIs (io, db, csv, pdf). It returns a Plugin.
+// Here one plugin holds a set of pipes and a set of queries: pf ${name} pipes sample, pf ${name} queries ping.
+export default ({ io, db }) => {
+  const pipes = io.definePipes({
+    name: 'pipes',
+    summary: 'Pipes of ${name}',
+    pipes: {
+      sample: {
+        summary: 'Print two sample rows (replace with your own input and output)',
+        inputs: { rows: io.memorySource([{ id: 1, name: 'one' }, { id: 2, name: 'two' }]) },
+        outputs: { out: io.stdoutSink('table') },
+      },
+    },
+  });
+  const queries = db.defineQueries({
+    name: 'queries',
+    summary: 'Queries of ${name}',
+    connection: 'main',
+    queries: {
+      ping: {
+        summary: 'Check the connection: the database server time',
+        run: (d) => d.all(db.sql\`SELECT CURRENT_TIMESTAMP AS now\`),
+      },
+    },
+  });
+  return {
+    name: ${JSON.stringify(name)},
+    summary: ${JSON.stringify(summary)},
+    commands: [...pipes.commands, ...queries.commands],
+    own: (ctx) => [...(pipes.own?.(ctx) ?? []), ...(queries.own?.(ctx) ?? [])],
+  };
+};
+`;
+
+/** The files of a new action: its manifest and the starter code. Pure. */
+export function scaffoldFiles(name: string, summary: string, kind: Kind): { manifest: ActionManifest; files: Record<string, { text: string; exec?: boolean }> } {
+  if (kind === 'script') {
+    return {
+      manifest: { schema: 1, summary, shortcuts: [], run: './run.sh', contains: [] },
+      files: { 'run.sh': { text: SCRIPT(name, summary), exec: true } },
+    };
+  }
+  const contains: Contained[] = kind === 'pipes' ? ['pipes'] : kind === 'queries' ? ['queries'] : ['pipes', 'queries'];
+  const text = kind === 'pipes' ? PIPES(name, summary) : kind === 'queries' ? QUERIES(name, summary) : BOTH(name, summary);
+  return { manifest: { schema: 1, summary, shortcuts: [], package: { entry: 'index.mjs' }, contains }, files: { 'index.mjs': { text } } };
+}
+
+/** `pf action new`. Returns an exit code; `created` is set when something was written. */
+export async function newAction(ctx: Context, args: string[]): Promise<number> {
+  const c = err();
+  const rest = [...args];
+  const dryRun = takeFlag(rest, '--dry-run', '-n');
+  const wantRepo = takeFlag(rest, '--repo');
+  const wantGlobal = takeFlag(rest, '--global');
+  const kinds: Kind[] = [];
+  for (const [flag, k] of [['--script', 'script'], ['--pipes', 'pipes'], ['--queries', 'queries'], ['--bundle', 'bundle']] as const) if (takeFlag(rest, flag)) kinds.push(k);
+  let summary = takeOption(rest, '--summary');
+  let name = rest[0] !== undefined && !rest[0].startsWith('-') ? rest.shift() : undefined;
+  if (rest.length) return fail(`unexpected ${rest.join(' ')}\n${USAGE}`, 2);
+  if (wantRepo && wantGlobal) return fail('give --repo or --global, not both', 2);
+  if (kinds.length > 1) return fail(`give one of --script, --pipes, --queries, --bundle (got ${kinds.map((k) => `--${k}`).join(' ')})`, 2);
+  if (wantRepo && !ctx.repo) return fail('--repo needs a repo. Run it inside a project directory.', 2);
+  const tty = interactive() && Boolean(process.stderr.isTTY);
+
+  if (name === undefined) {
+    if (!tty) return fail(`name the action: pf action new <name>\n${USAGE}`, 2);
+    const asked = await ask('Action name', { validate: (v) => (!v ? 'a name is required' : SHORT_NAME.test(v) ? null : 'lowercase letters, digits and dashes, starting with a letter') });
+    if (asked === null) return (process.stderr.write(c.dim('cancelled, nothing was written\n')), 130);
+    name = asked;
+  }
+  const bad = await actionNameProblem(ctx, name);
+  if (bad) return fail(bad, 2);
+  const taken = findScratchAction(name, ctx.repo?.root);
+  if (taken) return fail(`${name} already exists (${actionLabel(taken)}, ${shortHome(taken.dir)})`);
+
+  let kind: Kind | null = kinds[0] ?? null;
+  if (!kind) {
+    kind = 'script';
+    if (tty) {
+      kind = await pick<Kind>(
+        'What does it do?',
+        [
+          { value: 'script', label: 'A script', hint: 'runs a command line or file in its folder' },
+          { value: 'pipes', label: 'Pipes', hint: 'scripted IO, like a database to CSV' },
+          { value: 'queries', label: 'Queries', hint: 'named SQL queries on one connection' },
+          { value: 'bundle', label: 'Pipes and queries', hint: 'both in one action' },
+        ],
+        { search: false },
+      );
+      if (!kind) return (process.stderr.write(c.dim('cancelled, nothing was written\n')), 130);
+    }
+  }
+
+  let scope: ActionScope = wantRepo ? 'repo' : 'global';
+  if (!wantRepo && !wantGlobal && ctx.repo && tty) {
+    const chosen = await pick<ActionScope>(
+      'Where does it live?',
+      [
+        { value: 'global', label: 'Everywhere', hint: '~/.pf/actions: any repo on this machine' },
+        { value: 'repo', label: `This repo (${ctx.repo.name})`, hint: '.pf/actions: only here, never committed' },
+      ],
+      { search: false },
+    );
+    if (!chosen) return (process.stderr.write(c.dim('cancelled, nothing was written\n')), 130);
+    scope = chosen;
+  }
+
+  if (summary === undefined && tty) {
+    const asked = await ask('Summary (one line)', { initial: `Scratch action ${name}` });
+    if (asked === null) return (process.stderr.write(c.dim('cancelled, nothing was written\n')), 130);
+    summary = asked;
+  }
+  summary = (summary ?? '').trim() || `Scratch action ${name}`;
+
+  const base = actionsDir(scope, ctx.repo?.root)!;
+  const dir = path.join(base, name);
+  if (fs.existsSync(dir)) return fail(`${shortHome(dir)} already exists. Nothing was written.`);
+  const { manifest, files } = scaffoldFiles(name, summary, kind);
+  const shown = scope === 'global' ? shortHome(dir) : path.relative(ctx.cwd, dir) || dir;
+  process.stderr.write(`${h2(`${dryRun ? 'Would create' : 'Creating'} ${shown}`, c)}\n`);
+  for (const f of ['action.json', ...Object.keys(files)]) process.stderr.write(`  ${c.dim(f)}\n`);
+  if (dryRun) {
+    process.stderr.write(c.dim('\ndry run: nothing was written\n'));
+    return 0;
+  }
+  try {
+    if (scope === 'repo') {
+      // The folder holds machine-local things: keep it out of git before anything is written.
+      const ignored = ensureLocalIgnored(ctx.repo!.root);
+      if (!ignored.ok) return fail(ignored.error);
+      fs.mkdirSync(path.join(ctx.repo!.root, '.pf'), { recursive: true });
+      const guard = path.join(ctx.repo!.root, '.pf', '.gitignore');
+      if (!fs.existsSync(guard)) fs.writeFileSync(guard, '*\n');
+    }
+    writeActionManifest(dir, manifest);
+    for (const [file, f] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), f.text, { mode: f.exec ? 0o755 : 0o644 });
+  } catch (e) {
+    return fail(`could not write ${shown}: ${(e as Error).message}`);
+  }
+  const entry = Object.keys(files)[0]!;
+  process.stderr.write(`\n${c.dim('Next:')}\n  ${termLine(`pf ${name}`, c)}  ${c.dim(`run it; edit ${path.join(shown, entry)}`)}\n  ${termLine(`pf action shortcut ${name} <short>`, c)}  ${c.dim('give it a short name')}\n`);
+  return 0;
+}
+
+function describe(a: ScratchAction): string {
+  return `${a.scope === 'repo' ? 'repo' : 'global'} · ${a.kind}`;
+}
+
+function list(ctx: Context, json: boolean): number {
+  const { actions, problems } = scanScratchActions(ctx.repo?.root);
+  if (json) {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          actions: actions.map((a) => ({ name: a.name, scope: a.scope, kind: a.kind, summary: a.manifest.summary, shortcuts: a.manifest.shortcuts, dir: a.dir })),
+          problems,
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+    return 0;
+  }
+  const c = out();
+  const w = (s: string) => process.stdout.write(s + '\n');
+  if (!actions.length) {
+    w(`No scratch actions yet. ${termLine('pf action new <name>', c)} makes one${ctx.repo ? '' : ' (they live in ~/.pf/actions)'}.`);
+  } else {
+    const nameW = Math.max(...actions.map((a) => a.name.length));
+    const descW = Math.max(...actions.map((a) => describe(a).length));
+    w(h2('Scratch actions', c));
+    for (const a of actions) {
+      const short = a.manifest.shortcuts.length ? c.dim(`  (${a.manifest.shortcuts.map((s) => `pf ${s}`).join(', ')})`) : '';
+      w(`  ${termLine(`pf ${a.name}`.padEnd(nameW + 3), c)}  ${c.dim(describe(a).padEnd(descW))}  ${a.manifest.summary}${short}`);
+    }
+  }
+  for (const p of problems) w(`${c.yellow('!')} ${c.dim(`${shortHome(p.dir)}: ${p.error}`)}`);
+  return 0;
+}
+
+async function shortcutSub(ctx: Context, args: string[]): Promise<number> {
+  const rest = [...args];
+  const remove = takeFlag(rest, '--remove');
+  const dryRun = takeFlag(rest, '--dry-run', '-n');
+  const [name, ...shorts] = rest;
+  if (!name || !shorts.length) return fail(`name the action and its short names: pf action shortcut <name> <short...>\n${USAGE}`, 2);
+  const a = findScratchAction(name, ctx.repo?.root);
+  if (!a || a.name !== name) return fail(`no scratch action "${name}". ${termLine('pf action', err())} lists them.`);
+  let next = [...a.manifest.shortcuts];
+  if (remove) {
+    const missing = shorts.filter((s) => !next.includes(s));
+    if (missing.length) return fail(`${name} has no shortcut ${missing.join(', ')}`);
+    next = next.filter((s) => !shorts.includes(s));
+  } else {
+    for (const s of shorts) {
+      if (next.includes(s)) continue;
+      const bad = await shortcutNameProblem(ctx, s);
+      if (bad) return fail(bad, 2);
+      next.push(s);
+    }
+  }
+  if (!dryRun) writeActionManifest(a.dir, { ...a.manifest, shortcuts: next });
+  process.stderr.write(`${dryRun ? 'would set' : 'set'} ${err().bold(name)} shortcuts: ${next.length ? next.map((s) => `pf ${s}`).join(', ') : 'none'}\n`);
+  return 0;
+}
+
+async function removeSub(ctx: Context, args: string[]): Promise<number> {
+  const rest = [...args];
+  const dryRun = takeFlag(rest, '--dry-run', '-n');
+  const yes = takeFlag(rest, '--yes', '-y');
+  const [name, ...extra] = rest;
+  if (!name || extra.length) return fail(`name one action: pf action rm <name>\n${USAGE}`, 2);
+  const a = findScratchAction(name, ctx.repo?.root);
+  if (!a || a.name !== name) return fail(`no scratch action "${name}". ${termLine('pf action', err())} lists them.`);
+  // Only ever delete a folder that sits directly under an actions folder.
+  const base = actionsDir(a.scope, ctx.repo?.root);
+  const real = base && fs.existsSync(base) ? fs.realpathSync(base) : null;
+  if (!real || path.dirname(a.dir) !== real) return fail(`${shortHome(a.dir)} is not directly under an actions folder: not deleting it`);
+  if (dryRun) {
+    process.stderr.write(`would delete ${shortHome(a.dir)} (${actionLabel(a)})\n`);
+    return 0;
+  }
+  if (!yes && !(await confirm(`Delete ${shortHome(a.dir)} (${actionLabel(a)})?`, false, { flag: '--yes' }))) {
+    process.stderr.write(err().dim('not deleted\n'));
+    return 1;
+  }
+  fs.rmSync(a.dir, { recursive: true });
+  process.stderr.write(`deleted ${shortHome(a.dir)}\n`);
+  return 0;
+}
+
+export const actionCommand: Command = {
+  name: 'action',
+  summary: 'Make and manage scratch actions: scripts, pipes and queries of your own',
+  group: 'Tools',
+  usage: 'pf action [list|new <name>|run <name>|shortcut <name> <short...>|rm <name>]',
+  async run(ctx, args) {
+    const rest = [...args];
+    const sub = rest[0] && !rest[0].startsWith('-') ? rest.shift()! : 'list';
+    if (sub === 'help' || args.includes('--help') || args.includes('-h')) return (process.stdout.write(USAGE + '\n'), 0);
+    switch (sub) {
+      case 'list':
+        return list(ctx, takeFlag(rest, '--json'));
+      case 'new':
+        return newAction(ctx, rest);
+      case 'shortcut':
+        return shortcutSub(ctx, rest);
+      case 'rm':
+      case 'remove':
+        return removeSub(ctx, rest);
+      case 'run': {
+        const [name, ...more] = rest;
+        const a = name ? findScratchAction(name, ctx.repo?.root) : undefined;
+        if (!name || !a) return fail(`${name ? `no scratch action "${name}"` : 'name the action'}: pf action run <name> [args]. ${termLine('pf action', err())} lists them.`, 2);
+        return runScratchAction(ctx, a, more);
+      }
+      default:
+        return fail(`unknown argument "${sub}"\n${USAGE}`, 2);
+    }
+  },
+};

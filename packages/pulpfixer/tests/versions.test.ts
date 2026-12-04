@@ -35,7 +35,11 @@ test('bundled packages report the versions they ship with', () => {
   assert.match(bundledPackageVersion('@pulpfixer/kit', '@pulpfixer/kit/version'), /^\d+\.\d+/);
   assert.equal(bundledPackageVersion('@pulpfixer/kit', 'node:fs'), '');
   const rows = bundledSection().rows.map((r) => r.name);
-  assert.deepEqual(rows, ['@pulpfixer/kit', '@pulpfixer/plugin-aws', '@pulpfixer/plugin-yubikey', '@pulpfixer/plugin-system', '@pulpfixer/plugin-db', '@pulpfixer/plugin-io', '@pulpfixer/plugin-csv', '@pulpfixer/plugin-pdf']);
+  assert.deepEqual(rows, ['@pulpfixer/kit', '@pulpfixer/plugin-aws', '@pulpfixer/plugin-cri', '@pulpfixer/plugin-yubikey', '@pulpfixer/plugin-system', '@pulpfixer/plugin-chrome', '@pulpfixer/plugin-db', '@pulpfixer/plugin-io', '@pulpfixer/plugin-csv', '@pulpfixer/plugin-json', '@pulpfixer/plugin-pdf', '@pulpfixer/plugin-excel', '@pulpfixer/skill-version', '@pulpfixer/skill-repo']);
+  const skills = bundledSection().rows.filter((r) => r.name.includes('skill-'));
+  assert.ok(skills.every((r) => /^\d+\.\d+/.test(r.version) && r.state === 'ok'));
+  assert.match(skills.map((r) => r.note).join(' '), /skills: version/);
+  assert.match(skills.map((r) => r.note).join(' '), /deploy-setup, pf-repo, pnpm/);
 });
 
 test('a legacy pf on PATH is flagged and a shadowed one is a warning', () => {
@@ -94,7 +98,7 @@ test('suite extensions: current, outdated, missing and no app', () => {
   assert.deepEqual([ext(current).version, ext(current).state], ['2.0.0', 'ok']);
   const missing = sys({ extensions: [{ package: '@pulpfixer/ext-bg-tone', version: '2.0.0', id: 'local.bg-tone', installed: null }] });
   assert.equal(ext(missing).state, 'warn');
-  assert.match(ext(missing).note, /pf sys apply suite/);
+  assert.match(ext(missing).note, /pf suite enable cursor/);
   const noApp = sys({ app: { label: 'Cursor', found: false, readable: false } });
   assert.deepEqual([ext(noApp).version, ext(noApp).state], ['2.0.0', 'ok']);
   assert.match(ext(noApp).note, /Cursor not found/);

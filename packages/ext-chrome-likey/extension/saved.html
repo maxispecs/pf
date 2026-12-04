@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Likey: saved</title>
+    <link rel="icon" href="icons/icon-32.png" />
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="saved.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="brand">
+        <img src="icons/icon-32.png" alt="" width="24" height="24" />
+        <h1>Saved</h1>
+        <span id="count" class="muted"></span>
+      </div>
+      <div class="tools">
+        <input id="query" type="search" placeholder="Search title, site, note, text" autocomplete="off" aria-label="Search saved items" />
+        <select id="kind" aria-label="Kind">
+          <option value="all">All</option>
+          <option value="page">Pages</option>
+          <option value="selection">Selections</option>
+        </select>
+        <button id="export" type="button" class="secondary">Export</button>
+        <button id="import" type="button" class="secondary">Import</button>
+        <input id="import-file" type="file" accept="application/json,.json" hidden />
+        <button id="settings" type="button" class="secondary">Settings</button>
+      </div>
+    </header>
+
+    <main>
+      <div id="list"></div>
+      <p id="empty" class="muted" hidden></p>
+      <div id="more-row"><button id="more" type="button" class="secondary" hidden>Load more</button></div>
+      <div id="sentinel" aria-hidden="true"></div>
+    </main>
+
+    <div id="toast" role="status" aria-live="polite" hidden>
+      <span id="toast-text"></span>
+      <button id="toast-action" type="button" class="link" hidden></button>
+    </div>
+    <script src="saved.js"></script>
+  </body>
+</html>

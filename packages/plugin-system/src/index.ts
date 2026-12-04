@@ -1,8 +1,24 @@
 import type { Entry } from '@pulpfixer/kit/types';
 import type { Plugin } from '@pulpfixer/kit/plugin';
+import { likeyCommand } from './commands/likey.js';
+import { serviceCommand } from './commands/service.js';
+import { suiteCommand } from './commands/suite.js';
+import { switcherCommand } from './commands/switcher.js';
 import { sysCommand } from './commands/sys.js';
 
-export { BG_TONE_EXTENSION, SUITE_PRESET, bgToneStatus, installSuite, updateSuiteExtensions, type BgToneStatus } from './suite.js';
+export {
+  CURSOR_FEATURE,
+  LEGACY_PF_EXTENSIONS,
+  PF_EXTENSION,
+  PF_EXTENSION_PACKAGE,
+  enableFeatures,
+  featureStatuses,
+  installSuite,
+  pfExtensionStatus,
+  updateSuiteExtensions,
+  updateSuiteFeatures,
+  type PfExtensionStatus,
+} from './suite.js';
 
 export { systemVersions, type SystemVersions } from './versions.js';
 
@@ -15,7 +31,7 @@ export { systemVersions, type SystemVersions } from './versions.js';
 export const systemPlugin: Plugin = {
   name: 'system',
   summary: 'Apply standard app configuration presets (pf sys)',
-  commands: [sysCommand],
+  commands: [sysCommand, suiteCommand, serviceCommand, switcherCommand, likeyCommand],
   entries(ctx): Entry[] {
     return [
       {
@@ -24,6 +40,27 @@ export const systemPlugin: Plugin = {
         group: 'Tools',
         detail: 'pf sys list, diff and apply',
         run: () => sysCommand.run(ctx, []),
+      },
+      {
+        name: 'suite',
+        summary: 'The pulpfixer suite: enable Cursor setup and optional Obsidian',
+        group: 'Tools',
+        detail: 'pf suite list and enable',
+        run: () => suiteCommand.run(ctx, []),
+      },
+      {
+        name: 'service',
+        summary: 'The pulpfixer background service and its modules, like the Cursor window switcher (macOS)',
+        group: 'Tools',
+        detail: 'pf service status, install, uninstall and restart',
+        run: () => serviceCommand.run(ctx, []),
+      },
+      {
+        name: 'switcher',
+        summary: 'Cursor windows with each project\'s logo and tone color; the switcher hotkey',
+        group: 'Tools',
+        detail: 'pf switcher list and config',
+        run: () => switcherCommand.run(ctx, []),
       },
     ];
   },

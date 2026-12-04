@@ -19,12 +19,12 @@ A command named like a task (`dev`, `build`, `test`, `lint`, `install` or `setup
 
 ## pf actions
 
-`pf actions` lists what this repo can do, the same things the menu offers, as **actions**: each has an id, a tooltip label, a [codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) name and a **featured** flag. Editors draw the featured ones as small icon buttons; the [Background Tone](/plugins/bg-tone#action-buttons) extension shows them on the Repo Identity card.
+`pf actions` lists what this repo can do, the same things the menu offers, as **actions**: each has an id, a tooltip label, a [codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) name and a **featured** flag. Editors draw the featured ones as small icon buttons; the [pulpfixer extension](/plugins/pulpfixer-vscode#action-buttons) shows them on the Repo Identity card.
 
 ```bash
 pf actions                      # the featured actions
 pf actions --all                # every action; * marks the featured ones
-pf actions --json               # for editors: {"schema":1,"repo":"...","actions":[...]} on stdout
+pf actions --json               # for editors: {"schema":1,"repo":"...","pf":{...},"actions":[...]} on stdout
 pf actions feature build        # make "build" a button
 pf actions feature seed --icon database
 pf actions unfeature install:local
@@ -42,11 +42,27 @@ pf actions feature build --dry-run
 | `build`, `test`, `lint` | `pf build`, ... | `package`, `beaker`, `checklist` | no |
 | `install`, `install:<to>` | `pf install [<to>]` | `desktop-download` | no |
 | `tools` | `pf tools` | `tools` | no |
-| `git:push` | `pf git push` (`pf gp`) | `repo-push` | yes (the repo needs a git remote) |
-| `repo:commit` | `pf repo commit` (`pf g`) | `git-commit` | no (any git repo; `pf actions feature repo:commit` makes it a Repo Identity button) |
+| `git:push` | `pf git push` (`pf gp`) | `repo-push` | yes with a git remote (shown while there are unpushed commits); listed but not featured in a git repo with no remote yet |
+| `repo:commit` | `pf repo commit` (`pf g`) | `git-commit` | no (any git repo; `pf actions feature repo:commit` makes it a Repo Identity button, shown while there are uncommitted files) |
+| `cycle` | `pf c` (the pulpfixer checkout only) | `sync` | no (shown while the installed pf is older than the repo's stack) |
+| `git:status` | `pf git status` | `source-control` | no (any git repo) |
+| `agent`, `troubleshoot` | `pf agent`, `pf troubleshoot` (`pf a`, `pf t`) | `sparkle`, `bug` | no |
+| `repo`, `ver`, `versions`, `doctor`, `update` | `pf repo`, `pf ver`, `pf versions`, `pf doctor`, `pf update` | `repo`, `tag`, `versions`, `pulse`, `cloud-download` | no |
 | a custom command | `pf <name>` | `terminal` | only with `"featured": true` |
+| `<name>:<pipe>` | `pf <name> <pipe>`, in a pipe package checkout | `play` | no |
+| `<name>:<pipe>:dry-run` | `pf <name> <pipe> --dry-run` | `beaker` | no |
+| `<name>:<query>` | `pf <name> <query>`, in a query package checkout | `play` | no |
+| `<name>:<query>:dry-run` | `pf <name> <query> --dry-run`, for a query that writes | `beaker` | no |
+
+The last few rows (`git:status`, `agent`, `troubleshoot`, `repo`, `ver`, `versions`, `doctor`, `update`, and `git:push` before a remote exists) are pf's own commands. They are listed in any repo, after what the repo defines, so the Background Tone Actions tab can offer them as buttons; none is featured until you ask. A repo action or custom command with the same id replaces them.
+
+Your [scratch actions](/commands/scratch-actions) are listed too (`scratch:<name>`, icon `terminal` for a script, `package` for a bundle, from the action's manifest). Every action has an `origin` in `--json` and a mark in the table: `repo` (what the repo defines, and its own pipes and queries), `scratch` or `pf` (pf's own commands); scratch ones also carry a `kind` (`script`, `pipes`, `queries`, `pipes+queries`). The fields are additive, `schema` stays 1.
+
+A pipe package checkout (`@pulpfixer/pipe-<name>`) and a query package checkout (`@pulpfixer/query-<name>`) add one action per pipe or query, from the package itself, plus a dry-run action for every pipe and for every query that writes. They are listed, not featured; `pf actions feature <name>:<pipe>` makes one a button. pf loads that checkout's build (asking the first time, or after `pf repo`) and uses it instead of an installed copy. See [Writing a pipe package](/plugins/writing-a-pipe-package#running-pf-in-the-package-repo).
 
 Only what the repo really has is listed, so a repo without a staging target has no deploy button. Production deploy and publish still ask before they run, because the button just runs `pf` in a terminal. Set `featured` and `icon` in [pulpfixer.json](/concepts/pulpfixer-json#actions); `pf actions feature` and `unfeature` write the `actions` section there, keeping the rest of the file. An older pf has no `actions` command, so the card shows a hint to update it.
+
+Each action also has a **`when`** list: conditions that must all hold before an editor shows its button (the table above notes the defaults). `changes` means there are uncommitted files, `unpushed` means local commits no remote has, and `pfBehind` means the installed pf was built from an older stack version than the repo's `versions.json`. The JSON carries `when` for each action and a top-level `pf` block (`version`, and `stack`, the stack version this pf was built from; `null` for a build with no stamp). The table output ends with the same facts (`pf 7.19 (3.57)`: the pf version, then the stack it was built from, both as major.minor), and `pf versions` shows the same stack. Set `when` in [pulpfixer.json](/concepts/pulpfixer-json#actions).
 
 ## pf git
 
@@ -98,7 +114,7 @@ See [pulpfixer.json](/concepts/pulpfixer-json) for the format.
 - **config**: renames an older `pf.json` to `pulpfixer.json` (the format is the same). A `pf.json` identical to an existing `pulpfixer.json` is deleted; one that differs is left alone with a warning, since pf reads only `pulpfixer.json` then;
 - **link**: gives `pulpfixer.json` an `id` and remembers the repo in pf's state folder (below);
 - the `/pnpm` root commands: `pnpm ask` (every root script, grouped), `pnpm doc` (the docs site) and `pnpm deploy:staging`, adding the last two only where a docs site or a staging target exists;
-- `/ver` versioning: `versions.json` and `pnpm ver`;
+- `/version` versioning: `versions.json` and `pnpm ver`;
 - **background tone**: sets `bgTone.logo` in `pulpfixer.json` from an image in the repo (`logo.svg`, `assets/logo.png`, `public/icon.svg`, else the first local image in the README) when it has none, never replacing one that is set, and offers to install the Background Tone extension into Cursor when it is missing (below);
 - **local settings**: adds `.pf/` (machine-local pf settings, see [Local settings](/concepts/local-settings)) to the repo's `.gitignore`, once;
 - **deploy**: tells you what `pf d` runs, or, when the repo has none, wires one (below).
@@ -119,32 +135,32 @@ It updates every older copy of the ver CLI, prints what it did and never commits
 
 ### pf repo commit
 
-`pf repo commit` (short: `pf g`) commits everything uncommitted (staged, unstaged and untracked files) with a message written from the **last Cursor chat** of the repo, read from the transcripts Cursor keeps under `~/.cursor/projects/<repo>/agent-transcripts/`.
+`pf repo commit` (short: `pf g`) commits everything uncommitted (staged, unstaged and untracked files) with a short message the coding agent writes from **what the changes do**: it reads the diff, and the **last Cursor chat** of the repo (from the transcripts Cursor keeps under `~/.cursor/projects/<repo>/agent-transcripts/`) is added as context when there is one.
 
 ```bash
-pf g                          # write the message from the last chat, show it, ask, commit
+pf g                          # the agent describes the changes, show the message, ask, commit
 pf g --dry-run                # show the files, the message and the git commands; change nothing
-pf g -m "fix: login redirect" # use this message, skip the chat
-pf g --chat <id>              # a chat other than the newest
-pf g --no-agent               # no agent: the message comes from the chat text alone
+pf g -m "fix: login redirect" # use this message, skip the agent
+pf g --chat <id>              # context from a chat other than the newest
+pf g --no-agent               # no agent: the message comes from the chat text alone (or -m)
 pf g --agent claude           # which agent CLI writes the message (default: the one pf uses)
 pf g --yes                    # no confirmation (needed without a terminal)
 ```
 
-- **The message.** The coding agent (Cursor, Claude Code or Codex, the one `pf agent` uses) is run once in print mode, with no pf tools and no permission to edit, and gets the chat's requests, its last answer, `git status` and `git diff --stat`. It returns a short subject (72 characters at most) and an optional body. Without an agent, with `--no-agent`, or when the agent gives nothing usable, the subject is the first sentence of the chat's first request and the body is the start of its last answer. Without any chat, give `-m` (in a terminal pf asks for one).
+- **The message.** The coding agent (Cursor, Claude Code or Codex, the one `pf agent` uses) is run once in print mode, with no pf tools and no permission to edit, and gets `git status`, `git diff --stat`, an excerpt of the diff (each file's diff cut to 2500 characters and about 14000 in all, and the start of each new untracked file) and, when there is one, the chat's requests and last answer as a hint of the intent (the diff wins over an old or unrelated chat). It is told to answer with one brief line of labels (two or three words each, comma separated, lower case, under 60 characters): `version badge, service update, docs`. No `feat:` prefix, no verb phrase, no body (pf drops a prefix, a trailing period and a body if the agent adds them, and cuts an over-long list at a comma). A chat is not needed. The message is a small task, so it goes to a small model: Claude Code gets `--model haiku`; Cursor and Codex keep their default, since their model names depend on the account. `--model <name>` picks another for one run, and `quickModel` in `~/.pf/config.json` sets one per agent (`{ "quickModel": { "claude": "sonnet", "cursor": "<name>" } }`, `""` or `default` keeps the agent's default). When that model fails for a reason other than signing in or a timeout, pf asks once more with the agent's default model. When the agent fails, the warning gives its reason (its first error line, a timeout, or an empty reply), and a sign-in failure adds the command that signs in (`claude auth login`, `cursor-agent login`, `codex login`). Without an agent, with `--no-agent`, or when the agent gives nothing usable, the subject is a line of labels made from the changed files: one per new file (led by its folder, `switcher activity`; several new files in one folder are that folder), one per package or top folder that only changed (with the word its paths share, `system switcher`), then `docs`; version and lock files and tests count only when nothing else changed. When the files name nothing (a lone `src/index.ts`), the start of the chat's first request is used, else give `-m` (in a terminal pf asks for one).
 - **What it commits.** `git add -A`, then `git commit` with the subject and body as two `-m` paragraphs. Hooks run (no `--no-verify`). It lists the files first, so untracked files are never staged unseen.
 - **Asking.** In a terminal it offers commit, edit the subject, or cancel. Without a terminal it needs `--yes` (exit 2 otherwise). A clean tree is "nothing to commit" and exit 0.
-- **Never pushes.** Push afterwards with `pf gp`. The chat text, the file status and the diff summary go to the agent CLI you already run, never file contents.
+- **Never pushes.** Push afterwards with `pf gp`. The diff excerpt, the file status and the chat text go to the agent CLI you already run. Secrets and noise are never included, only named: `.env*`, keys and certificates (`*.pem`, `*.key`, `id_rsa`, ...), `.npmrc`, `credentials` / `secrets` files, lockfiles, minified files, source maps, SVGs and `dist` / `build` / `node_modules`. Binary files show no content.
 - **Chats.** Only Cursor chats are read (Claude Code and Codex sessions are not).
 
 The menu lists it as `repo commit` in a git repo (`pf actions` id `repo:commit`, icon `git-commit`). It is not featured by default; `pf actions feature repo:commit` adds it to the Repo Identity buttons.
 
 ### Background tone
 
-The Background Tone extension (`@pulpfixer/ext-bg-tone`, part of the [pulpfixer suite](/plugins/bg-tone)) tints a window and shows the repo's logo so you can tell Cursor windows apart. It keeps its settings in the `bgTone` section of `pulpfixer.json`, which is committed with the repo. `pf rp` takes care of the repo side:
+The pulpfixer extension (`@pulpfixer/ext-pulpfixer-vscode`, formerly Background Tone, part of the [pulpfixer suite](/plugins/pulpfixer-vscode)) tints a window and shows the repo's logo so you can tell Cursor windows apart. It keeps its settings in the `bgTone` section of `pulpfixer.json`, which is committed with the repo. `pf rp` takes care of the repo side:
 
 - the logo: if `bgTone.logo` is empty, `pf rp` finds the repo's image and writes it (`pf rp --dry-run` says what it would write). A logo you set yourself is never replaced, and one that points to a missing file is reported;
-- the extension: when Cursor does not have it, `pf rp` asks whether to run `pf sys apply suite` (default yes). Without a terminal it prints the command instead. When it is installed, `pf rp` reports its version and `pf update` keeps it current.
+- the extension: when Cursor does not have it, `pf rp` asks whether to run `pf suite enable cursor` (default yes). Without a terminal it prints the command instead. When it is installed, `pf rp` reports its version and `pf update` keeps it current.
 
 ### The link
 
@@ -166,12 +182,24 @@ The link is still under development. Its format and rules change between pf rele
 
 ### Deploy setup
 
-Some repos deploy through their own helper, not a script pf can read: triton's `./tl d`, arbiter's `./al d`. Those scripts have no `# usage:` headers, so pf cannot parse them. When `pf d` resolves to nothing, `pf rp` looks for helpers at the repo root (an executable script with a `"$1" = "d"` or `"deploy"` branch, ranked with the local `GWLOCAL` ones first and server-only ones such as arbiter's `a.sh` last) and offers to start the coding agent with the bundled `deploy-setup` skill. pf asks which key to write, then starts Claude (or Cursor) in print mode so it exits when it is done and pf can show the result. Print mode streams its events (`--output-format stream-json`), and pf shows each step as it happens: what the agent says (`│`), each tool it runs with its main argument (`▸ Read tl`), any tool that fails (`✗`), and a closing line with the time, turns and cost. The agent:
+Some repos deploy through their own helper, not a script pf can read: triton's `./tl d`, arbiter's `./al d`. Those scripts have no `# usage:` headers, so pf cannot parse them. When `pf d` resolves to nothing, `pf rp` looks for helpers at the repo root and offers to start the coding agent with the `deploy-setup` skill (it ships with pf in `@pulpfixer/skill-repo`).
 
-1. reads the repo's own deploy notes (`AGENTS.md`, README, docs) and the helper;
-2. picks the dev-machine command and never a server-only one;
-3. writes the key you picked (`deploy`, `deploy:staging` or `deploy:production`; no terminal means `deploy`), with `"message": true` when the command commits and takes a commit message;
-4. never runs the deploy. It exits, and pf previews `pf d`.
+**What pf offers.** Only a whole deploy that runs from this checkout. A script is a candidate when it has a deploy entry point: a `"$1" = "d"` or `"deploy"` branch (or a `case "$1"` label) on a live line, or a file name that says deploy (`deploy.sh`, `deploy-staging.sh`). The word "deploy" in the text, or in a comment, is not enough. A candidate is offered only when it is none of these:
+
+| Ruled out | Example | How pf sees it |
+|---|---|---|
+| One step of a deploy | `deploy_migrations.sh`, `deploy_clear_cache.sh`, `deploy-api.sh` | a qualifier next to `deploy` that is not an environment word (`staging`, `prod`, `live`, ...) |
+| A hook the platform runs on the server | a script under `appspec.yml` `hooks` (AWS CodeDeploy) | its name is a `location:` there |
+| A stub | a script whose commands are all commented out or only `echo` | no live command |
+| Server only | needs `$GWHOME`, `systemctl`, `sudo`, or a live `/var/www`, `/srv`, `/opt`, `/etc` path (arbiter's `a.sh`) | unless it is marked local (`GWLOCAL`) |
+
+`pf rp` lists the ones it ruled out, for example `deploy: not wired: deploy_migrations.sh (one step of a deploy (migrations), not a whole deploy; a hook the platform runs on the server (appspec.yml AfterInstall); does nothing: every command is commented out or only prints)`, and does not ask. With nothing offered, `pf rp --deploy` still starts the agent for the cases pf cannot see, and its prompt names the ruled-out scripts so the agent does not wire them. pf asks which key to write, then starts Claude (or Cursor) in print mode so it exits when it is done and pf can show the result. Print mode streams its events (`--output-format stream-json`), and pf shows each step as it happens: what the agent says (`│`), each tool it runs with its main argument (`▸ Read tl`), any tool that fails (`✗`), and a closing line with the time, turns and cost. The agent:
+
+1. reads the repo's own deploy notes (`AGENTS.md`, README, docs), the helper, and what deploys outside the checkout (`appspec.yml`, CI pipelines, `Procfile`);
+2. decides whether anything is a whole deploy: a step, a platform hook, a CI-only step, a stub or a server-only helper is not, and it never wires a bare `git push` unless the repo's notes say a push deploys;
+3. checks, without running anything, that the command can work here (its programs exist, the files it uses are in the checkout, the remote it pushes to exists, the variables it needs are named);
+4. writes the key you picked (`deploy`, `deploy:staging` or `deploy:production`; no terminal means `deploy`), with `"message": true` when the command commits and takes a commit message;
+5. never runs the deploy. It exits, and pf previews `pf d`. When nothing qualified it writes nothing and says why, and `pf rp` reports that nothing was wired (exit 0).
 
 ```json
 { "commands": { "deploy": { "run": "./al d", "message": true, "description": "Bump version, compile prefect.yaml, commit, push" } } }

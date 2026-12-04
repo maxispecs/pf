@@ -6,6 +6,8 @@ title: Writing a plugin
 
 A registry plugin is a package named `@pf-plugins/<name>` whose entry point default-exports a `Plugin`. Depend on `@pulpfixer/kit` for the types and helpers, and publish it to cellars. `pf plugin install <name>` does the rest.
 
+To start one, run `pf template apply plugin <name>` (or `pf sdk repo plugin <name>`, or `pf sdk` for the menu): it creates `~/dev/plugin-<name>` with a sample command, tests, `AGENTS.md` and the cellars setup, and the bundled `plugin` skill guides the agent that fills it in. See [Templates](/templates#the-plugin-template). For a command only you or one repo needs, a [scratch action](/commands/scratch-actions) is lighter.
+
 ```ts
 import type { Plugin } from '@pulpfixer/kit/plugin';
 

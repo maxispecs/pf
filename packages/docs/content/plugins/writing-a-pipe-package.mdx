@@ -8,11 +8,13 @@ A pipe package is a plugin that holds scripted IO for one job (say, the monthly 
 
 ## Start from the template
 
-A pipe package lives in its own repo, like a [query package](/plugins/writing-a-query-package). `pf template apply pipe-package` creates one that builds, tests and publishes as it is (see [Templates](/templates)):
+For a quick pipe that needs no repo and no publishing, start with a [scratch action](/commands/scratch-actions) (`pf action new <name> --pipes`) and move it into a package when it deserves one.
+
+A pipe package lives in its own repo, like a [query package](/plugins/writing-a-query-package). `pf template apply pipe-package` creates one that builds, tests and publishes as it is (see [Templates](/templates)). The repo is made in the suite's repos folder (`~/dev` by default, `pf suite config`; `--dir` picks another place) and apply prints the path to `cd` into.
 
 ```bash
 pf template apply pipe-package orders --input db --output csv --connection billing
-cd pipe-orders
+cd ~/dev/pipe-orders                       # the repos folder (pf suite config), printed by apply
 pnpm install
 pf a "write the monthly export pipe; the tables are in ../billing/migrations"
 pnpm test
@@ -51,6 +53,14 @@ pf orders export --month 2026-10 --out orders.csv             # asks, then write
 pf orders export --month 2026-10 --out orders.csv --yes       # no question (needed without a terminal)
 ```
 
+## Running pf in the package repo
+
+With the global pf, `cd` into the checkout and `pf` knows it is `@pulpfixer/pipe-orders`. The menu leads with one entry per pipe, and `pf actions --all` lists them: `orders:export` runs `pf orders export`, `orders:export:dry-run` runs it with `--dry-run`. Neither is a button until `pf actions feature orders:export`. The command works without `pf plugin install`, and this build wins over an installed copy.
+
+The first time, pf asks before it runs the checkout. `pf repo` remembers the answer (`~/.pf/own-trust.json`). Without a terminal an untrusted checkout is skipped. When `src` is newer than `dist`, pf runs the repo's build script first (shown, and not run under `--dry-run`). A required flag that was left off is asked for when there is a terminal: a pick when the flag has `choices`, a line otherwise. A boolean flag is not asked. Without a terminal the command exits 2 with the usage line, as before.
+
+This needs a `@pulpfixer/plugin-io` that provides the per-pipe entries. Update that dependency when an older checkout shows the command but no actions.
+
 ## Pipes
 
 Each entry in `pipes` has:
@@ -58,7 +68,7 @@ Each entry in `pipes` has:
 | Field | Meaning |
 |-------|---------|
 | `summary` | one line for the list |
-| `params` | the flags it takes, by name: `{ type?: 'string' \| 'number' \| 'boolean', required?, default?, help?, choices? }`, the same as a query's. A param named `minCents` is `--min-cents` |
+| `params` | the flags it takes, by name: `{ type?: 'string' \| 'number' \| 'boolean', required?, default?, help?, choices? }`, the same as a query's. A param named `minCents` is `--min-cents`. In a terminal a missing required flag is asked for (a pick when it has `choices`) |
 | `inputs` | where rows come from: an object of named references (`{ orders: dbSource({ ... }) }`), or a function of the params that returns one |
 | `outputs` | where rows go, the same shape |
 | `transform(row, params)` | optional: change each row on its way. Return a row, an array of rows, or `null` to drop it. It may be async |
@@ -84,7 +94,7 @@ pf shows the inputs and outputs before anything runs, so declare every one of th
 - **Stream.** A chain moves one batch at a time. `collect()` keeps everything in memory: use it for small lookups only.
 - **Fail loudly.** Do not catch an error to carry on: a failed pipe discards what it wrote (rolled back transaction, no file), a half-successful one cannot be told apart from a finished one.
 - **SQL only through the `sql` tagged template.** Values are bound parameters; `sql.id` is for names from a fixed list. A db source can only read.
-- **CSV cells are text.** Convert (`Number`, dates) in `transform`, on purpose. Money and big numbers stay strings or are converted deliberately, never through floating point.
+- **CSV cells are text.** Convert (`Number`, dates) in `transform`, on purpose. Excel cells are typed (numbers, booleans, `Date`s), so only text that should be a number needs converting. Money and big numbers stay strings or are converted deliberately, never through floating point.
 - **No connection details or secrets in the code.** The connection name is the only link to the database; credentials live in `pf db`.
 
 ### Database outputs
@@ -97,9 +107,17 @@ outputs: { archive: dbSink({ connection: 'reporting', write: (db, rows) => db.ex
 
 `write(db, rows)` runs once per batch on that transaction. Under `--dry-run` the statements are printed (`would run ...`) and not run.
 
+When the output cannot take one transaction for the whole pipe (DynamoDB allows 100 statements in a transaction, so a bulk load into it never fits), give the sink `transaction: false`:
+
+```ts
+outputs: { items: dbSink({ connection: 'dynamo', transaction: false, write: insertNewItems }) },   // db is not in a transaction
+```
+
+Every statement then commits on its own (open a short `db.transaction` inside `write` when a few statements must go together), and a pipe that fails **keeps what it already wrote**. Make such a pipe safe to run again: insert only what is missing, or say clearly what a second run replaces.
+
 ## Publishing with clearance
 
-Name the package `@pulpfixer/pipe-<name>` and depend on `@pulpfixer/plugin-io`, `@pulpfixer/kit` and the adapters you use (`@pulpfixer/plugin-db`, `@pulpfixer/plugin-csv`). Cellars treats `@pulpfixer/pipe-` as a **clearance** prefix, like `@pulpfixer/query-`: a package first published under it is created restricted, so only users with the clearance role can see or install it, and everyone else gets a 404. The one-time setup by a cellars administrator is the same as for [query packages](/plugins/writing-a-query-package#publishing-with-clearance) (mark the `@pulpfixer/pipe-` prefix before the first publish).
+Name the package `@pulpfixer/pipe-<name>` and depend on `@pulpfixer/plugin-io`, `@pulpfixer/kit` and the adapters you use (`@pulpfixer/plugin-db`, `@pulpfixer/plugin-csv`, `@pulpfixer/plugin-excel`). Cellars treats `@pulpfixer/pipe-` as a **clearance** prefix, like `@pulpfixer/query-`: a package first published under it is created restricted, so only users with the clearance role can see or install it, and everyone else gets a 404. The one-time setup by a cellars administrator is the same as for [query packages](/plugins/writing-a-query-package#publishing-with-clearance) (mark the `@pulpfixer/pipe-` prefix before the first publish).
 
 For the user:
 

@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { changesSinceBump, findCheckout, planBumps, publishable, shipsChange, suggestCommitMessage, type CyclePackage } from '../src/devcycle.js';
+import { buildContext } from '@pulpfixer/kit/context';
 import { localEntries } from '../src/local.js';
+import { entriesFor } from '../src/menu.js';
 import { json, mkRepo } from './helpers.js';
 
 const pkg = (name: string, over: Partial<CyclePackage> = {}): CyclePackage => ({
@@ -51,7 +53,7 @@ test('a suite extension is bumped alone too: core does not pin @pulpfixer/ext-*'
   const plan = planBumps([pkg('@pulpfixer/ext-bg-tone', { changes: ['packages/ext-bg-tone/src/apply.ts'] }), pkg('pulpfixer')]);
   assert.deepEqual(plan.map((b) => b.pkg.name), ['@pulpfixer/ext-bg-tone']);
   assert.deepEqual(planBumps([pkg('@pulpfixer/ext-bg-tone', { local: '1.1.0' }), pkg('pulpfixer')]), []);
-  assert.deepEqual(planBumps([pkg('@pulpfixer/preset-suite', { changes: ['packages/preset-suite/preset.json'] }), pkg('pulpfixer')]).map((b) => b.pkg.name), ['@pulpfixer/preset-suite']);
+  assert.deepEqual(planBumps([pkg('@pulpfixer/suite', { changes: ['packages/suite/suite.json'] }), pkg('pulpfixer')]).map((b) => b.pkg.name), ['@pulpfixer/suite']);
   assert.deepEqual(
     planBumps([pkg('@pulpfixer/template-query-package', { changes: ['packages/template-query-package/template.json'] }), pkg('pulpfixer')]).map((b) => b.pkg.name),
     ['@pulpfixer/template-query-package'],
@@ -122,6 +124,27 @@ test('the local menu offers the dev cycle', () => {
   const cycle = localEntries(root).find((e) => e.name === 'cycle');
   assert.ok(cycle);
   assert.equal(cycle.cli, './pf cycle');
+});
+
+test('the menu in the checkout root has one workbench entry in the Agent group, which opens a submenu', () => {
+  const files = {
+    'package.json': json({ name: 'pf-checkout' }),
+    pf: '#!/bin/sh\n',
+    'scripts/release.mjs': '',
+    'packages/pulpfixer/package.json': json({ name: 'pulpfixer' }),
+    'workbench/pulpfixer.json': json({ commands: { 'wb-new': { run: 'node toolbox/wb-new/index.mjs', description: 'Start a tool', group: 'Workbench' } } }),
+  };
+  const root = mkRepo(files);
+  const list = entriesFor(buildContext(root));
+  const parent = list.find((e) => e.name === 'workbench');
+  assert.ok(parent);
+  assert.equal(parent.group, 'Agent');
+  assert.equal(parent.detail, '1 tool');
+  // The tools are in the submenu, not the main menu.
+  assert.equal(list.some((e) => e.group === 'Agent' && e.name === 'wb-new'), false);
+  // Elsewhere in the checkout, and in another repo, there is no such entry.
+  assert.equal(entriesFor(buildContext(path.join(root, 'workbench'))).some((e) => e.group === 'Agent' && e.name === 'workbench'), false);
+  assert.equal(entriesFor(buildContext(mkRepo({ 'package.json': json({ name: 'other' }) }))).some((e) => e.name === 'workbench'), false);
 });
 
 test('findCheckout finds the pulpfixer checkout from inside it, and nothing elsewhere', () => {

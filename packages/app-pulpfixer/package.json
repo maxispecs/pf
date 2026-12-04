@@ -1,0 +1,14 @@
+{
+  "name": "@pulpfixer/app-pulpfixer",
+  "version": "1.1.0",
+  "private": true,
+  "description": "The pulpfixer desktop app (the menu bar service and its Settings window), versioned on its own. A shell for now: the Swift sources still live in @pulpfixer/plugin-system (assets/service) and are not published from here",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "cellars:category=system"
+  ]
+}

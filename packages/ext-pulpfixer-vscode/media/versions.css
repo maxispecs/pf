@@ -1,0 +1,202 @@
+/* The Versions view has no card around it; in the card the list is a section below the commits. */
+* { box-sizing: border-box; }
+body:has(.versions:not(.versions-card)) {
+	margin: 0;
+	padding: 4px 8px 6px;
+	font-family: var(--vscode-font-family);
+	font-size: var(--vscode-font-size);
+	color: var(--vscode-foreground);
+}
+
+.versions-card {
+	margin-top: 6px;
+	padding-top: 4px;
+	border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+}
+.versions-title {
+	margin-bottom: 2px;
+	font-size: 0.8em;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--vscode-descriptionForeground);
+}
+/* A repo with many packages: the card section scrolls instead of growing without end. */
+.versions-card .versions-list { max-height: 260px; overflow-y: auto; }
+
+.ver-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 22px;
+	padding: 0 2px;
+	border-radius: 3px;
+}
+.ver-row:hover { background: var(--vscode-list-hoverBackground); }
+/* A row keeps a 3px left edge so tinted and plain rows line up; a category colors it and tints the row. The
+   color arrives as --ver-cat (set from script, validated as a hex color), so there is no inline style. */
+.ver-row { border-left: 3px solid transparent; }
+.ver-row.ver-tinted {
+	border-left-color: var(--ver-cat);
+	background: color-mix(in srgb, var(--ver-cat) 13%, transparent);
+}
+.ver-row.ver-tinted:hover { background: color-mix(in srgb, var(--ver-cat) 24%, transparent); }
+/* A promoted or main package stands outside its category block: only the category's left edge, no background tint
+   (the plain hover stays). A regular featured package sits inside its block and keeps the tint. */
+.ver-row.ver-tinted.ver-level-promoted, .ver-row.ver-tinted.ver-level-main { background: transparent; }
+.ver-row.ver-tinted.ver-level-promoted:hover, .ver-row.ver-tinted.ver-level-main:hover { background: var(--vscode-list-hoverBackground); }
+/* The line that starts a group (a category, the featured block, or the rest). */
+.ver-group {
+	display: flex;
+	align-items: center;
+	margin-top: 6px;
+	min-height: 18px;
+	padding: 0 2px;
+	border-left: 3px solid transparent;
+	border-radius: 3px;
+	font-size: 0.8em;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--vscode-descriptionForeground);
+}
+/* A colored category's header is part of its block: the same left edge and background tint as its rows. */
+.ver-group.ver-tinted {
+	border-left-color: var(--ver-cat);
+	background: color-mix(in srgb, var(--ver-cat) 13%, transparent);
+}
+/* Names are left-aligned and, when too long, lose their left part (the folder), not the name itself.
+   rtl makes the ellipsis come first; text-align: left keeps a short name at the left edge; the <bdi>
+   inside keeps the text reading left to right. */
+.ver-name {
+	min-width: 0;
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	direction: rtl;
+	text-align: left;
+	color: var(--vscode-descriptionForeground);
+}
+/* The name is a link to the package's folder in Files. */
+.ver-name-link { cursor: pointer; }
+.ver-row .ver-name-link:hover { color: var(--vscode-textLink-foreground); text-decoration: underline; }
+.ver-name-link:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+/* The stack and the featured packages (any level) have bold names. */
+.ver-stack .ver-name, .ver-featured .ver-name { color: var(--vscode-foreground); font-weight: 600; }
+/* A little air around them, so the stack and the featured packages stand apart from the plain rows. */
+.ver-stack, .ver-featured { padding-top: 2px; padding-bottom: 2px; }
+.ver-stack { margin-bottom: 2px; }
+/* The main package tops the list: a stronger name, and a line under it that sets it apart from the stack row. */
+.ver-level-main { margin-bottom: 2px; border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 3px 3px 0 0; }
+.ver-level-main .ver-name { font-size: 1.05em; }
+.ver-control { flex: none; display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+.ver-version { min-width: 3.5em; text-align: center; font-weight: 600; }
+
+/* [+] before the version bumps major, after it minor (as in `pf v`). */
+.ver-plus {
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	cursor: pointer;
+}
+.ver-plus .codicon { font-size: 14px; }
+.ver-major { color: var(--vscode-charts-yellow, #cca700); }
+.ver-minor { color: var(--vscode-charts-green, #388a34); }
+.ver-plus:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground); }
+.ver-plus:active:not(:disabled) { background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); }
+.ver-plus:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.ver-plus:disabled { opacity: 0.4; cursor: default; }
+/* Commit button: appears above the list once a bump waits for a commit. */
+.ver-commit {
+	margin: 2px 0 6px;
+	width: 100%;
+	min-height: 24px;
+	padding: 2px 8px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	border: 1px solid var(--vscode-button-border, transparent);
+	border-radius: 2px;
+	font: inherit;
+	color: var(--vscode-button-foreground);
+	background: var(--vscode-button-background);
+	cursor: pointer;
+}
+.ver-commit .codicon { font-size: 14px; }
+.ver-commit:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+.ver-commit:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.ver-commit:disabled { opacity: 0.4; cursor: default; }
+.versions-hint { margin-top: 4px; font-size: 0.9em; color: var(--vscode-descriptionForeground); }
+
+/* The tag opens the category picker: faint on row hover, always shown (in the category color) once set. */
+.ver-tag, .ver-tag-slot { flex: none; width: 18px; height: 18px; }
+.ver-tag {
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--vscode-icon-foreground, var(--vscode-foreground));
+	opacity: 0;
+	cursor: pointer;
+}
+.ver-tag .codicon { font-size: 14px; }
+.ver-row:hover .ver-tag, .ver-tag:focus-visible { opacity: 0.55; }
+.ver-tag-on, .ver-row:hover .ver-tag-on { opacity: 0.9; }
+.ver-tinted .ver-tag-on { color: var(--ver-cat); opacity: 1; }
+.ver-tag:hover:not(:disabled) { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
+.ver-tag:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.ver-tag:disabled { cursor: default; }
+/* The card's title row: the title and the category manager button at its right. */
+.versions-title { display: flex; align-items: center; justify-content: space-between; }
+.ver-manage {
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--vscode-icon-foreground, var(--vscode-foreground));
+	cursor: pointer;
+}
+.ver-manage .codicon { font-size: 14px; }
+.ver-manage:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground); }
+.ver-manage:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.ver-manage:disabled { opacity: 0.4; cursor: default; }
+
+/* The star: one shape per feature level (half star = featured, full star = promoted, badge = main), always shown;
+   a plain package shows a faint empty star on row hover. Click opens the level picker. */
+.ver-star, .ver-star-slot { flex: none; width: 18px; height: 18px; }
+.ver-star {
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--vscode-icon-foreground, var(--vscode-foreground));
+	opacity: 0;
+	cursor: pointer;
+}
+.ver-star .codicon { font-size: 14px; }
+.ver-row:hover .ver-star, .ver-star:focus-visible { opacity: 0.55; }
+.ver-star-on { opacity: 1; }
+.ver-star-regular { color: var(--vscode-charts-yellow, #cca700); opacity: 0.75; }
+.ver-star-promoted { color: var(--vscode-charts-yellow, #cca700); }
+.ver-star-main { color: var(--vscode-charts-orange, #d18616); }
+.ver-star:hover:not(:disabled) { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
+.ver-star:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.ver-star:disabled { cursor: default; }
+.ver-star-on:disabled { opacity: 0.7; }

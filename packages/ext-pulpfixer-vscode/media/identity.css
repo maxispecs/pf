@@ -1,0 +1,188 @@
+* { box-sizing: border-box; }
+
+body {
+	margin: 0;
+	padding: 4px 12px 6px;
+	font-family: var(--vscode-font-family);
+	font-size: var(--vscode-font-size);
+	color: var(--vscode-foreground);
+}
+
+.card { display: flex; align-items: center; gap: 8px; }
+
+.logo {
+	width: 32px;
+	height: 32px;
+	flex: none;
+	border-radius: 6px;
+	border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+	background: var(--vscode-input-background);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	font-size: 1.1em;
+	font-weight: 600;
+}
+.logo img { width: 100%; height: 100%; object-fit: contain; }
+/* No image: a click chooses an icon. The codicon is drawn larger than the 16px a button gets. */
+.logo.logo-empty { cursor: pointer; }
+.logo.logo-empty:hover { border-color: var(--vscode-focusBorder); }
+.logo.logo-empty:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.logo .codicon[class*='codicon-'] { font-size: 20px; }
+/* Alignment: where the image sits in the box. In `contain` mode the image keeps the box's size and is placed inside
+   it with object-position; in `height` mode the box itself is as wide as the image (see below) and only a logo that
+   is wider than the cap is cropped, on the side opposite the alignment. */
+.logo.align-left { justify-content: flex-start; }
+.logo.align-right { justify-content: flex-end; }
+.logo.align-left img { object-position: left center; }
+.logo.align-right img { object-position: right center; }
+/* Sized by height: the image is as tall as the box and keeps its shape. The box grows with it, up to half the card;
+   past that the image is cropped. */
+.logo.fit-height { width: auto; max-width: 50%; }
+.logo.fit-height img { width: auto; max-width: none; height: 100%; flex: none; object-fit: fill; }
+/* While an image is dragged over the card: the logo is where it lands. */
+body.logo-drop { background: var(--vscode-list-dropBackground, transparent); }
+body.logo-drop .logo { outline: 2px dashed var(--vscode-focusBorder); outline-offset: 1px; }
+
+.info { min-width: 0; flex: 1; line-height: 1.3; }
+.name { font-size: 1.5em; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 0.9em;
+	color: var(--vscode-descriptionForeground);
+	white-space: nowrap;
+	overflow: hidden;
+}
+.version { overflow: hidden; text-overflow: ellipsis; }
+.stack-badge {
+	flex: none;
+	padding: 0 6px;
+	border-radius: 8px;
+	font-size: 0.85em;
+	line-height: 1.5;
+	color: var(--vscode-badge-foreground);
+	background: color-mix(in srgb, var(--vscode-badge-background) 55%, transparent);
+}
+.changes {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	flex: none;
+	padding: 0 3px;
+	border: none;
+	border-radius: 3px;
+	background: transparent;
+	font: inherit;
+	color: var(--vscode-textLink-foreground);
+	cursor: pointer;
+}
+.changes:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+.changes:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.changes .codicon { font-size: 12px; }
+/* `+added -removed`: beside the uncommitted-files count and on each commit row. */
+.lines { display: inline-flex; flex: none; gap: 4px; font-size: 0.9em; font-variant-numeric: tabular-nums; text-decoration: none; }
+.lines-added { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green, #388a34)); }
+.lines-removed { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red, #f14c4c)); }
+.lines-plain .lines-added, .lines-plain .lines-removed { color: inherit; opacity: 0.8; }
+.changes .lines { margin-left: 2px; }
+.agents {
+	margin-top: 6px;
+	padding-top: 4px;
+	border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+}
+.agent {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 0;
+	font-size: 1.05em;
+	color: var(--vscode-descriptionForeground);
+}
+/* Status circle. The slot is always reserved so titles line up; it is only filled for live or just-finished chats. */
+.agent-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: transparent; }
+.agent-dot-running {
+	background: var(--vscode-progressBar-background, var(--vscode-charts-blue, #3794ff));
+	animation: agent-pulse 1.4s ease-in-out infinite;
+}
+.agent-dot-done { background: var(--vscode-testing-iconPassed, var(--vscode-charts-green, #388a34)); }
+.agent-dot-error { background: var(--vscode-testing-iconFailed, var(--vscode-charts-red, #f14c4c)); }
+@keyframes agent-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .agent-dot-running { animation: none; } }
+.commit-icon { flex: none; font-size: 12px; opacity: 0.7; }
+/* Like the Commit Graph: blue for a commit only this clone has, purple once a remote has it. */
+/* A codicon has one weight, so "bold" for the unpushed icon is a stroke in its own color. */
+.commit-local { color: var(--vscode-charts-blue, #3794ff); opacity: 1; font-weight: bold; -webkit-text-stroke: 0.7px currentColor; }
+.commit-pushed { color: var(--vscode-charts-purple, #b180d7); opacity: 1; }
+.agent-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-time { flex: none; font-size: 0.8em; opacity: 0.8; }
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px;
+	margin-top: 6px;
+}
+.act {
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--vscode-icon-foreground, var(--vscode-foreground));
+	cursor: pointer;
+}
+.act:hover { background: var(--vscode-toolbar-hoverBackground); }
+.act:active { background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); }
+/* One color per kind of action (see ACTION_KINDS): the icon carries it softly at rest, fully with a tinted background on hover. */
+.act[class*='kind-'] { color: color-mix(in srgb, var(--act-color, var(--vscode-foreground)) 75%, var(--vscode-foreground)); }
+.kind-run { --act-color: var(--vscode-charts-green, #89d185); }
+.kind-build { --act-color: var(--vscode-charts-yellow, #cca700); }
+.kind-check { --act-color: var(--vscode-terminal-ansiCyan, #11a8cd); }
+.kind-commit { --act-color: var(--vscode-charts-orange, #d18616); }
+.kind-push { --act-color: var(--vscode-charts-blue, #3794ff); }
+.kind-deploy { --act-color: var(--vscode-terminal-ansiBrightBlue, #3b8eea); }
+.kind-production { --act-color: var(--vscode-charts-red, #f14c4c); }
+.kind-publish { --act-color: var(--vscode-charts-purple, #b180d7); }
+.kind-docs { --act-color: var(--vscode-terminal-ansiBrightCyan, #29b8db); }
+.kind-agent { --act-color: var(--vscode-terminal-ansiMagenta, #bc3fbc); }
+.kind-update { --act-color: var(--vscode-terminal-ansiGreen, #0dbc79); }
+.act[class*='kind-']:hover,
+.act[class*='kind-']:focus-visible {
+	color: var(--act-color, var(--vscode-foreground));
+	background: color-mix(in srgb, var(--act-color, var(--vscode-foreground)) 22%, transparent);
+}
+.act[class*='kind-']:active { background: color-mix(in srgb, var(--act-color, var(--vscode-foreground)) 36%, transparent); }
+.act:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.act .codicon { font-size: 16px; }
+/* Beside the name: the name gives way (ellipsis), the buttons keep their size. */
+.actions-inline { flex: none; flex-wrap: nowrap; margin-top: 0; }
+/* Narrow view (set by identity.js when the title would not fit; the version line does not count): smaller buttons. */
+/* The title goes and the card becomes two rows beside the logo: the buttons, then the versions and commit info. */
+.card.compact {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	grid-template-areas: 'logo actions' 'logo info';
+	align-items: center;
+	column-gap: 8px;
+	row-gap: 2px;
+}
+.card.compact .logo { grid-area: logo; }
+.card.compact .actions-inline { grid-area: actions; justify-self: start; max-width: 100%; flex-wrap: wrap; }
+.card.compact .info { grid-area: info; }
+.card.compact .name { display: none; }
+/* The second row (versions, uncommitted count) is quieter, and no `+added -removed` anywhere in the small view. */
+.card.compact .info { opacity: 0.65; }
+body.compact .lines { display: none; }
+.card.compact .actions-inline { gap: 0; }
+.card.compact .act { width: 18px; height: 18px; border-radius: 4px; }
+.card.compact .act .codicon { font-size: 14px; }
+.act-edit { opacity: 0.55; }
+.act-edit:hover, .act-edit:focus-visible { opacity: 1; }
+.actions-hint { font-size: 0.9em; color: var(--vscode-descriptionForeground); }

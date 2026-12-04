@@ -1,0 +1,66 @@
+---
+title: SDK
+---
+
+# pf sdk
+
+`pf sdk` is one menu for **making the things pf can be extended with**: a scratch action of your own, or a new repo for a query package, a pipe package, an IO adapter, a plugin, a skill, a scratch repo or an empty one. It scaffolds nothing itself: each kind hands the work to the command that already owns it, so the flags, `--dry-run` and the behaviour without a terminal are those commands'.
+
+```bash
+pf sdk                       # the menu: Scratch action, or New repo, then the kind
+pf sdk list                  # every kind, what it makes and where it lands (--json for tools)
+```
+
+In a terminal the menu has two steps (what you want to make, then which kind) and prints the command that repeats it without the menu (`same without the menu: pf sdk repo plugin`). Without a terminal `pf sdk` prints its usage and exits 2.
+
+There is no short name: `pf s` stays the [shortcut list](/commands/shortcuts).
+
+## Scratch actions
+
+```bash
+pf sdk scratch                          # asks: script, pipes, queries or both, where it lives, a summary
+pf sdk scratch pipes orders             # = pf action new orders --pipes
+pf sdk scratch queries revenue --repo   # queries, for this repo only
+pf sdk scratch bundle etl --global --summary "Nightly load"
+pf sdk scratch script backup --dry-run  # show what would be written
+```
+
+| Kind | Makes | Same as |
+|------|-------|---------|
+| `script` | a command line or file that runs in its own folder | `pf action new <name> --script` |
+| `pipes` | scripted IO, like a database to CSV | `--pipes` |
+| `queries` | named SQL queries on one connection | `--queries` |
+| `bundle` | pipes and queries in one action | `--bundle` |
+
+They land in `~/.pf/actions/<name>/` (everywhere) or `<repo>/.pf/actions/<name>/` (this repo, never committed), and run as `pf <name>`. Every other argument and flag goes to `pf action new`; see [Scratch actions](/commands/scratch-actions). Without a kind, `pf sdk scratch <name>` is `pf action new <name>`: it asks in a terminal, and makes a script without one.
+
+## New repos
+
+```bash
+pf sdk repo                             # a menu of the kinds below (terminal only)
+pf sdk repo plugin acme-api             # = pf template apply plugin acme-api
+pf sdk repo skill release-notes --dry-run
+pf sdk repo query revrec --driver mysql
+```
+
+| Kind | Makes | Lands in | Guided by |
+|------|-------|----------|-----------|
+| `query` | a [query package](/plugins/writing-a-query-package), `@pulpfixer/query-<name>` | `<repos folder>/query-<name>` | `query-package` skill |
+| `pipe` | a [pipe package](/plugins/writing-a-pipe-package), `@pulpfixer/pipe-<name>` | `<repos folder>/pipe-<name>` | `pipe-package` skill |
+| `io` | an [IO adapter](/plugins/writing-an-io-adapter) add-on, `@pulpfixer/io-<name>` | `<repos folder>/io-<name>` | `io-adapter` skill |
+| `plugin` | a [plugin](/plugins/writing-a-plugin), `@pf-plugins/<name>` | `<repos folder>/plugin-<name>` | `plugin` skill |
+| `skill` | an agent [skill](/concepts/skills), `@pf-skills/<name>` | `<repos folder>/skill-<name>` | `skill` skill |
+| `scratch` | a private repo with a small sample to try things in | `<repos folder>/<name>` | none |
+| `empty` | an empty folder with git and pf | `<repos folder>/<name>` | none |
+
+`query`, `pipe`, `scratch` and `empty` are [`pf new`](/templates#pf-new); `io`, `plugin` and `skill` are [`pf template apply`](/templates) with the `io-adapter`, `plugin` and `skill` templates. The repos folder is `~/dev` unless `pf suite config set reposDir <folder>` says otherwise, or `--dir <path>` (relative to where you run pf). Each repo gets `AGENTS.md` with its rules, pf's repo setup (`pf repo --no-deploy`), and a `Next:` list that starts with `cd <the new folder>`; `pf a` there follows the bundled skill named in the last column.
+
+## The workbench
+
+The `workbench/` folder of the pf checkout (`pf wb-new`, `pf wb-promote`) is separate and unchanged: it is for ad-hoc tools of the pf repo itself. `pf sdk` works from any folder.
+
+## Adding a kind
+
+A kind is one row of `SDK_KINDS` in `packages/pulpfixer/src/commands/sdk.ts` (group, id, label, hint, where it lands, and what it hands the work to: `pf action new` with a flag, a `pf new` kind, or a template name). The menu, `pf sdk list`, the usage text and the tests read that table. A kind that makes a repo needs a template package (`packages/template-<name>`, see [Templates](/templates#writing-a-template)) and, for the agent, a skill under `packages/pulpfixer/assets/skills/`.
+
+There are no agent or MCP tools for the SDK: the agent works in the repo that was made, with its skill.

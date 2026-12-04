@@ -186,14 +186,15 @@ test('an IO adapter plugin needs api 3, is validated, and is registered with whe
   }
 });
 
-test('plugin-io, plugin-csv and plugin-pdf are built in: pf io, pf csv, pf pdf, and the db, csv, pdf, memory and stdout adapters', () => {
-  assert.deepEqual(BUILTIN_PLUGINS.map((p) => p.name).slice(-4), ['db', 'io', 'csv', 'pdf']);
+test('plugin-io, plugin-csv, plugin-json, plugin-pdf and plugin-excel are built in: pf io, pf csv, pf pdf, pf excel, and the db, csv, json, pdf, excel, memory and stdout adapters', () => {
+  assert.deepEqual(BUILTIN_PLUGINS.map((p) => p.name).slice(-5), ['io', 'csv', 'json', 'pdf', 'excel']);
   assert.ok(allCommands().some((c) => c.name === 'pdf'));
   assert.ok(allCommands().some((c) => c.name === 'io'));
   assert.ok(allCommands().some((c) => c.name === 'csv'));
+  assert.ok(allCommands().some((c) => c.name === 'excel'));
   clearIoAdapters();
   registerPluginContributions(BUILTIN_PLUGINS, true);
-  for (const id of ['db', 'csv', 'pdf', 'memory', 'stdout']) {
+  for (const id of ['db', 'csv', 'json', 'pdf', 'excel', 'memory', 'stdout']) {
     assert.ok(ioAdapter(id), id);
     assert.equal(ioAdapterOrigin(id), 'built in');
   }
@@ -207,6 +208,7 @@ test('validatePlugin accepts a plugin and explains what is wrong otherwise', () 
   assert.match(validatePlugin({ default: { name: 'x' } }) as string, /no commands/);
   assert.match(validatePlugin({ default: { name: 'x', commands: [{ name: 'y' }] } }) as string, /run\(\)/);
   assert.match(validatePlugin({ default: { name: 'x', api: 99, commands: [] } }) as string, /plugin API 99/);
+  assert.match(validatePlugin({ default: { name: 'x', commands: [], own: 'nope' } }) as string, /own must be a function/);
 });
 
 test('installed plugins load from ~/.pf/plugins and add commands; failures are reported, not thrown', async () => {

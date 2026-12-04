@@ -1,0 +1,11 @@
+{
+  "name": "{{name}}",
+  "commands": {
+    "hello": {
+      "run": "pnpm --silent start hello",
+      "description": "Run the sample command: pf hello [name]",
+      "group": "Sample",
+      "icon": "play"
+    }
+  }
+}

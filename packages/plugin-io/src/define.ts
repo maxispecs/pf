@@ -1,8 +1,9 @@
 import type { Context } from '@pulpfixer/kit/context';
 import type { IoRef, IoSink, IoSource, Row } from '@pulpfixer/kit/io';
-import { flagName, parseParams, type ParamDef, type Params } from '@pulpfixer/kit/params';
+import { flagName, type ParamDef, type Params } from '@pulpfixer/kit/params';
+import { parseParamsInteractive } from '@pulpfixer/kit/params-prompt';
 import type { Plugin } from '@pulpfixer/kit/plugin';
-import type { Command, Group } from '@pulpfixer/kit/types';
+import type { Command, Entry, Group } from '@pulpfixer/kit/types';
 import { err } from '@pulpfixer/kit/ui/palette';
 import { badge, termLine, usageTable } from '@pulpfixer/kit/ui/text';
 import { takeFlag, takeOption } from '@pulpfixer/kit/util';
@@ -159,7 +160,7 @@ export function definePipes(pkg: PipePackage): Plugin {
       const sizeRaw = takeOption(rest, '--batch-size');
       const batchSize = sizeRaw === undefined ? DEFAULT_BATCH_SIZE : Number(sizeRaw);
       if (!Number.isInteger(batchSize) || batchSize < 1) return usageError(`--batch-size must be a whole number of at least 1 (got "${String(sizeRaw)}")`, usage);
-      const parsed = parseParams(def.params, rest);
+      const parsed = await parseParamsInteractive(def.params, rest);
       if ('error' in parsed) return usageError(parsed.error, usage);
       if (rest.length) return usageError(`unexpected ${rest.join(' ')}`, usage);
 
@@ -174,10 +175,40 @@ export function definePipes(pkg: PipePackage): Plugin {
       }
     },
   };
+  const own = (ctx: Context): Entry[] => {
+    const entries: Entry[] = [];
+    for (const [name, def] of Object.entries(pkg.pipes)) {
+      const usage = pipeUsage(pkg.name, name, def);
+      entries.push({
+        name: `${pkg.name} ${name}`,
+        summary: def.summary,
+        group: 'pipes',
+        cli: usage,
+        id: `${pkg.name}:${name}`,
+        argv: [pkg.name, name],
+        icon: 'play',
+        featured: false,
+        run: () => command.run(ctx, [name]),
+      });
+      entries.push({
+        name: `${pkg.name} ${name} (dry run)`,
+        summary: def.summary,
+        group: 'pipes',
+        cli: usage.replace('[--dry-run]', '--dry-run'),
+        id: `${pkg.name}:${name}:dry-run`,
+        argv: [pkg.name, name, '--dry-run'],
+        icon: 'beaker',
+        featured: false,
+        run: () => command.run(ctx, [name, '--dry-run']),
+      });
+    }
+    return entries;
+  };
   return {
     name: pkg.name,
     summary: pkg.summary,
     commands: [command],
     entries: (ctx) => [{ name: pkg.name, summary: pkg.summary, group: command.group, run: () => command.run(ctx, []) }],
+    own,
   };
 }

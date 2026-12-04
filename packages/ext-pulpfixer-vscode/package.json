@@ -1,0 +1,43 @@
+{
+  "name": "@pulpfixer/ext-pulpfixer-vscode",
+  "version": "2.34.0",
+  "description": "pf suite extension: pulpfixer for Cursor and VS Code (Background Tone, the Repo Identity card, action buttons, versions; a .vsix that pf suite enable cursor installs). Settings live in the repo's pulpfixer.json.",
+  "license": "MIT",
+  "type": "module",
+  "pf": {
+    "extension": {
+      "id": "local.pulpfixer-vscode",
+      "vsix": "pulpfixer-vscode.vsix",
+      "replaces": [
+        "local.bg-tone"
+      ]
+    }
+  },
+  "files": [
+    "pulpfixer-vscode.vsix"
+  ],
+  "scripts": {
+    "build": "node esbuild.cjs",
+    "watch": "node esbuild.cjs --watch",
+    "typecheck": "tsc -p tsconfig.json",
+    "package": "node scripts/package.mjs",
+    "prepack": "node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/codicons": "0.0.46-24",
+    "@vscode/vsce": "^3.0.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  },
+  "keywords": [
+    "cellars:category=integrations"
+  ]
+}

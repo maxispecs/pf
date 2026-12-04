@@ -12,7 +12,7 @@ Run `pf list` for the list that applies in the current directory, and `pf help` 
 | `pf list` | The same list, static (for scripts and agents) |
 | `pf dev`, `build`, `test`, `lint`, `install` | Resolved per repo. `--dry-run` prints, `--pick` chooses when several exist, `-- <args>` passes args on. See [Run, build and docs](/commands/run-and-build). `pf install [local\|<to>]` (`pf i`, `pf il`) runs the repo's `install:local` / `install:<to>` target, else installs dependencies |
 | `pf doc` (`pf docs`) | Run the docs site (Nextra, Docusaurus, VitePress, Starlight, mkdocs, Sphinx, mdBook, Hugo) |
-| `pf ver [list\|bump\|init\|sync]` | Major.minor versioning with the bundled `/ver` CLI. See [Versioning](/commands/ver) |
+| `pf ver [list\|bump\|init\|sync]` | Major.minor versioning with the `version` skill's CLI. See [Versioning](/commands/ver) |
 | `pf deploy` (`pf d`) | Deploy: staging if configured, else production, else the repo's own deploy, else the publish of a repo that only publishes. Optional commit message. See [Deploy and publish](/commands/deploy) |
 | `pf deploy staging` | Deploy to staging. `--dry-run`, `--yes`. See [Deploy and publish](/commands/deploy) |
 | `pf deploy production` | Only a `deploy:production` script or `pulpfixer.json` entry; always confirms |
@@ -22,8 +22,12 @@ Run `pf list` for the list that applies in the current directory, and `pf help` 
 | `pf actions [--all] [--json]` | The repo's actions (run, deploy, publish, docs, custom commands) with an icon and a featured flag: the buttons of the Background Tone card. `pf actions feature\|unfeature <id...>` chooses them. See [Tools and repo setup](/commands/tools-and-repo#pf-actions) |
 | `pf init` | Write `pulpfixer.json` for this repo from what was detected |
 | `pf repo` | Hook pf's tools into this repo (link, pnpm commands, versioning, background tone logo and extension, `.pf/` in `.gitignore`, deploy), or update them |
-| `pf repo commit` (`pf g`) | Commit everything uncommitted with a message the agent writes from the last Cursor chat; shows the files and message and asks first. See [Tools and repo setup](/commands/tools-and-repo#pf-repo-commit) |
-| `pf template [list \| apply <template> ...]` | Create a new repo from a template fetched from cellars, for example a query package, a pipe package or an IO adapter. See [Templates](/templates) |
+| `pf repo commit` (`pf g`) | Commit everything uncommitted with a short message the agent writes from what the changes do; shows the files and message and asks first. See [Tools and repo setup](/commands/tools-and-repo#pf-repo-commit) |
+| `pf template [list \| apply <template> ...]` | Create a new repo from a template fetched from cellars, for example a query package, a pipe package or an IO adapter. It goes in the suite's repos folder (`~/dev` by default, `pf suite config`) unless `--dir` says otherwise. See [Templates](/templates) |
+| `pf new [query \| pipe \| scratch \| empty] [<name>]` | A menu to start something new: a query package, a pipe package or a scratch repo with a small sample (`pf template apply query-package` / `pipe-package` / `scratch`), or an empty repo (a folder, `git init` and `pf repo --no-deploy`). All go in the suite's repos folder unless `--dir` says otherwise. See [Templates](/templates#pf-new) |
+| `pf sdk [scratch [<kind>] \| repo <kind> \| list] [<name>]` | One menu to make what pf is extended with: a scratch action (script, pipes, queries, both) or a new repo (query package, pipe package, IO adapter, plugin, skill, scratch, empty). Each kind hands the work to `pf action new`, `pf new` or `pf template apply`. See [SDK](/commands/sdk) |
+| `pf action [list\|new\|run\|shortcut\|rm]` | Scratch actions: scripts, pipes and queries of your own in `~/.pf/actions/` or the repo's `.pf/actions/`, run as `pf <name>`. See [Scratch actions](/commands/scratch-actions) |
+| `pf shortcut [list\|add\|remove]` | Your own shortcuts (`pf shortcut add vv versions`), in `~/.pf/config.json` or with `--repo` in `pulpfixer.json`. See [Scratch actions](/commands/scratch-actions#your-own-shortcuts) |
 | `pf agent [prompt]` | Open the coding agent (Claude Code, Codex or Cursor). See [Agent](/agent) |
 | `pf troubleshoot [prompt]` (`pf t`) | Find out what is wrong with this repo's deployment on AWS: pf reads how it deploys, links the AWS profile, then starts the agent with scoped AWS access. See [Troubleshoot](/agent/troubleshoot) |
 | `pf profile [...]` | Project profiles: which AWS account a repo uses and what the agent may read there |
@@ -33,6 +37,9 @@ Run `pf list` for the list that applies in the current directory, and `pf help` 
 | `pf plugin [...]` | Administer plugins from the registry. See [Plugins](/plugins) |
 | `pf s3 <file...>`, `pf dl [name]` | AWS plugin: upload to and download from a shared exchange bucket |
 | `pf sys [list\|diff\|apply\|capture]` | System plugin: apply the standard Cursor setup (extensions and settings) from a preset. See [System plugin](/plugins/system) |
+| `pf suite [list\|enable\|config]` | The pulpfixer suite: list its features and enable them (Cursor setup with Background Tone by default, Obsidian when named); `pf suite config` shows and changes its settings (where new repos go, `~/dev` by default). See [System plugin](/plugins/system#the-suite) |
+| `pf service [status\|install\|uninstall\|restart]` | The pulpfixer background service (macOS): a menu bar app, process `pulpfixer`, started at login, that runs modules. See [System plugin](/plugins/system#the-pulpfixer-service) |
+| `pf switcher [list\|config]` | The data and hotkey of the Cursor window switcher, the service's first module: windows and history folders with tone color, logo and agents; `config set <hotkey>`. See [System plugin](/plugins/system#window-switcher) |
 | `pf otp`, `pf yk` | YubiKey plugin: OATH codes and a security audit |
 | `pf io [adapters]`, `pf csv [show\|columns]`, `pf pdf [info\|text\|show\|write\|templates]` | IO plugin: list the IO adapters pipes use; CSV plugin: look at a CSV file; PDF plugin: look at a PDF, or make one from rows with a template. Pipes themselves are plugins (`pf <pipe-package> <pipe>`). See [IO plugin](/plugins/io), [CSV plugin](/plugins/csv) and [PDF plugin](/plugins/pdf) |
 | `pf host ...` | pf on EC2 instances. See [Host mode](/host) |
@@ -47,7 +54,7 @@ Commands that run something support `--dry-run`. Short names such as `pf r` and 
 | Command | Notes |
 |---------|-------|
 | `pf setup` | Registry, completions and legacy cleanup. `--dry-run`, `--yes`, `--no-completions` |
-| `pf update` (`pf u`) | Update pf, installed plugins, the suite extensions installed in Cursor (Background Tone), the `ver` and `pnpm` skills and registry skills, then this repo's copies of their helpers. `--check`, `--yes`, `--dry-run` |
+| `pf update` (`pf u`) | Update pf, installed plugins, the suite extensions installed in Cursor (Background Tone) and the suite features installed here (the pulpfixer service is installed when missing, rebuilt when pf ships new sources, restarted when it is not running, and an old window switcher helper moves into it), registry skills and your copies of pf's own skills, then this repo's copies of the `version` and `pnpm` helpers. `--check`, `--yes`, `--dry-run`. `pf update --status [--json] [--cached]` only says whether a newer pf exists (what the [pulpfixer service](/plugins/system#the-pulpfixer-service) runs for its menu bar badge) |
 | `pf uninstall` | Remove pf. `--purge`, `--no-package`, `--no-shell`, `--yes`, `--dry-run` |
 | `pf doctor` | Check this machine and repo for problems. `--offline` |
 | `pf versions` (`pf vs`) | List the versions of everything pulpfixer-related installed here: pf, the bundled kit and plugins, registry plugins, skills, presets, the suite extensions in Cursor and templates. `--json`. No network. See [Versions](#versions) |
@@ -62,8 +69,8 @@ Commands that run something support `--dry-run`. Short names such as `pf r` and 
 | pf on PATH | Every `pf` on `PATH`, in order. A legacy (1.x) one or a shadowed one is flagged |
 | Bundled with pf | `@pulpfixer/kit` and the built-in plugins, at the versions this pf ships |
 | Plugins | Plugins installed from the registry (`~/.pf/plugins`), and whether each loaded |
-| Skills | Registry skills in `~/.pf/skills` and the agent folders (`~/.cursor`, `~/.claude`, `~/.agents`), what else sits in `~/.pf/skills`, and the skills bundled with pf, with the version from the package or from `metadata.version` in `SKILL.md` |
-| Presets | The presets `pf sys apply` fetched into `~/.pf/sys/presets` |
+| Skills | Registry skills in `~/.pf/skills` and the agent folders (`~/.cursor`, `~/.claude`, `~/.agents`), what else sits in `~/.pf/skills`, and the skills bundled with pf (the `@pulpfixer/skill-*` packages and `assets/skills`), with the version from the package or from `metadata.version` in `SKILL.md` |
+| Presets | The suite and the presets that `pf suite enable` and `pf sys apply` fetched into `~/.pf/sys/presets` |
 | Cursor extensions | The suite extensions (Background Tone), at the version Cursor has installed, with a hint when a newer one was fetched |
 | Templates | The templates `pf template apply` fetched into `~/.pf/templates` |
 

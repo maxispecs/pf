@@ -4,10 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { installVsixArgv, listExtensionsArgv, parseExtensionVersions, parseExtensions, settingsPathFor } from '../src/apps/editor.js';
+import { installVsixArgv, listExtensionsArgv, parseExtensionVersions, parseExtensions, settingsPathFor, uninstallExtensionArgv } from '../src/apps/editor.js';
 import { cachedExtension, fetchExtension, validateExtensionManifest } from '../src/extensions.js';
-import { findApp } from '../src/apps/index.js';
+import { findApp, type AppAdapter } from '../src/apps/index.js';
+import { updateSuiteExtensions } from '../src/suite.js';
 import { systemVersions } from '../src/versions.js';
+import { validateSuite, type Suite } from '../src/suitefile.js';
 import { parseJsonc, sameJson, setTopLevelKeys } from '../src/jsonc.js';
 import { capturePreset, describePlan, isEmptyPlan, planPreset, settingsToWrite } from '../src/plan.js';
 import { resolveIncludes } from '../src/apply.js';
@@ -310,13 +312,20 @@ test('validatePreset accepts only @pulpfixer/ext-<name> packages', () => {
   assert.match(validatePreset({ app: 'cursor', packages: 'x' }) as string, /array/);
 });
 
-test('the suite preset ships the Background Tone extension package', () => {
-  const raw = JSON.parse(fs.readFileSync(path.join(root, '..', 'preset-suite', 'preset.json'), 'utf8'));
-  const suite = validatePreset(raw);
+test('the shipped suite lists Cursor (default, with the pulpfixer extension) and Obsidian (optional)', () => {
+  const suite = validateSuite(JSON.parse(fs.readFileSync(path.join(root, '..', 'suite', 'suite.json'), 'utf8')));
   assert.equal(typeof suite, 'object');
-  assert.deepEqual((suite as { packages: string[] }).packages, ['@pulpfixer/ext-bg-tone']);
-  // the suite is the whole setup: it pulls the standard Cursor preset in
-  assert.deepEqual((suite as { includes: string[] }).includes, ['cursor']);
+  const features = (suite as Suite).features;
+  assert.deepEqual(features.map((f) => [f.id, f.preset, f.optional]), [['cursor', 'cursor', false], ['obsidian', 'obsidian', true]]);
+  assert.deepEqual(features[0]!.packages, ['@pulpfixer/ext-pulpfixer-vscode']);
+});
+
+test('the pulpfixer extension package says it replaces Background Tone', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, '..', 'ext-pulpfixer-vscode', 'package.json'), 'utf8'));
+  assert.equal(pkg.name, '@pulpfixer/ext-pulpfixer-vscode');
+  assert.deepEqual(validateExtensionManifest(pkg), { id: 'local.pulpfixer-vscode', vsix: 'pulpfixer-vscode.vsix', replaces: ['local.bg-tone'] });
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, '..', 'ext-pulpfixer-vscode', 'extension', 'package.json'), 'utf8'));
+  assert.equal(`${manifest.publisher}.${manifest.name}`, pkg.pf.extension.id);
 });
 
 test('--show-versions output gives ids and versions, and parseExtensions still reads it', () => {
@@ -329,10 +338,21 @@ test('--show-versions output gives ids and versions, and parseExtensions still r
   const state = { cli: '/x/cursor', extensions: [], extensionVersions: {}, settingsPath: '', settingsText: null, settings: {}, problems: [] };
   assert.deepEqual(app.installVsixArgv(state, '/p/a.vsix'), ['/x/cursor', '--install-extension', '/p/a.vsix', '--force']);
   assert.equal(app.installVsixArgv({ ...state, cli: null }, '/p/a.vsix'), null);
+  assert.deepEqual(uninstallExtensionArgv('/x/cursor', 'local.bg-tone'), ['/x/cursor', '--uninstall-extension', 'local.bg-tone']);
+  assert.deepEqual(app.uninstallArgv(state, 'local.bg-tone'), ['/x/cursor', '--uninstall-extension', 'local.bg-tone']);
+  assert.equal(app.uninstallArgv({ ...state, cli: null }, 'local.bg-tone'), null);
 });
 
 test('validateExtensionManifest wants an id and a plain .vsix file name', () => {
-  assert.deepEqual(validateExtensionManifest({ pf: { extension: { id: 'local.bg-tone', vsix: 'bg-tone.vsix' } } }), { id: 'local.bg-tone', vsix: 'bg-tone.vsix' });
+  assert.deepEqual(validateExtensionManifest({ pf: { extension: { id: 'local.bg-tone', vsix: 'bg-tone.vsix' } } }), { id: 'local.bg-tone', vsix: 'bg-tone.vsix', replaces: [] });
+  assert.deepEqual(validateExtensionManifest({ pf: { extension: { id: 'local.new', vsix: 'n.vsix', replaces: ['Local.Old', 'local.old', 'local.new'] } } }), {
+    id: 'local.new',
+    vsix: 'n.vsix',
+    replaces: ['local.old'],
+  });
+  for (const replaces of ['local.old', ['nodot'], [1]]) {
+    assert.match(validateExtensionManifest({ pf: { extension: { id: 'a.b', vsix: 'a.vsix', replaces } } }) as string, /replaces/);
+  }
   assert.match(validateExtensionManifest({}) as string, /pf\.extension/);
   assert.match(validateExtensionManifest({ pf: { extension: { id: 'nodot', vsix: 'a.vsix' } } }) as string, /extension id/);
   for (const vsix of ['../a.vsix', '/etc/a.vsix', 'sub/a.vsix', 'a.zip', '']) {
@@ -358,7 +378,7 @@ test('an extension package is read from the cache, and a missing .vsix makes it 
     const got = fetchExtension(pkg, { offline: true });
     assert.ok(!('error' in got));
     if ('error' in got) return;
-    assert.deepEqual(got.info, { pkg, version: '1.2.0', id: 'local.bg-tone', file: path.join(dir, 'bg-tone.vsix') });
+    assert.deepEqual(got.info, { pkg, version: '1.2.0', id: 'local.bg-tone', file: path.join(dir, 'bg-tone.vsix'), replaces: [] });
     assert.equal(got.source, 'cache');
   } finally {
     if (prev === undefined) delete process.env.PF_HOME;
@@ -367,7 +387,7 @@ test('an extension package is read from the cache, and a missing .vsix makes it 
   }
 });
 
-const bgTone = { pkg: '@pulpfixer/ext-bg-tone', version: '1.2.0', id: 'local.bg-tone', file: '/p/bg-tone.vsix' };
+const bgTone = { pkg: '@pulpfixer/ext-bg-tone', version: '1.2.0', id: 'local.bg-tone', file: '/p/bg-tone.vsix', replaces: [] };
 const suitePreset = { app: 'cursor', summary: '', extensions: [], settings: {}, packages: [bgTone.pkg] };
 
 test('planPreset installs a missing suite extension and updates an older one', () => {
@@ -398,6 +418,86 @@ test('describePlan shows suite extensions to install and update', () => {
   assert.ok(add.includes('  + local.bg-tone v1.2.0 (@pulpfixer/ext-bg-tone)'));
   const up = describePlan(planPreset(suitePreset, { extensions: ['local.bg-tone'], extensionVersions: { 'local.bg-tone': '0.10.0' }, settings: {} }, [bgTone]), c);
   assert.ok(up.includes('  ~ local.bg-tone v0.10.0 -> v1.2.0'));
+});
+
+const pfExt = { pkg: '@pulpfixer/ext-pulpfixer-vscode', version: '3.0.0', id: 'local.pulpfixer-vscode', file: '/p/pulpfixer-vscode.vsix', replaces: ['local.bg-tone'] };
+const pfPreset = { ...suitePreset, packages: [pfExt.pkg] };
+
+test('planPreset installs a renamed extension and retires the old one it replaces', () => {
+  const c = { on: false, bold: (s: string) => s, dim: (s: string) => s, green: (s: string) => s, yellow: (s: string) => s, red: (s: string) => s } as never;
+  const switched = planPreset(pfPreset, { extensions: ['Local.Bg-Tone'], extensionVersions: { 'local.bg-tone': '2.19.0' }, settings: {} }, [pfExt]);
+  assert.deepEqual(switched.vsix.map((v) => [v.id, v.installed]), [['local.pulpfixer-vscode', null]]);
+  assert.deepEqual(switched.retire, [{ id: 'local.bg-tone', by: 'local.pulpfixer-vscode' }]);
+  assert.ok(describePlan(switched, c).includes('  - local.bg-tone (replaced by local.pulpfixer-vscode)'));
+
+  // both installed (an uninstall that failed last time): only the old one goes
+  const leftover = planPreset(pfPreset, { extensions: ['local.bg-tone', 'local.pulpfixer-vscode'], extensionVersions: { 'local.pulpfixer-vscode': '3.0.0' }, settings: {} }, [pfExt]);
+  assert.deepEqual([leftover.vsix, leftover.retire.map((r) => r.id)], [[], ['local.bg-tone']]);
+  assert.ok(!isEmptyPlan(leftover));
+
+  const clean = planPreset(pfPreset, { extensions: ['local.pulpfixer-vscode'], extensionVersions: { 'local.pulpfixer-vscode': '3.0.0' }, settings: {} }, [pfExt]);
+  assert.ok(isEmptyPlan(clean));
+});
+
+test('pf update switches an installed Background Tone to the pulpfixer extension, never the other way', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-sys-'));
+  const prev = process.env.PF_HOME;
+  process.env.PF_HOME = home;
+  const nm = path.join(home, 'sys', 'presets', 'node_modules', '@pulpfixer');
+  const put = (name: string, files: Record<string, string>) => {
+    fs.mkdirSync(path.join(nm, name), { recursive: true });
+    for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(nm, name, f), text);
+  };
+  put('suite', {
+    'package.json': '{"version":"2.1.0"}',
+    'suite.json': JSON.stringify({ summary: 's', features: [{ id: 'cursor', summary: 's', preset: 'cursor', packages: ['@pulpfixer/ext-pulpfixer-vscode'] }] }),
+  });
+  const pkgJson = { version: '3.0.0', pf: { extension: { id: 'local.pulpfixer-vscode', vsix: 'pulpfixer-vscode.vsix', replaces: ['local.bg-tone'] } } };
+  put('ext-pulpfixer-vscode', { 'package.json': JSON.stringify(pkgJson), 'pulpfixer-vscode.vsix': 'x' });
+  const log = path.join(home, 'calls.log');
+  // the fake launcher appends what it was asked to do; `fail` makes the install exit 1
+  const fake = (extensions: string[], versions: Record<string, string>, fail = false): AppAdapter => {
+    const call = (what: string, code = 0) => [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(log)}, ${JSON.stringify(`${what}\n`)}); process.exit(${code})`];
+    return {
+      id: 'cursor',
+      label: 'Cursor',
+      settingsPath: () => '',
+      detect: () => true,
+      readState: () => ({ cli: 'cursor', extensions, extensionVersions: versions, settingsPath: '', settingsText: null, settings: {}, problems: [] }),
+      installArgv: () => null,
+      installVsixArgv: (_s, file) => call(`install ${path.basename(file)}`, fail ? 1 : 0),
+      uninstallArgv: (_s, id) => call(`uninstall ${id}`),
+    };
+  };
+  const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
+  try {
+    const legacy = () => fake(['local.bg-tone'], { 'local.bg-tone': '2.19.0' });
+    assert.equal(await updateSuiteExtensions({ offline: true, check: true, app: legacy() }), 0);
+    assert.equal(await updateSuiteExtensions({ offline: true, dryRun: true, app: legacy() }), 0);
+    assert.deepEqual(calls(), []);
+
+    assert.equal(await updateSuiteExtensions({ offline: true, app: legacy() }), 0);
+    assert.deepEqual(calls(), ['install pulpfixer-vscode.vsix', 'uninstall local.bg-tone']);
+
+    // a failed install keeps the old extension
+    fs.rmSync(log);
+    assert.equal(await updateSuiteExtensions({ offline: true, app: fake(['local.bg-tone'], {}, true) }), 1);
+    assert.deepEqual(calls(), ['install pulpfixer-vscode.vsix']);
+
+    // both installed: the old one goes, the current new one stays
+    fs.rmSync(log);
+    assert.equal(await updateSuiteExtensions({ offline: true, app: fake(['local.bg-tone', 'local.pulpfixer-vscode'], { 'local.pulpfixer-vscode': '3.0.0' }) }), 0);
+    assert.deepEqual(calls(), ['uninstall local.bg-tone']);
+
+    // neither installed: still never installs a missing extension
+    fs.rmSync(log);
+    assert.equal(await updateSuiteExtensions({ offline: true, app: fake(['a.b'], {}) }), 0);
+    assert.deepEqual(calls(), []);
+  } finally {
+    if (prev === undefined) delete process.env.PF_HOME;
+    else process.env.PF_HOME = prev;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 // ---- versions ----
@@ -439,12 +539,23 @@ test('systemVersions lists cached presets and extensions with what the app has i
     // installed without a version
     assert.equal(systemVersions({ app: app(['local.bg-tone'], {}) }).extensions[0]!.installed, '');
 
-    // Background Tone installed from elsewhere (never fetched) still shows up
+    // the old Background Tone package, once a cached successor replaces it, shows only while it is installed
+    put('ext-pulpfixer-vscode', {
+      'package.json': JSON.stringify({ version: '3.0.0', pf: { extension: { id: 'local.pulpfixer-vscode', vsix: 'p.vsix', replaces: ['local.bg-tone'] } } }),
+      'p.vsix': 'x',
+    });
+    const switched = systemVersions({ app: app(['local.pulpfixer-vscode'], { 'local.pulpfixer-vscode': '3.0.0' }) });
+    assert.deepEqual(switched.extensions.map((e) => e.package), ['@pulpfixer/ext-broken', '@pulpfixer/ext-pulpfixer-vscode']);
+    const both = systemVersions({ app: app(['local.bg-tone'], { 'local.bg-tone': '1.0.0' }) });
+    assert.deepEqual(both.extensions.map((e) => e.package), ['@pulpfixer/ext-bg-tone', '@pulpfixer/ext-broken', '@pulpfixer/ext-pulpfixer-vscode']);
+
+    // the pulpfixer extension installed from elsewhere (never fetched) still shows up
     fs.rmSync(path.join(nm, 'ext-bg-tone'), { recursive: true });
-    const other = systemVersions({ app: app(['local.bg-tone'], { 'local.bg-tone': '1.0.0' }) });
+    fs.rmSync(path.join(nm, 'ext-pulpfixer-vscode'), { recursive: true });
+    const other = systemVersions({ app: app(['local.pulpfixer-vscode'], { 'local.pulpfixer-vscode': '3.0.0' }) });
     assert.deepEqual(other.extensions.map((e) => [e.package, e.installed]), [
       ['@pulpfixer/ext-broken', null],
-      ['@pulpfixer/ext-bg-tone', '1.0.0'],
+      ['@pulpfixer/ext-pulpfixer-vscode', '3.0.0'],
     ]);
   } finally {
     if (prev === undefined) delete process.env.PF_HOME;

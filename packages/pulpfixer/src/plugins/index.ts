@@ -2,22 +2,33 @@ import type { Tool } from '@pulpfixer/kit/agent-tool';
 import type { Command, Entry } from '@pulpfixer/kit/types';
 import type { Context } from '@pulpfixer/kit/context';
 import { awsPlugin } from '@pulpfixer/plugin-aws';
+import { chromePlugin } from '@pulpfixer/plugin-chrome';
+import { criPlugin } from '@pulpfixer/plugin-cri';
 import { csvPlugin } from '@pulpfixer/plugin-csv';
 import { dbPlugin } from '@pulpfixer/plugin-db';
+import { excelPlugin } from '@pulpfixer/plugin-excel';
 import { ioPlugin } from '@pulpfixer/plugin-io';
+import { jsonPlugin } from '@pulpfixer/plugin-json';
 import { pdfPlugin } from '@pulpfixer/plugin-pdf';
 import { systemPlugin } from '@pulpfixer/plugin-system';
 import { yubikeyPlugin } from '@pulpfixer/plugin-yubikey';
 import type { Plugin } from '@pulpfixer/kit/plugin';
 import { TOOLS } from '../agent/tools.js';
 import { loadedPlugins } from './loader.js';
+import { ownPlugin } from './own.js';
 
 /** Plugins that ship inside pf. A new one is one import and one line here. */
-export const BUILTIN_PLUGINS: Plugin[] = [awsPlugin, yubikeyPlugin, systemPlugin, dbPlugin, ioPlugin, csvPlugin, pdfPlugin];
+export const BUILTIN_PLUGINS: Plugin[] = [awsPlugin, criPlugin, yubikeyPlugin, systemPlugin, chromePlugin, dbPlugin, ioPlugin, csvPlugin, jsonPlugin, pdfPlugin, excelPlugin];
 
-/** Built-in plugins, then the ones installed from the registry (loaded at startup). */
+/**
+ * Built-in plugins, then the ones installed from the registry. The checkout's own pipe or query
+ * package, when pf is running inside it, replaces a plugin of the same name.
+ */
 export function activePlugins(): Plugin[] {
-  return [...BUILTIN_PLUGINS, ...loadedPlugins().map((l) => l.plugin)];
+  const list = [...BUILTIN_PLUGINS, ...loadedPlugins().map((l) => l.plugin)];
+  const own = ownPlugin();
+  if (!own) return list;
+  return [...list.filter((p) => p.name !== own.plugin.name), own.plugin];
 }
 
 export function pluginCommands(): Command[] {
@@ -25,7 +36,10 @@ export function pluginCommands(): Command[] {
 }
 
 export function pluginEntries(ctx: Context): Entry[] {
+  const own = ownPlugin();
   return activePlugins().flatMap((p) => {
+    // In its own repo the per-pipe entries replace the single "list them" entry, so it is not shown twice.
+    if (own && p === own.plugin && typeof p.own === 'function') return [];
     try {
       return p.entries?.(ctx) ?? [];
     } catch {

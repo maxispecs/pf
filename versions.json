@@ -1,98 +1,237 @@
 {
   "stack": {
-    "version": "3.23",
-    "since": "2026-11-20"
+    "version": "5.3",
+    "since": "2026-12-03"
+  },
+  "categories": {
+    "sdk": {
+      "color": "#f0883e"
+    },
+    "plugins": {
+      "color": "#5cb85c"
+    },
+    "db": {
+      "color": "#f0883e"
+    },
+    "integrations": {
+      "color": "#8b949e"
+    },
+    "system": {
+      "color": "#e5534b"
+    },
+    "io": {
+      "color": "#b180d7"
+    },
+    "skills": {
+      "color": "#e86aa8"
+    }
   },
   "packages": {
-    "packages/db-mysql": {
+    "packages/app-pulpfixer": {
       "version": "1.1",
-      "since": "2026-11-19",
-      "type": "node"
+      "since": "2026-12-03",
+      "type": "node",
+      "category": "system",
+      "featured": "promoted"
+    },
+    "packages/db-dynamodb": {
+      "version": "2.1",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "db"
+    },
+    "packages/db-mysql": {
+      "version": "1.2",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "db"
     },
     "packages/db-postgres": {
-      "version": "1.2",
-      "since": "2026-11-20",
-      "type": "node"
+      "version": "1.3",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "db"
     },
     "packages/docs": {
-      "version": "2.8",
-      "since": "2026-11-20",
-      "type": "node"
+      "version": "2.75",
+      "since": "2026-12-03",
+      "type": "node",
+      "featured": "regular",
+      "category": "sdk"
     },
-    "packages/ext-bg-tone": {
-      "version": "1.12",
-      "since": "2026-11-17",
-      "type": "node"
+    "packages/ext-chrome-bridge": {
+      "version": "1.0",
+      "since": "2026-12-03",
+      "type": "node",
+      "category": "integrations"
+    },
+    "packages/ext-chrome-likey": {
+      "version": "1.6",
+      "since": "2026-12-03",
+      "type": "node",
+      "category": "integrations",
+      "featured": "regular"
+    },
+    "packages/ext-pulpfixer-vscode": {
+      "version": "2.34",
+      "since": "2026-12-03",
+      "type": "node",
+      "category": "integrations",
+      "featured": "regular"
     },
     "packages/kit": {
-      "version": "6.12",
-      "since": "2026-11-20",
-      "type": "node"
+      "version": "6.24",
+      "since": "2026-12-03",
+      "type": "node",
+      "category": "sdk"
     },
     "packages/plugin-aws": {
-      "version": "5.2",
-      "since": "2026-11-17",
-      "type": "node"
+      "version": "6.2",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "plugins"
+    },
+    "packages/plugin-chrome": {
+      "version": "1.3",
+      "since": "2026-12-03",
+      "type": "node",
+      "category": "integrations"
+    },
+    "packages/plugin-cri": {
+      "version": "1.1",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "plugins"
     },
     "packages/plugin-csv": {
-      "version": "1.0",
-      "since": "2026-11-20",
-      "type": "node"
+      "version": "1.1",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "io"
     },
     "packages/plugin-db": {
-      "version": "1.3",
-      "since": "2026-11-20",
-      "type": "node"
+      "version": "1.8",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "db",
+      "featured": "regular"
+    },
+    "packages/plugin-excel": {
+      "version": "1.1",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "io"
     },
     "packages/plugin-io": {
-      "version": "1.0",
-      "since": "2026-11-20",
-      "type": "node"
+      "version": "1.3",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "io",
+      "featured": "regular"
+    },
+    "packages/plugin-json": {
+      "version": "1.1",
+      "since": "2026-12-03",
+      "type": "node",
+      "category": "io"
     },
     "packages/plugin-pdf": {
-      "version": "1.0",
-      "since": "2026-11-20",
-      "type": "node"
+      "version": "1.1",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.4",
-      "since": "2026-11-17",
-      "type": "node"
+      "version": "1.37",
+      "since": "2026-12-03",
+      "type": "node",
+      "category": "system",
+      "featured": "regular"
     },
     "packages/plugin-yubikey": {
-      "version": "1.1",
-      "since": "2026-11-17",
-      "type": "node"
+      "version": "1.2",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "plugins"
     },
     "packages/preset-cursor": {
-      "version": "1.1",
-      "since": "2026-11-17",
-      "type": "node"
-    },
-    "packages/preset-suite": {
       "version": "1.2",
-      "since": "2026-11-17",
-      "type": "node"
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "system"
+    },
+    "packages/preset-obsidian": {
+      "version": "1.1",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "7.4",
-      "since": "2026-11-20",
-      "type": "node"
+      "version": "8.23",
+      "since": "2026-12-03",
+      "type": "node",
+      "featured": "main"
+    },
+    "packages/skill-repo": {
+      "version": "1.1",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "skills"
+    },
+    "packages/skill-version": {
+      "version": "1.4",
+      "since": "2026-12-02",
+      "type": "node",
+      "category": "skills"
+    },
+    "packages/suite": {
+      "version": "3.1",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "system",
+      "featured": "promoted"
     },
     "packages/template-io-adapter": {
-      "version": "1.0",
-      "since": "2026-11-20",
-      "type": "node"
+      "version": "1.1",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "sdk"
     },
     "packages/template-pipe-package": {
-      "version": "1.0",
-      "since": "2026-11-20",
-      "type": "node"
+      "version": "1.3",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "sdk"
+    },
+    "packages/template-plugin": {
+      "version": "1.1",
+      "since": "2026-12-02",
+      "type": "node",
+      "category": "sdk"
     },
     "packages/template-query-package": {
-      "version": "1.0",
-      "since": "2026-11-19",
-      "type": "node"
+      "version": "1.3",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "sdk"
+    },
+    "packages/template-scratch": {
+      "version": "1.1",
+      "since": "2026-12-01",
+      "type": "node",
+      "category": "sdk"
+    },
+    "packages/template-skill": {
+      "version": "1.1",
+      "since": "2026-12-02",
+      "type": "node",
+      "category": "sdk"
+    },
+    "workbench": {
+      "version": "0.2",
+      "since": "2026-11-20",
+      "type": "node",
+      "category": "sdk"
     }
   }
 }

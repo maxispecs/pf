@@ -104,6 +104,18 @@ Claude's `--allowedTools` and `--mcp-config` take every following argument, so t
 
 `pf_run`, `pf_bump` and `pf_deploy_staging` are not on the list, so Claude asks you before each call.
 
+### Token usage (`pf agent usage`)
+
+```bash
+pf agent usage                       # totals per agent
+pf agent usage --since 7d --by repo  # last week, per repo folder (--by agent|model|repo|day)
+pf agent usage --json                # { schema: 1, by, total, groups } for scripts
+```
+
+`--since` takes `24h`, `7d`, `2w`, `3m` (30-day months) or a date. The table shows runs, input, output, cached (cache reads and writes), total tokens and the cost the CLI reported.
+
+pf counts the tasks that exit on their own (`pf rp --deploy`, and any other run in print mode with stream-json events). Their closing line shows the tokens (`agent finished in 41s, 6 turns, 58k tokens (50k cached), $0.42`), and each run adds one line to `~/.pf/agent/usage.jsonl` (mode 0600): time, agent, model, repo folder, the four counts, turns, cost, duration and whether it ended in error. Never a prompt or an answer. A run that stopped with an error is counted, since its tokens were spent. **Not counted:** an interactive session (the CLI owns the terminal and tells pf nothing), Codex (no event stream), and the one-shot text calls (`pf repo commit` messages). The counts are what the CLI reports in its final result event; a CLI that sends none leaves the run out of the log.
+
 ## The tools
 
 | Tool | What it does | Read-only | Approval |
@@ -136,8 +148,8 @@ pf agent "find errors in /ecs/api logs from the last hour"        # logs scope (
 
 A staging deploy returns the plan until the call passes `confirm`, and the agent CLI asks before running it. Production is never targeted, and neither is a repo's bare `deploy` (the `deploy` entry in `pulpfixer.json`): only you run `pf deploy`.
 
-The agent also sets up deploys for repos that deploy through their own helper script (`./tl d`, `./al d`). `pf rp` asks which `pulpfixer.json` key to write, then starts the agent with the bundled `deploy-setup` skill (`packages/pulpfixer/assets/skills/deploy-setup/SKILL.md`) in print mode, so Claude exits when the file is written and pf previews `pf d`. pf streams the run as it goes: what the agent says, each tool it calls and anything that fails. The agent reads the repo's deploy notes and helper, prefers the dev-machine command over a server-only one, and writes the entry (with `"message": true` when the command commits). It never runs the deploy. See [Tools and repo setup](/commands/tools-and-repo).
+The agent also sets up deploys for repos that deploy through their own helper script (`./tl d`, `./al d`). `pf rp` asks which `pulpfixer.json` key to write, then starts the agent with the `deploy-setup` skill (`packages/skill-repo/skills/deploy-setup/SKILL.md`) in print mode, so Claude exits when the file is written and pf previews `pf d`. pf streams the run as it goes: what the agent says, each tool it calls and anything that fails. pf offers it only a whole deploy that runs from the checkout (not a step such as `deploy_migrations.sh`, a platform hook, a stub or a server-only helper). The agent reads the repo's deploy notes and helper, checks without running anything that the command can work here, and writes the entry (with `"message": true` when the command commits). When nothing qualifies it writes nothing. It never runs the deploy. See [Tools and repo setup](/commands/tools-and-repo).
 
-In a repo made with `pf template apply query-package` the agent writes the queries with the bundled `query-package` skill (`packages/pulpfixer/assets/skills/query-package/SKILL.md`). It asks you for the schema, since it has no database tools and never connects, writes each query with the `sql` template, adds a test per query, runs typecheck, test and build with `pf_run` and bumps the version with `pf_bump`. It does not publish: you run `pf ps`. See [Writing a query package](/plugins/writing-a-query-package).
+In a repo made with `pf template apply query-package` (created in the suite's repos folder, `~/dev` unless `pf suite config` says otherwise; the agent `cd`s to the path apply prints) the agent writes the queries with the bundled `query-package` skill (`packages/pulpfixer/assets/skills/query-package/SKILL.md`). It asks you for the schema, since it has no database tools and never connects, writes each query with the `sql` template, adds a test per query, runs typecheck, test and build with `pf_run` and bumps the version with `pf_bump`. It does not publish: you run `pf ps`. See [Writing a query package](/plugins/writing-a-query-package).
 
 In a repo made with `pf template apply pipe-package` (or `io-adapter`) the agent follows the bundled `pipe-package` (or `io-adapter`) skill the same way: it asks you for the schema and a sample of each CSV, declares every input and output with an adapter builder, writes the pipe, tests it with the memory adapter, the fake driver and temp files, runs the checks and bumps the version. There are no agent tools for IO: it never runs a pipe, reads a database or opens a CSV through pf, because rows can hold user data. You run the pipe and `pf ps`. See [Writing a pipe package](/plugins/writing-a-pipe-package) and [Writing an IO adapter](/plugins/writing-an-io-adapter).

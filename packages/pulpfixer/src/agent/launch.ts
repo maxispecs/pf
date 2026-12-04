@@ -127,7 +127,7 @@ export async function startAgent(ctx: Context, opts: StartOptions = {}): Promise
   // The persona is the whole system prompt. Echoing the argv prints it as the command line,
   // which is what a dry run is for and what a live session should not flash before the CLI starts.
   if (!opts.dryRun) process.stderr.write(`${c.dim(`starting ${choice.agent.label}${launch.stream ? ', it exits when the task is done' : ''}`)}\n`);
-  if (launch.stream && !opts.dryRun) return runStreaming(launch.argv, ctx.workdir);
+  if (launch.stream && !opts.dryRun) return runStreaming(launch.argv, ctx.workdir, choice.agent.id);
   return runCmd({ argv: launch.argv, cwd: ctx.workdir }, { dryRun: opts.dryRun, quiet: true, base: ctx.workdir });
 }
 

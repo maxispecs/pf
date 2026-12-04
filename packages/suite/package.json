@@ -1,0 +1,22 @@
+{
+  "name": "@pulpfixer/suite",
+  "version": "3.1.0",
+  "description": "pf suite: the list of system additions that go with pf (Cursor standard + the pulpfixer extension, optional Obsidian), enabled with pf suite enable",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./suite.json": "./suite.json"
+  },
+  "files": [
+    "suite.json"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  },
+  "keywords": [
+    "cellars:category=system"
+  ]
+}

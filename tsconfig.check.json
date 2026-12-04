@@ -13,9 +13,15 @@
     "packages/template-pipe-package/files/src",
     "packages/template-pipe-package/files/tests",
     "packages/template-io-adapter/files/src",
-    "packages/template-io-adapter/files/tests"
+    "packages/template-io-adapter/files/tests",
+    "packages/template-scratch/files/src",
+    "packages/template-scratch/files/tests",
+    "packages/template-plugin/files/src",
+    "packages/template-plugin/files/tests"
   ],
   "exclude": [
-    "packages/ext-bg-tone"
+    "packages/ext-pulpfixer-vscode",
+    "packages/ext-chrome-likey",
+    "packages/ext-chrome-bridge"
   ]
 }

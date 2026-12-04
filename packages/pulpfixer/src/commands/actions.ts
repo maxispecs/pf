@@ -4,7 +4,8 @@ import type { Command } from '@pulpfixer/kit/types';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag, takeOption } from '@pulpfixer/kit/util';
-import { defaultMeta } from '../actionmeta.js';
+import { buildStack, displayVersion, version } from '@pulpfixer/kit/version';
+import { defaultMeta, EXTRA_ACTIONS } from '../actionmeta.js';
 import { entriesFor } from '../menu.js';
 
 /** One thing the repo can do, as `pf actions --json` lists it (editors draw the featured ones as buttons). */
@@ -18,8 +19,21 @@ export interface ActionInfo {
   /** Codicon name. */
   icon: string;
   featured: boolean;
+  /** Conditions that must all hold for an editor to show its button (`changes`, `unpushed`, `pfBehind`); empty: always. */
+  when: string[];
   /** The pf arguments that run it (`pf deploy staging`). */
   argv: string[];
+  /** Where it comes from: `repo` (the repo's helpers, commands and own pipes or queries), `scratch` (a scratch action of yours) or `pf` (pf's own command). Additive. */
+  origin: 'repo' | 'scratch' | 'pf';
+  /** For a scratch action: `script`, `pipes`, `queries` or `pipes+queries`. */
+  kind?: string;
+}
+
+/** The pf that printed the document: an editor compares `stack` with the repo's `versions.json` (the `pfBehind` condition). */
+export interface PfInfo {
+  version: string;
+  /** The stack version this pf was built from; null for a build with no stamp. */
+  stack: string | null;
 }
 
 /** Bump when a field of `ActionInfo` changes meaning; the JSON carries it so a client can refuse a newer shape. */
@@ -45,16 +59,43 @@ export function listActions(ctx: Context): ActionInfo[] {
       group: e.group,
       icon: over?.icon ?? e.icon ?? d.icon,
       featured: over?.featured ?? e.featured ?? d.featured,
+      // `e.when` already holds a custom command's own `when`, else the default.
+      when: over?.when ?? e.when ?? d.when ?? [],
       argv: e.argv,
+      origin: e.origin === 'scratch' ? 'scratch' : 'repo',
+      ...(e.kind ? { kind: e.kind } : {}),
+    });
+  }
+  // pf's own commands that fit any repo (`git:push` with no remote yet, `agent`, `update`, ...): offered on
+  // the settings page, never featured unless the repo says so. A repo action or custom command with the same id wins.
+  const taken = new Set(list.map((a) => a.id));
+  for (const x of EXTRA_ACTIONS) {
+    if (taken.has(x.id) || (x.needsGit && !ctx.repo.hasGit)) continue;
+    const over = ctx.config.actions?.[x.id];
+    const d = defaultMeta(x.id);
+    list.push({
+      id: x.id,
+      label: x.summary,
+      summary: x.summary,
+      group: x.group,
+      icon: over?.icon ?? d.icon,
+      featured: over?.featured ?? false,
+      when: over?.when ?? d.when ?? [],
+      argv: x.argv,
+      origin: 'pf',
     });
   }
   return list;
 }
 
 /** The JSON document `pf actions --json` prints. */
-export function actionsDocument(ctx: Context, all: boolean): { schema: number; repo: string | null; actions: ActionInfo[] } {
+export function actionsDocument(
+  ctx: Context,
+  all: boolean,
+  pf: PfInfo = { version: version(), stack: buildStack() },
+): { schema: number; repo: string | null; pf: PfInfo; actions: ActionInfo[] } {
   const actions = listActions(ctx);
-  return { schema: ACTIONS_SCHEMA, repo: ctx.repo?.name ?? null, actions: all ? actions : actions.filter((a) => a.featured) };
+  return { schema: ACTIONS_SCHEMA, repo: ctx.repo?.name ?? null, pf, actions: all ? actions : actions.filter((a) => a.featured) };
 }
 
 const w = (s: string) => process.stdout.write(s + '\n');
@@ -63,20 +104,30 @@ const fail = (msg: string) => {
   return 1;
 };
 
+/** The footer of the table: the pf that listed the actions and the stack it was built from. */
+export function pfLine(pf: PfInfo): string {
+  return `pf ${displayVersion(pf.version)} (${pf.stack ? displayVersion(pf.stack) : 'unknown: a build with no stamp'})`;
+}
+
 function printTable(ctx: Context, all: boolean): number {
   const c = out();
-  const actions = actionsDocument(ctx, all).actions;
+  const doc = actionsDocument(ctx, all);
+  const actions = doc.actions;
   if (!ctx.repo) return fail('pf actions needs a repo. Run it inside a project directory.');
   if (!actions.length) {
     w(`No ${all ? '' : 'featured '}actions in ${ctx.repo.name}.${all ? '' : ` ${termLine('pf actions --all', c)} lists every action.`}`);
+    w(c.dim(pfLine(doc.pf)));
     return 0;
   }
   const idW = Math.max(...actions.map((a) => a.id.length));
   const iconW = Math.max(...actions.map((a) => a.icon.length));
   w(`${c.bold(ctx.repo.name)}  ${c.dim(all ? 'every action; * = featured (a button)' : 'featured actions (a button each)')}`);
   for (const a of actions) {
-    w(`  ${a.featured ? '*' : ' '} ${c.bold(a.id.padEnd(idW))}  ${c.dim(a.icon.padEnd(iconW))}  ${a.summary}  ${c.dim(`pf ${a.argv.join(' ')}`)}`);
+    // Scratch actions say so (and what they hold); the repo's own actions and pf's commands need no mark.
+    const mark = a.origin === 'scratch' ? c.dim(`  [scratch ${a.kind ?? ''}]`.replace(' ]', ']')) : '';
+    w(`  ${a.featured ? '*' : ' '} ${c.bold(a.id.padEnd(idW))}  ${c.dim(a.icon.padEnd(iconW))}  ${a.summary}  ${c.dim(`pf ${a.argv.join(' ')}`)}${mark}${a.when.length ? c.dim(`  (when ${a.when.join(' + ')})`) : ''}`);
   }
+  w(c.dim(pfLine(doc.pf)));
   return 0;
 }
 

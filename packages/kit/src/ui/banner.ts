@@ -5,6 +5,8 @@ import { compareVersions } from '../util.js';
 
 export interface BannerInfo {
   version: string;
+  /** The stack (whole repo) version this pf was built from; absent for a pf with no build stamp. */
+  stack?: string | null;
   /** Repo name, when inside a repo. */
   repo?: string;
   /** Detected stack labels. */
@@ -15,9 +17,14 @@ export interface BannerInfo {
   local?: boolean;
 }
 
+/** 256-color gray of the name in the banner when `PF_BANNER_GRAY` is set. */
+const BANNER_GRAY = 245;
+
 /** The one-line banner every pf invocation prints. Goes to stderr so stdout stays pipeable. */
 export function renderBanner(info: BannerInfo, c = err()): string {
-  const parts = [`${c.bold(c.red('pf'))} ${c.bold('v' + displayVersion(info.version))}${info.local ? ' ' + c.yellow('(local)') : ''}`];
+  // The editor's repo action buttons set PF_BANNER_GRAY so the name recedes in their terminals.
+  const name = process.env.PF_BANNER_GRAY ? c.bold(c.fg(BANNER_GRAY, 'pf')) : c.bold(c.red('pf'));
+  const parts = [`${name} ${c.bold('v' + displayVersion(info.version))}${info.local ? ' ' + c.yellow('(local)') : ''}${info.stack ? ' ' + c.dim('(v' + displayVersion(info.stack) + ')') : ''}`];
   if (info.repo) {
     const stacks = info.stacks?.length ? `  ${c.dim(info.stacks.join(', '))}` : '';
     parts.push(`${c.cyan(info.repo)}${stacks}`);

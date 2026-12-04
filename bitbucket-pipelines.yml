@@ -1,4 +1,4 @@
-# Bitbucket Pipelines: check every push, publish to the cellars staging registry on demand.
+# Bitbucket Pipelines: a pull request publishes to staging when it targets dev (else it only checks), publish to the cellars staging registry on demand.
 #
 # The publish step is the same thing `pf publish staging` / `pf ps` runs locally: `pnpm run publish:cellars`
 # (scripts/release.mjs --publish). It publishes every package whose version the registry lacks, in dependency
@@ -20,10 +20,16 @@ definitions:
   steps:
     - step: &check
         name: Typecheck, test, build
+        # installing needs the cellars token, which lives in the Staging deployment environment
+        deployment: staging
         caches:
           - pnpm
         script:
           - npm install -g pnpm@12
+          # pnpm 12 ignores `${NPM_TOKEN}` in the repo .npmrc, so give it the token through the user-level
+          # .npmrc (the token never lands in the repo and the line is not echoed)
+          - test -n "$NPM_TOKEN" || { echo "NPM_TOKEN is not set (Repository settings -> Pipelines -> Repository variables)"; exit 1; }
+          - printf '//cellars.staging.pangenea.com/:_authToken=%s\n' "$NPM_TOKEN" > "$HOME/.npmrc"
           # the docs site (Amplify builds it) is not part of the checks or the release
           - pnpm install --frozen-lockfile --filter '!@pulpfixer/docs'
           - pnpm run typecheck
@@ -37,21 +43,42 @@ definitions:
           - pnpm
         script:
           - npm install -g pnpm@12
-          - pnpm install --frozen-lockfile --filter '!@pulpfixer/docs'
           - test -n "$NPM_TOKEN" || { echo "NPM_TOKEN is not set (Repository settings -> Pipelines -> Repository variables)"; exit 1; }
+          - printf '//cellars.staging.pangenea.com/:_authToken=%s\n' "$NPM_TOKEN" > "$HOME/.npmrc"
+          - pnpm install --frozen-lockfile --filter '!@pulpfixer/docs'
           # checks (typecheck, test, build), then pnpm publish of every new version
           - pnpm run publish:cellars
 
 pipelines:
-  default:
-    - step: *check
+  # No `default:` and no `dev` rule: those fire on every branch push and on the merge, which gave a pull
+  # request several pipelines. A pull request is the one trigger: into `dev` it publishes to the cellars
+  # staging registry (the checks run first), into any other branch it only checks. Bitbucket cannot filter a
+  # pull-requests rule by destination (the pattern matches the source branch), so the step decides.
   branches:
     main:
       - step: *check
       - step: *publish-staging
   pull-requests:
     '**':
-      - step: *check
+      - step:
+          name: Pull request (publish to staging when it targets dev)
+          # NPM_TOKEN is a variable of the Staging deployment environment (Repository settings -> Pipelines
+          # -> Deployments), so a step only sees it when it names that environment
+          deployment: staging
+          caches:
+            - pnpm
+          script:
+            - npm install -g pnpm@12
+            - test -n "$NPM_TOKEN" || { echo "NPM_TOKEN is not set (Repository settings -> Pipelines -> Repository variables)"; exit 1; }
+            - printf '//cellars.staging.pangenea.com/:_authToken=%s\n' "$NPM_TOKEN" > "$HOME/.npmrc"
+            - pnpm install --frozen-lockfile --filter '!@pulpfixer/docs'
+            - |
+              if [ "$BITBUCKET_PR_DESTINATION_BRANCH" = "dev" ]; then
+                # checks (typecheck, test, build), then pnpm publish of every new version
+                pnpm run publish:cellars
+              else
+                pnpm run typecheck && pnpm run test && pnpm run build
+              fi
   # Run from the Bitbucket UI (Pipelines -> Run pipeline -> Custom) to publish from any branch.
   # The first step of a pipeline cannot be manual, so this one drops the trigger.
   custom:

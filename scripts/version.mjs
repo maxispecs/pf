@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 // Revision of this CLI, bumped whenever it changes. `--cli-version` prints it so the /ver skill
 // can tell whether a repo's copy is older than the skill's. Copies without it count as 0.
-const CLI_VERSION = 7;
+const CLI_VERSION = 12;
 const MANIFEST = 'versions.json';
 // Events a repo can hook into through the "hooks" key of versions.json.
 const HOOK_EVENTS = ['postSync', 'preCommit'];
@@ -43,6 +43,24 @@ Commands:
                           Bumping any number of packages also bumps the stack minor
                           once for this command. Each version this command changes
                           records today's date as "since".
+  feature [--level <level>] <target> [<target> ...]
+                          Feature packages at a level (default regular):
+                            regular   first inside its own category group
+                            promoted  in the block right after the stack row
+                            main      on top of the list, above the stack row (any number of packages)
+                          Stored as "featured" on each package of versions.json.
+                          Does not change any version.
+  unfeature <target> [<target> ...]
+                          Take packages out of the featured levels.
+  category [<name>] [--color <#hex|none>] [--remove]
+                          With no name, list the categories. With a name, create the category
+                          (or change its color); --remove deletes it and clears it from its
+                          packages. Stored in the "categories" object of versions.json (its order
+                          is the group order). Does not change any version.
+  categorize <category> <target> [<target> ...]
+                          Put packages in a category (create it first with "category").
+  categorize --none <target> [<target> ...]
+                          Take packages out of their category.
   init                    Create versions.json from discovered packages, or add newly
                           discovered packages to an existing one. New versions record
                           today's date as "since".
@@ -56,9 +74,15 @@ VER_STACK, VER_CHANGES (JSON), VER_FILES (newline separated).
 
 Options:
   --json                  (list) machine-readable output
-  --dry-run               (bump, init, sync) show changes without writing files
+  --dry-run               (bump, feature, unfeature, category, categorize, init, sync) show changes without writing files
   --no-hooks              (bump, sync, commit button) do not run hooks
   --prune                 (init) drop packages from versions.json that no longer exist
+  --color <#rgb|#rrggbb|none>
+                          (category) the category color, shown in "list" and in editors
+  --remove                (category) delete the category
+  --none                  (categorize) clear the category of the targets
+  --level <regular|promoted|main>
+                          (feature) the level to feature the targets at (default regular)
   --root <dir>            repo root (default: nearest dir with versions.json, or cwd for init)
   --cli-version           print this CLI's revision number
   -h, --help              show this help
@@ -80,12 +104,28 @@ function palette(stream) {
   return {
     bold: paint('1'), dim: paint('2'), red: paint('31'), green: paint('32'), yellow: paint('33'),
     blue: paint('34'), magenta: paint('35'), cyan: paint('36'), boldGreen: paint('1;32'), boldMagenta: paint('1;35'),
-    boldCyan: paint('1;36'),
+    boldCyan: paint('1;36'), boldYellow: paint('1;33'),
   };
 }
 
 const c = palette(process.stdout);
 const cErr = palette(process.stderr);
+// A category color (#rgb or #rrggbb) as a painter: 24-bit color on terminals that say they have it,
+// else the nearest of the 256-color cube; plain text when colors are off.
+function hexRgb(hex) {
+  const h = hex.slice(1);
+  const full = h.length === 3 ? [...h].map((x) => x + x).join('') : h;
+  return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+}
+function hexPaint(hex, stream = process.stdout) {
+  if (!hex || !colorEnabled(stream)) return String;
+  const [r, g, b] = hexRgb(hex);
+  const truecolor = /truecolor|24bit/i.test(process.env.COLORTERM ?? '');
+  const code = truecolor
+    ? `38;2;${r};${g};${b}`
+    : `38;5;${16 + 36 * Math.round(r / 51) + 6 * Math.round(g / 51) + Math.round(b / 51)}`;
+  return (s) => `\x1b[${code}m${s}\x1b[0m`;
+}
 const colorType = (type) => ({ node: c.green, python: c.blue, php: c.red, skill: c.yellow, stack: c.magenta })[type] ?? String;
 const colorTarget = (target) => (target === 'stack' ? c.boldMagenta(target) : c.cyan(target));
 
@@ -196,7 +236,30 @@ function readPackageJson(dir) {
   return exists(file) ? readJson(file) : null;
 }
 
-function writeNodeVersion(dir, version, dryRun) {
+// The npm keyword that tells the cellars registry which category (project tab) a package belongs to.
+const CATEGORY_KEYWORD = 'cellars:category=';
+
+// package.json text with the category keyword set (a name) or removed (null), first in "keywords"; other
+// keywords are kept in order. The text is returned as is when nothing changes or it is not valid JSON.
+function withCategoryKeyword(text, category) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  const before = Array.isArray(data.keywords) ? data.keywords : null;
+  const kept = (before ?? []).filter((k) => !(typeof k === 'string' && k.startsWith(CATEGORY_KEYWORD)));
+  const keywords = category ? [`${CATEGORY_KEYWORD}${category}`, ...kept] : kept;
+  if (JSON.stringify(keywords) === JSON.stringify(before ?? [])) return text;
+  if (keywords.length) data.keywords = keywords;
+  else delete data.keywords;
+  const indent = /^[ \t]+(?=")/m.exec(text)?.[0] ?? '  ';
+  return JSON.stringify(data, null, indent) + (text.endsWith('\n') ? '\n' : '');
+}
+
+// `category` is the package's category name to hint, null to drop a hint, undefined to leave keywords alone.
+function writeNodeVersion(dir, version, dryRun, category) {
   const file = path.join(dir, 'package.json');
   if (!exists(file)) return { file, status: 'missing' };
   const text = readText(file);
@@ -222,6 +285,7 @@ function writeNodeVersion(dir, version, dryRun) {
     next = JSON.stringify(out, null, indent);
     if (text.endsWith('\n')) next += '\n';
   }
+  if (category !== undefined) next = withCategoryKeyword(next, category);
   if (next === text) return { file, status: 'unchanged' };
   if (!dryRun) writeAtomic(file, next);
   return { file, status: 'updated', version: native };
@@ -333,6 +397,7 @@ function writePhpVersion(dir, version, dryRun) {
     next = JSON.stringify(out, null, indent);
     if (text.endsWith('\n')) next += '\n';
   }
+  if (category !== undefined) next = withCategoryKeyword(next, category);
   if (next === text) return { file, status: 'unchanged' };
   if (!dryRun) writeAtomic(file, next);
   return { file, status: 'updated', version: native };
@@ -420,11 +485,19 @@ function readNative(root, rel, type) {
   return { name: pkg?.name ?? null, version: pkg?.version ?? null };
 }
 
-function syncPackage(root, rel, type, version, dryRun) {
+// A node package also gets its category as a keyword (`categoryHint(manifest, rel)`), which cellars turns
+// into a project tab when the package is published. Other package types have no such hint.
+function syncPackage(root, rel, type, version, dryRun, category) {
   const dir = path.join(root, rel);
   if (type === 'skill') return writeSkillVersion(dir, version, dryRun);
   if (type === 'php') return writePhpVersion(dir, version, dryRun);
-  return type === 'python' ? writePythonVersion(dir, version, dryRun) : writeNodeVersion(dir, version, dryRun);
+  return type === 'python' ? writePythonVersion(dir, version, dryRun) : writeNodeVersion(dir, version, dryRun, category);
+}
+
+// The category to hint for a package: its category when the manifest defines it, else null (no hint).
+function categoryHint(manifest, rel) {
+  const name = manifest.packages[rel]?.category;
+  return typeof name === 'string' && manifest.categories && Object.prototype.hasOwnProperty.call(manifest.categories, name) ? name : null;
 }
 
 // The root VERSION file is a stack manifest when it exists, or when the repo is a PHP app
@@ -645,8 +718,108 @@ function loadManifest(root) {
     }
   }
   loadHooks(data);
+  loadFeatured(data);
+  loadCategories(data);
   return data;
 }
+
+const CATEGORY_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+// Validates the optional "categories" key (an ordered object: name -> { color? }) and each package's
+// optional "category" (a string). Returns [{ name, color }] in file order; color is null when unset.
+// A package may name a category that is not defined: collectWarnings reports it, it counts as none.
+function loadCategories(manifest) {
+  const raw = manifest.categories;
+  const list = [];
+  if (raw != null) {
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new CliError(`Invalid "categories" in ${MANIFEST}: expected an object of category names`);
+    }
+    for (const [name, value] of Object.entries(raw)) {
+      if (!name.trim() || name !== name.trim() || /[\x00-\x1f]/.test(name)) {
+        throw new CliError(`Invalid category name "${name}" in ${MANIFEST}: no leading or trailing spaces, no control characters`);
+      }
+      if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+        throw new CliError(`Invalid category "${name}" in ${MANIFEST}: expected an object like { "color": "#4aa3ff" }`);
+      }
+      if (value.color != null && (typeof value.color !== 'string' || !CATEGORY_COLOR.test(value.color))) {
+        throw new CliError(`Invalid color "${value.color}" for category "${name}" in ${MANIFEST}: expected #rgb or #rrggbb`);
+      }
+      list.push({ name, color: value.color ?? null });
+    }
+  }
+  for (const [rel, pkg] of Object.entries(manifest.packages ?? {})) {
+    if (pkg.category != null && (typeof pkg.category !== 'string' || !pkg.category.trim())) {
+      throw new CliError(`Invalid category for ${rel} in ${MANIFEST}: expected a category name`);
+    }
+  }
+  return list;
+}
+
+const FEATURE_LEVELS = ['regular', 'promoted', 'main'];
+
+// Validates the featured levels: each package's optional "featured" is one of FEATURE_LEVELS (any number
+// of packages can be "main"). A legacy top-level "featured" array (an ordered list of paths, from before the
+// levels) is migrated in memory: its packages become "promoted" (an explicit level wins) and the key is
+// dropped, so the next write stores the levels on the packages. Returns the level of each package.
+function loadFeatured(manifest) {
+  const raw = manifest.featured;
+  if (raw != null) {
+    if (!Array.isArray(raw) || raw.some((x) => typeof x !== 'string' || !x.trim())) {
+      throw new CliError(`Invalid "featured" in ${MANIFEST}: expected an array of package paths (or remove it and use "featured" levels on the packages)`);
+    }
+    for (const rel of raw) {
+      const pkg = manifest.packages?.[rel];
+      if (pkg && pkg.featured == null) pkg.featured = 'promoted';
+    }
+    delete manifest.featured;
+  }
+  const levels = new Map();
+  for (const [rel, pkg] of Object.entries(manifest.packages ?? {})) {
+    if (pkg.featured == null) continue;
+    if (!FEATURE_LEVELS.includes(pkg.featured)) {
+      throw new CliError(`Invalid featured level "${pkg.featured}" for ${rel} in ${MANIFEST}: expected ${FEATURE_LEVELS.join(', ')}`);
+    }
+    levels.set(rel, pkg.featured);
+  }
+  return levels;
+}
+
+// Packages as [rel, pkg, level, category]: the main packages first (sorted), then the promoted ones (sorted), then
+// one group per category in the "categories" order (a group lists its regular featured packages first, then
+// the others, each sorted), then the packages with no (or an undefined) category. `level` is "main",
+// "promoted", "regular" or null; `category` is the defined category's name or null. The stack row goes
+// between the main packages and the rest (the callers place it).
+function orderedPackages(manifest) {
+  const known = new Set(loadCategories(manifest).map((x) => x.name));
+  const categoryOf = (pkg) => (known.has(pkg.category) ? pkg.category : null);
+  const levels = loadFeatured(manifest);
+  const all = Object.entries(manifest.packages)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([rel, pkg]) => [rel, pkg, levels.get(rel) ?? null, categoryOf(pkg)]);
+  const of = (level) => all.filter((row) => row[2] === level);
+  const groups = [...known, null].flatMap((name) => {
+    const rows = all.filter((row) => row[2] !== 'main' && row[2] !== 'promoted' && row[3] === name);
+    return [...rows.filter((row) => row[2] === 'regular'), ...rows.filter((row) => row[2] !== 'regular')];
+  });
+  return [...of('main'), ...of('promoted'), ...groups];
+}
+
+const STAR = '★';
+
+// One glyph per level, so the levels differ by shape and not only by color: an outlined star for
+// regular, a filled star for promoted, a diamond for main.
+const LEVEL_GLYPH = { regular: '☆', promoted: STAR, main: '◆' };
+const paintLevel = (level) => (level === 'main' ? c.boldYellow : c.yellow);
+
+// TARGET column text. When any package is featured, every row gets a 2 character lead so the
+// names stay aligned: the level's glyph for featured packages, blanks for the rest (and the stack).
+function targetLead(level, anyFeatured) {
+  return level ? `${LEVEL_GLYPH[level]} ` : anyFeatured ? '  ' : '';
+}
+
+// The lead as shown (the glyph painted).
+const shownLead = (level, anyFeatured) => (level ? `${paintLevel(level)(LEVEL_GLYPH[level])} ` : targetLead(level, anyFeatured));
 
 // Validates the optional "hooks" key and returns { event: [command, ...] }.
 function loadHooks(manifest) {
@@ -671,7 +844,17 @@ function loadHooks(manifest) {
 
 function saveManifest(root, data, dryRun) {
   const packages = Object.fromEntries(Object.entries(data.packages).sort(([a], [b]) => a.localeCompare(b)));
-  const text = `${JSON.stringify({ ...data, packages }, null, 2)}\n`;
+  // "categories" is written right after "stack" and omitted when empty. The featured levels live on the
+  // packages; a legacy top-level "featured" array is never written back.
+  const out = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (key === 'featured' || key === 'categories') continue;
+    out[key] = key === 'packages' ? packages : value;
+    if (key === 'stack') {
+      if (data.categories && Object.keys(data.categories).length) out.categories = data.categories;
+    }
+  }
+  const text = `${JSON.stringify(out, null, 2)}\n`;
   if (!dryRun) writeAtomic(path.join(root, MANIFEST), text);
 }
 
@@ -744,7 +927,11 @@ function collectWarnings(root, manifest, discovered) {
   for (const [rel, type] of discovered.packages) {
     if (!manifest.packages[rel]) warnings.push(`${rel} (${type}) is on disk but not in ${MANIFEST}. Run "init" to add it.`);
   }
+  const knownCategories = new Set(loadCategories(manifest).map((x) => x.name));
   for (const [rel, pkg] of Object.entries(manifest.packages)) {
+    if (pkg.category != null && !knownCategories.has(pkg.category)) {
+      warnings.push(`${rel} is in category "${pkg.category}", which is not in ${MANIFEST} categories. Run "category ${pkg.category}" to create it or "categorize --none ${rel}" to clear it.`);
+    }
     if (!isDir(path.join(root, rel))) {
       warnings.push(`${rel} is in ${MANIFEST} but not on disk. Run "init --prune" to remove it.`);
       continue;
@@ -772,10 +959,15 @@ function cmdList(root, flags) {
   const prefix = bumpCommandPrefix(root);
   const cmd = (target, part) => `${prefix} ${target} ${part}`;
   const warnings = collectWarnings(root, manifest, discovered);
-  const packages = Object.entries(manifest.packages).map(([rel, pkg]) => ({
+  const categories = loadCategories(manifest);
+  const colorOf = (name) => categories.find((x) => x.name === name)?.color ?? null;
+  const packages = orderedPackages(manifest).map(([rel, pkg, level, category]) => ({
     path: rel,
     name: readNative(root, rel, pkg.type).name,
     type: pkg.type,
+    featured: level !== null,
+    level,
+    category,
     version: pkg.version,
     since: pkg.since ?? null,
     commands: { minor: cmd(rel, 'minor'), major: cmd(rel, 'major') },
@@ -792,6 +984,10 @@ function cmdList(root, flags) {
         since: manifest.stack.since ?? null,
         commands: { minor: cmd('stack', 'minor'), major: cmd('stack', 'major') },
       },
+      // `main` is the first main package (kept for older readers), `mains` lists them all.
+      main: packages.find((p) => p.level === 'main')?.path ?? null,
+      mains: packages.filter((p) => p.level === 'main').map((p) => p.path),
+      categories,
       packages,
       warnings,
     };
@@ -802,22 +998,38 @@ function cmdList(root, flags) {
   const tooling = [discovered.turbo && 'turborepo', discovered.packageManager].filter(Boolean).join(', ');
   console.log(`${c.dim('Repo:')} ${c.bold(root)}${tooling ? ` ${c.dim(`(${tooling})`)}` : ''}\n`);
   const sinceCell = (since) => cell(since ?? '-', c.dim);
+  const anyFeatured = packages.some((p) => p.featured);
+  // Plain text sets the column width; the glyph is colored in the shown text.
+  const targetCell = (target, level, paint) => {
+    const lead = targetLead(level, anyFeatured);
+    return { text: lead + target, shown: shownLead(level, anyFeatured) + paint(target) };
+  };
+  // With categories, rows follow the grouped order, the target takes its category's color and a
+  // CATEGORY column (last, so it never skews the others) names it.
+  const anyCategories = categories.length > 0;
+  const withCategory = (row, p) => (anyCategories ? [...row, cell(p?.category ?? '-', p?.category ? hexPaint(colorOf(p.category)) : c.dim)] : row);
+  const packageRow = (p) => withCategory([
+    targetCell(p.path, p.level, p.category && colorOf(p.category) ? hexPaint(colorOf(p.category)) : c.cyan),
+    cell(p.type, colorType(p.type)), cell(p.version, c.bold),
+    sinceCell(p.since), cell(p.name ?? '-', c.dim),
+  ], p);
+  // The main packages sit on top, above the stack row.
   const rows = [
-    header(['TARGET', 'TYPE', 'VERSION', 'SINCE', 'NAME']),
-    [
-      cell('stack', c.boldMagenta), cell('stack', c.magenta), cell(manifest.stack.version, c.boldMagenta),
+    header(anyCategories ? ['TARGET', 'TYPE', 'VERSION', 'SINCE', 'NAME', 'CATEGORY'] : ['TARGET', 'TYPE', 'VERSION', 'SINCE', 'NAME']),
+    ...packages.filter((p) => p.level === 'main').map(packageRow),
+    withCategory([
+      targetCell('stack', null, c.boldMagenta), cell('stack', c.magenta), cell(manifest.stack.version, c.boldMagenta),
       sinceCell(manifest.stack.since), cell(stackName(root), c.dim),
-    ],
-    ...packages.map((p) => [
-      cell(p.path, c.cyan), cell(p.type, colorType(p.type)), cell(p.version, c.bold),
-      sinceCell(p.since), cell(p.name ?? '-', c.dim),
-    ]),
+    ], null),
+    ...packages.filter((p) => p.level !== 'main').map(packageRow),
   ];
   console.log(table(rows));
   console.log(`\n${c.bold('Bump commands')} ${c.dim('(package bumps raise the stack minor once per command):')}`);
+  const packageCmd = (p) => [commandCell(prefix, p.path, 'minor'), commandCell(prefix, p.path, 'major')];
   const cmdRows = [
+    ...packages.filter((p) => p.level === 'main').map(packageCmd),
     [commandCell(prefix, 'stack', 'minor'), commandCell(prefix, 'stack', 'major')],
-    ...packages.map((p) => [commandCell(prefix, p.path, 'minor'), commandCell(prefix, p.path, 'major')]),
+    ...packages.filter((p) => p.level !== 'main').map(packageCmd),
   ];
   console.log(table(cmdRows, '  '));
   if (warnings.length) {
@@ -869,7 +1081,7 @@ function applyBumps(root, bumps, dryRun, { stackMinorDone = false, noHooks = fal
   saveManifest(root, manifest, dryRun);
   const results = [];
   for (const rel of packageRels) {
-    results.push(syncPackage(root, rel, manifest.packages[rel].type, manifest.packages[rel].version, dryRun));
+    results.push(syncPackage(root, rel, manifest.packages[rel].type, manifest.packages[rel].version, dryRun, categoryHint(manifest, rel)));
   }
   if (changes.some(([t]) => t === 'stack')) results.push(...syncStack(root, manifest.stack.version, dryRun));
   // A failing hook must not hide that the bump was already written, so it is returned, not thrown.
@@ -919,6 +1131,132 @@ function cmdBump(root, positional, flags) {
   printSyncResults(root, results, flags.dryRun);
   printHooks(hooks, flags.dryRun);
   if (hookError) throw hookError;
+}
+
+// Features packages at a level (--level, default regular) or takes them out of the levels. Only each
+// package's "featured" key changes: no version,
+// since, stack bump, native sync or hook is involved.
+function cmdFeature(root, positional, flags, on) {
+  const verb = on ? 'feature' : 'unfeature';
+  if (!positional.length) throw new CliError(`Usage: ${verb} ${on ? '[--level regular|promoted|main] ' : ''}<target> [<target> ...]`);
+  if (!on && flags.level != null) throw new CliError('--level only goes with "feature"; "unfeature" takes a package out of every level');
+  const level = flags.level ?? 'regular';
+  if (!FEATURE_LEVELS.includes(level)) {
+    throw new CliError(`Invalid level "${level}": expected ${FEATURE_LEVELS.join(', ')}`);
+  }
+  const manifest = loadManifest(root);
+  const rels = [];
+  for (const target of positional) {
+    const rel = resolveTarget(root, manifest, target);
+    if (!rel) throw new CliError(`The stack cannot be ${verb}d: only packages can.`);
+    if (!rels.includes(rel)) rels.push(rel);
+  }
+  const rows = [];
+  const name = (l) => (l === 'regular' ? 'featured' : l);
+  for (const rel of rels) {
+    const pkg = manifest.packages[rel];
+    const before = pkg.featured ?? null;
+    const next = on ? level : null;
+    if (next) pkg.featured = next;
+    else delete pkg.featured;
+    const outcome = before === next
+      ? (next ? `already ${name(next)}` : 'not featured')
+      : (next ? (before ? `${name(before)} -> ${name(next)}` : name(next)) : 'unfeatured');
+    rows.push([cell(rel, c.cyan), cell(outcome, before === next ? c.dim : c.green)]);
+  }
+  saveManifest(root, manifest, flags.dryRun);
+  console.log(flags.dryRun ? c.yellow('Dry run, no files written:') : c.green(`Updated ${MANIFEST}:`));
+  console.log(table(rows, '  '));
+}
+
+// Lists the categories, or creates / recolors / removes one. Only the "categories" key (and the
+// "category" of packages in a removed category) changes: no version, since, stack bump, sync or hook.
+function cmdCategory(root, positional, flags) {
+  const manifest = loadManifest(root);
+  const existing = loadCategories(manifest);
+  if (!positional.length) {
+    if (flags.remove || flags.color != null) throw new CliError('Usage: category <name> [--color <#hex|none>] [--remove]');
+    if (!existing.length) {
+      console.log(c.dim('No categories. Create one with: category <name> --color <#hex>'));
+      return;
+    }
+    const counts = (name) => Object.values(manifest.packages).filter((p) => p.category === name).length;
+    const rows = [
+      header(['CATEGORY', 'COLOR', 'PACKAGES']),
+      ...existing.map((x) => [
+        cell(x.name, hexPaint(x.color)), cell(x.color ?? '-', x.color ? hexPaint(x.color) : c.dim), cell(counts(x.name), c.dim),
+      ]),
+    ];
+    console.log(table(rows));
+    return;
+  }
+  if (positional.length > 1) throw new CliError('Usage: category <name> [--color <#hex|none>] [--remove]');
+  const name = positional[0];
+  if (!name.trim() || name !== name.trim() || /[\x00-\x1f]/.test(name)) {
+    throw new CliError(`Invalid category name "${name}": no leading or trailing spaces, no control characters`);
+  }
+  const categories = { ...(manifest.categories ?? {}) };
+  let outcome;
+  if (flags.remove) {
+    if (flags.color != null) throw new CliError('--remove cannot be combined with --color');
+    if (!categories[name]) throw new CliError(`Unknown category "${name}". Run "category" to list them.`);
+    delete categories[name];
+    let cleared = 0;
+    for (const pkg of Object.values(manifest.packages)) {
+      if (pkg.category === name) {
+        delete pkg.category;
+        cleared++;
+      }
+    }
+    outcome = `removed (${cleared} package${cleared === 1 ? '' : 's'} left without a category)`;
+  } else {
+    let color;
+    if (flags.color != null) {
+      if (flags.color === 'none') color = null;
+      else if (CATEGORY_COLOR.test(flags.color)) color = flags.color.toLowerCase();
+      else throw new CliError(`Invalid color "${flags.color}": expected #rgb, #rrggbb or none`);
+    }
+    const before = categories[name];
+    const next = { ...(before ?? {}) };
+    if (color === null) delete next.color;
+    else if (color !== undefined) next.color = color;
+    categories[name] = next;
+    outcome = !before ? 'created' : color !== undefined && color !== (before.color ?? null) ? 'updated' : 'unchanged';
+  }
+  manifest.categories = categories;
+  saveManifest(root, manifest, flags.dryRun);
+  console.log(flags.dryRun ? c.yellow('Dry run, no files written:') : c.green(`Updated ${MANIFEST}:`));
+  console.log(table([[cell(name, hexPaint(categories[name]?.color)), cell(outcome, c.green)]], '  '));
+}
+
+// Puts packages in a category, or (--none) takes them out of theirs. Only each package's "category"
+// key changes, like "feature" changes only "featured".
+function cmdCategorize(root, positional, flags) {
+  const none = flags.none;
+  const usage = 'Usage: categorize <category> <target> [<target> ...]  |  categorize --none <target> [<target> ...]';
+  const [category, ...targets] = none ? [null, ...positional] : positional;
+  if (!targets.length || (!none && !category)) throw new CliError(usage);
+  const manifest = loadManifest(root);
+  const known = loadCategories(manifest).map((x) => x.name);
+  if (!none && !known.includes(category)) {
+    throw new CliError(`Unknown category "${category}"${known.length ? ` (have: ${known.join(', ')})` : ''}. Create it first: category ${category} --color <#hex>`);
+  }
+  const rows = [];
+  for (const target of targets) {
+    const rel = resolveTarget(root, manifest, target);
+    if (!rel) throw new CliError('The stack has no category: only packages do.');
+    const pkg = manifest.packages[rel];
+    const changed = none ? pkg.category != null : pkg.category !== category;
+    if (changed) {
+      if (none) delete pkg.category;
+      else pkg.category = category;
+    }
+    const outcome = none ? (changed ? 'no category' : 'had no category') : (changed ? `-> ${category}` : `already in ${category}`);
+    rows.push([cell(rel, c.cyan), cell(outcome, changed ? c.green : c.dim)]);
+  }
+  saveManifest(root, manifest, flags.dryRun);
+  console.log(flags.dryRun ? c.yellow('Dry run, no files written:') : c.green(`Updated ${MANIFEST}:`));
+  console.log(table(rows, '  '));
 }
 
 // ---------- git helpers (interactive commit button)
@@ -1116,14 +1454,20 @@ function buildInteractiveView(root, flags, status, columns, hover, stackMinorDon
   const warnings = collectWarnings(root, manifest, discovered);
   const tooling = [discovered.turbo && 'turborepo', discovered.packageManager].filter(Boolean).join(', ');
 
+  const ordered = orderedPackages(manifest);
+  const anyFeatured = ordered.some(([, , level]) => level);
+  const packageRows = ordered.map(([rel, pkg, level, category]) => ({
+    target: rel, level, category, type: pkg.type, version: pkg.version, since: pkg.since ?? '-',
+    name: readNative(root, rel, pkg.type).name ?? '-',
+  }));
+  // The main packages sit on top, above the stack row.
   const rows = [
-    { target: 'stack', type: 'stack', version: manifest.stack.version, since: manifest.stack.since ?? '-', name: stackName(root) },
-    ...Object.entries(manifest.packages).map(([rel, pkg]) => ({
-      target: rel, type: pkg.type, version: pkg.version, since: pkg.since ?? '-',
-      name: readNative(root, rel, pkg.type).name ?? '-',
-    })),
+    ...packageRows.filter((r) => r.level === 'main'),
+    { target: 'stack', level: null, type: 'stack', version: manifest.stack.version, since: manifest.stack.since ?? '-', name: stackName(root) },
+    ...packageRows.filter((r) => r.level !== 'main'),
   ];
-  const wTarget = Math.max('TARGET'.length, ...rows.map((r) => r.target.length));
+  for (const r of rows) r.lead = targetLead(r.level, anyFeatured);
+  const wTarget = Math.max('TARGET'.length, ...rows.map((r) => r.lead.length + r.target.length));
   const wType = Math.max('TYPE'.length, ...rows.map((r) => r.type.length));
   const wVersion = Math.max('VERSION'.length, ...rows.map((r) => r.version.length));
   const wSince = Math.max('SINCE'.length, ...rows.map((r) => r.since.length));
@@ -1151,12 +1495,30 @@ function buildInteractiveView(root, flags, status, columns, hover, stackMinorDon
     c.bold(`${' '.repeat(4)}${pad('VERSION', wVersion)}${' '.repeat(4)}`),
     c.bold(pad('SINCE', wSince)), c.bold('NAME'),
   ].join('  '));
+  // With categories, a header line starts each group: the promoted block, each category, then the rest.
+  // A package's target takes its category's color. The header lines shift the rows below them, and
+  // the button hit-boxes use the row's real line index, so they stay right.
+  const categories = loadCategories(manifest);
+  const colorOf = (name) => categories.find((x) => x.name === name)?.color ?? null;
+  let group;
   for (const r of rows) {
+    if (categories.length && r.target !== 'stack' && r.level !== 'main') {
+      const promoted = r.level === 'promoted';
+      const key = promoted ? '\0promoted' : r.category ?? '\0other';
+      if (key !== group) {
+        group = key;
+        const paint = hexPaint(promoted ? null : colorOf(r.category));
+        const label = promoted ? `${STAR} promoted` : r.category ?? 'other';
+        lines.push(promoted || !r.category ? c.dim(`-- ${label}`) : paint(c.bold(`-- ${label}`)));
+      }
+    }
     const screenRow = lines.length + 1;
     const typePaint = colorType(r.type);
     const name = wName >= 4 && r.name.length > wName ? `${r.name.slice(0, wName - 1)}…` : r.name;
+    const targetPaint = r.target === 'stack' ? c.boldMagenta : r.category && colorOf(r.category) ? hexPaint(colorOf(r.category)) : c.cyan;
     lines.push([
-      (r.target === 'stack' ? c.boldMagenta : c.cyan)(pad(r.target, wTarget)),
+      shownLead(r.level, anyFeatured)
+        + targetPaint(pad(r.target, wTarget - r.lead.length)),
       typePaint(pad(r.type, wType)),
       `${plus(r, 'major', c.yellow)} ${c.bold(center(r.version, wVersion))} ${plus(r, 'minor', c.green)}`,
       c.dim(pad(r.since, wSince)),
@@ -1166,7 +1528,7 @@ function buildInteractiveView(root, flags, status, columns, hover, stackMinorDon
     buttons.push({ row: screenRow, x1: xMinor + 1, x2: xMinor + 3, target: r.target, part: 'minor' });
   }
   // Hovering a [+] previews what a click would do.
-  const stackVersion = rows[0].version;
+  const stackVersion = manifest.stack.version;
   const hovered = hover && rows.find((r) => r.target === hover.target);
   const canCommit = commit.available && !flags.dryRun && commit.pending.files.size > 0;
   const preview = () => {
@@ -1372,7 +1734,7 @@ function cmdSync(root, flags) {
   const manifest = loadManifest(root);
   const results = [...syncStack(root, manifest.stack.version, flags.dryRun)];
   for (const [rel, pkg] of Object.entries(manifest.packages)) {
-    if (isDir(path.join(root, rel))) results.push(syncPackage(root, rel, pkg.type, pkg.version, flags.dryRun));
+    if (isDir(path.join(root, rel))) results.push(syncPackage(root, rel, pkg.type, pkg.version, flags.dryRun, categoryHint(manifest, rel)));
   }
   // postSync hooks run even when nothing changed: they may repair files the CLI does not know about.
   const hooks = runPostSync(root, manifest, results, [], { dryRun: flags.dryRun, noHooks: flags.noHooks });
@@ -1385,7 +1747,10 @@ function cmdSync(root, flags) {
 // ---------- main
 
 function parseArgs(argv) {
-  const flags = { json: false, dryRun: false, prune: false, noHooks: false, help: false, cliVersion: false, root: null };
+  const flags = {
+    json: false, dryRun: false, prune: false, noHooks: false, help: false, cliVersion: false, root: null,
+    color: null, remove: false, none: false, level: null,
+  };
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -1393,6 +1758,16 @@ function parseArgs(argv) {
     else if (a === '--dry-run') flags.dryRun = true;
     else if (a === '--prune') flags.prune = true;
     else if (a === '--no-hooks') flags.noHooks = true;
+    else if (a === '--remove') flags.remove = true;
+    else if (a === '--none') flags.none = true;
+    else if (a === '--color') {
+      flags.color = argv[++i];
+      if (!flags.color) throw new CliError('--color needs a value: #rgb, #rrggbb or none');
+    } else if (a.startsWith('--color=')) flags.color = a.slice('--color='.length);
+    else if (a === '--level') {
+      flags.level = argv[++i];
+      if (!flags.level) throw new CliError('--level needs a value: regular, promoted or main');
+    } else if (a.startsWith('--level=')) flags.level = a.slice('--level='.length);
     else if (a === '--cli-version') flags.cliVersion = true;
     else if (a === '-h' || a === '--help') flags.help = true;
     else if (a === '--root') {
@@ -1429,6 +1804,9 @@ function main() {
   if (interactive) cmdInteractive(root, flags);
   else if (command === 'list') cmdList(root, flags);
   else if (command === 'bump') cmdBump(root, rest, flags);
+  else if (command === 'feature' || command === 'unfeature') cmdFeature(root, rest, flags, command === 'feature');
+  else if (command === 'category') cmdCategory(root, rest, flags);
+  else if (command === 'categorize') cmdCategorize(root, rest, flags);
   else if (command === 'sync') cmdSync(root, flags);
   else throw new CliError(`Unknown command "${command}"\n\n${HELP}`);
 }

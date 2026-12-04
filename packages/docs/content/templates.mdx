@@ -4,34 +4,51 @@ title: Templates
 
 # Templates
 
-`pf template` creates a new repo from a **template**: a data package `@pulpfixer/template-<name>` on cellars. pf installs the template's latest version every time it applies one, so a template changes with a version bump on the registry and needs no new pf. The templates are `query-package` (the starting point of a [query package](/plugins/writing-a-query-package)), `pipe-package` (a [pipe package](/plugins/writing-a-pipe-package)) and `io-adapter` (an [IO adapter add-on](/plugins/writing-an-io-adapter)).
+`pf template` creates a new repo from a **template**: a data package `@pulpfixer/template-<name>` on cellars. pf installs the template's latest version every time it applies one, so a template changes with a version bump on the registry and needs no new pf. The templates are `query-package` (the starting point of a [query package](/plugins/writing-a-query-package)), `pipe-package` (a [pipe package](/plugins/writing-a-pipe-package)), `io-adapter` (an [IO adapter add-on](/plugins/writing-an-io-adapter)), `plugin` (a [registry plugin](/plugins/writing-a-plugin)), `skill` (an agent [skill](/concepts/skills)) and `scratch` (a private repo with a small sample to try things in). [`pf sdk`](/commands/sdk) is the menu over all of them and over scratch actions.
 
 ```bash
 pf template                                         # list templates: cached here and on the registry
 pf template apply query-package revrec --driver mysql
 pf template apply query-package revrec --connection billing --driver mysql --summary "Revenue recognition"
 pf template apply query-package revrec --driver mysql --dry-run    # the file list, nothing written
-pf template apply query-package revrec --driver mysql --dir ~/dev/query-revrec
+pf template apply query-package revrec --driver mysql --dir ../query-revrec   # relative to this folder
 pf template apply pipe-package orders --input db --output csv --connection billing
 pf template apply io-adapter acme-api
+pf template apply plugin acme-api
+pf template apply skill release-notes
 ```
 
 In a terminal, pf asks for each value you did not pass, with its default filled in. Without one, it uses the defaults and stops with the usage line when a required value is missing, so scripts and agents pass flags.
 
+## pf new
+
+`pf new` is the shortcut for the things you start most often. In a terminal it shows a menu (query package, pipe package, scratch repo, empty repo); it prints the matching command so you can skip the menu next time. [`pf sdk`](/commands/sdk) is the wider menu: it adds IO adapters, plugins, skills and scratch actions.
+
+```bash
+pf new                      # the menu
+pf new query revrec --driver mysql     # = pf template apply query-package revrec --driver mysql
+pf new pipe orders --input db --output csv
+pf new scratch try-1        # = pf template apply scratch try-1: ~/dev/try-1 with the sample
+pf new scratch              # asks for a name, `scratch-<date>` by default
+pf new empty try-2          # an empty repo ~/dev/try-2 (the repos folder, or --dir)
+```
+
+`query`, `pipe` and `scratch` hand every other argument to `pf template apply`, so they take the same flags. `empty` creates the folder (it must not exist, or must be empty), runs `git init` unless it is already inside a git repo, runs `pf repo --no-deploy`, and prints `cd <the folder>`. It takes `--dir <path>`, `--dry-run`, `--no-git` and `--no-repo`. A scratch or empty repo name is lowercase letters, digits and dashes. Without a terminal `pf new` prints its usage (exit 2), and `pf new scratch` / `pf new empty` need a name.
+
 ## What apply does
 
 1. Installs `@pulpfixer/template-<name>@latest` into `~/.pf/templates`. With `--offline`, or when the registry cannot be reached, it uses the copy fetched last time.
-2. Fills the template's files with the values and writes them into the new folder (`query-<name>/` for the query package, `--dir` for another place). If any of the files already exists there, nothing is written.
+2. Fills the template's files with the values and writes them into the new folder: `<repos folder>/query-<name>/` for the query package (the repos folder is `~/dev` unless `pf suite config set reposDir <folder>` says otherwise, and pf creates it when it is missing), or `--dir` for another place. If any of the files already exists there, nothing is written.
 3. Runs `git init` in the folder, unless it is already inside a git repo (`--no-git` skips this).
 4. Runs `pf repo --no-deploy` on the new repo: the pf link, the pnpm commands, versioning and the background tone (`--no-repo` skips this).
-5. Prints the next steps.
+5. Prints the next steps, starting with `cd <the new folder>`: the repo is not made in the folder you ran pf from, so the path is shown (`~/dev/query-revrec`).
 
 A template is data. pf never runs anything from a template: the only commands are pf's own `git init` and `pf repo`.
 
 | Flag | Meaning |
 |------|---------|
 | `--<param> <value>` | a template value (`--driver mysql`); the first one can also be given without its flag (`revrec`) |
-| `--dir <path>` | where to create the repo instead of the template's folder name |
+| `--dir <path>` | where to create the repo instead of `<repos folder>/<template folder>`; relative to the folder you run pf in |
 | `--dry-run` | list the files and the steps, write nothing |
 | `--offline` | use the cached template, no registry |
 | `--no-git`, `--no-repo` | skip `git init`, skip `pf repo` |
@@ -61,7 +78,7 @@ It creates a repo that builds, tests and publishes as it is:
 Then:
 
 ```bash
-cd query-revrec
+cd ~/dev/query-revrec     # the folder pf printed
 pnpm install
 pf a "write the queries: monthly revenue per product, from these tables: ..."   # follows AGENTS.md and the query-package skill
 pnpm test
@@ -94,6 +111,49 @@ It has `src/index.ts` (`definePipes` with the `copy` pipe to replace), `tests/pi
 | `--summary` | `The <name> IO adapter for pf pipes` | one line for `pf io` |
 
 It has `src/adapter.ts` (a working JSON Lines adapter to replace), `src/index.ts` (the plugin: `api: 3` and `ioAdapters`), `tests/adapter.test.ts` (contract, round trip, failed pipe, dry run), `package.json` (depending on `kit` only), `AGENTS.md`, the cellars `.npmrc` and the rest. The agent side is the bundled `io-adapter` skill.
+
+## The plugin template
+
+`pf template apply plugin <name>` creates a [plugin](/plugins/writing-a-plugin) repo (`plugin-<name>/`, package `@pf-plugins/<name>`, installed with `pf plugin install <name>`):
+
+| Value | Default | Meaning |
+|-------|---------|---------|
+| `name` | (required) | the plugin name and its first command (`pf <name>`): lowercase letters, digits and dashes, starting with a letter; not a built-in command |
+| `--summary` | `The <name> plugin for pf` | one line for the plugin list |
+
+It has `src/index.ts` (a `Plugin` with one sample command to replace), `src/hello.ts` (the sample's logic, a plain function), `tests/plugin.test.ts` (the plugin's shape, tool naming, the command run with stdout captured), `package.json` (depending on `kit` only, with `publish:cellars`), `AGENTS.md` with the rules for the agent, the cellars `.npmrc` (registry lines for `@pulpfixer` and `@pf-plugins`, `${NPM_TOKEN}` as the auth line) and the rest. The agent side is the bundled `plugin` skill.
+
+## The skill template
+
+`pf template apply skill <name>` creates a [skill](/concepts/skills) repo (`skill-<name>/`, package `@pf-skills/<name>`, installed with `pf skill install <name>`). The package root is the skill folder, so `SKILL.md` sits at the top and pf installs it into a folder named `<name>`:
+
+| Value | Default | Meaning |
+|-------|---------|---------|
+| `name` | (required) | the skill name and the folder it installs into: lowercase letters, digits and dashes, starting with a letter |
+| `--summary` | `Do <name> tasks. Use when the user asks for <name>.` | the skill's `description`: what it does and when to use it |
+
+It has `SKILL.md` (frontmatter and a starter outline), `reference.md`, `scripts/hello.mjs` (a sample helper, plain Node), `tests/skill.test.mjs` (the frontmatter name matches the package, the listed files exist, no secret is written, the sample runs; `node --test`, no dependencies), `package.json` (no dependencies, `publish:cellars`), `AGENTS.md`, the cellars `.npmrc` and the rest. The agent side is the bundled `skill` skill.
+
+## The scratch template
+
+`pf template apply scratch <name>` (or `pf new scratch <name>`) creates a private repo to try things in, `<repos folder>/<name>/`, that runs, tests and shows up in pf as it is:
+
+| Value | Default | Meaning |
+|-------|---------|---------|
+| `name` | (required) | the folder and the package name: lowercase letters, digits and dashes |
+| `--summary` | `Scratch repo <name>` | one line for `package.json` and the README |
+
+| File | What |
+|------|------|
+| `src/lib.ts` | plain, tested functions (`greet`, `countText`, `table`) to replace |
+| `src/cli.ts`, `src/index.ts` | a small CLI (`hello`, `count <file...>`, `help`) whose `main(args, io)` the tests run with captured output |
+| `tests/sample.test.ts` | `node:test` tests for both |
+| `pulpfixer.json` | a `hello` custom command, so `pf hello [name]` and the menu entry work at once |
+| `package.json` | private, no runtime dependencies; `dev` (`tsx watch`, what `pf r` runs), `start`, `test`, `typecheck` |
+| `AGENTS.md` | the rules the coding agent follows in a scratch repo, and when to move on to `pf new query` / `pf new pipe` |
+| `pnpm-workspace.yaml`, `README.md`, `tsconfig.json`, `.gitignore` | the rest (`pnpm-workspace.yaml` allows esbuild's build script, which `tsx` needs) |
+
+There is no `.npmrc` and no publish script: a scratch repo is never published.
 
 ## Writing a template
 
