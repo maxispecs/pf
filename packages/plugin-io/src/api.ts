@@ -18,6 +18,9 @@ export {
   type DateFormat,
   type SpecValue,
 } from './convert.js';
+export { anon, isRule, type AnonRule, type CustomHelpers, type HashOptions, type KeyedOptions, type MaskOptions, type RuleContext, type ShiftOptions } from './anon/rules.js';
+export { anonymization, type AnonPolicy, type AnonymizationOptions, type PolicyPipe, type TablePolicy } from './anon/policy.js';
+export { createKey, importKey, listKeys, readKey, removeKey, fingerprint, keyEnvName, keysDir, type KeyInfo } from './anon/keys.js';
 export { runPipe, type Handles, type PipeSpec, type RunOptions, type RunReport } from './run.js';
 export { memoryAdapter, memorySource, memorySink, type MemoryConfig } from './adapters/memory.js';
 export { stdoutAdapter, stdoutSink, STDOUT_FORMATS, type StdoutConfig, type StdoutFormat } from './adapters/stdout.js';

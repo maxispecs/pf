@@ -12,6 +12,7 @@ const meta: MetaRecord = {
   likey: 'Likey (Chrome extension)',
   db: 'Database plugin',
   io: 'IO plugin',
+  anonymization: 'Anonymization (pipes)',
   csv: 'CSV plugin',
   json: 'JSON plugin',
   pdf: 'PDF plugin',

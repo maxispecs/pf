@@ -3,6 +3,7 @@ import type { Command } from '@pulpfixer/kit/types';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badge, table, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag } from '@pulpfixer/kit/util';
+import { keyCommand } from './key.js';
 
 const say = (s: string): void => void process.stderr.write(s + '\n');
 
@@ -43,7 +44,7 @@ export const ioCommand: Command = {
   name: 'io',
   summary: 'IO adapters that pipes read from and write to',
   group: 'Tools',
-  usage: 'pf io [adapters] [--json]',
+  usage: 'pf io [adapters [--json] | key ...]',
   async run(_ctx, args) {
     const rest = [...args];
     const sub = rest[0];
@@ -51,6 +52,7 @@ export const ioCommand: Command = {
       if (sub) rest.shift();
       return adapters(rest);
     }
+    if (sub === 'key') return keyCommand(rest.slice(1));
     say(`${badge.error(`unknown subcommand "${sub}"`, err())}\n  ${err().dim('usage')} ${termLine(ioCommand.usage, err())}`);
     return 2;
   },

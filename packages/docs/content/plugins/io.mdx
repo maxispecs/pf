@@ -136,6 +136,10 @@ A field ends with `optional()` (no value gives `null`), `default(value)` or `cat
 
 A conversion changes a row into one row. To drop rows or split one into several, use `.filter` / `.flatMap`.
 
+## Anonymization
+
+To copy tables with the personal data taken out, describe every column with a rule in a policy and let it make the pipe: see [Anonymization](/plugins/anonymization). `pf io key create|list|import|remove` manages the secret keys of its rules (`pf io key` is part of `pf io`).
+
 ## No agent tools
 
 There are no agent or MCP tools for IO, for the same reason as the database: rows can hold user data. The agent helps *write* pipes (the bundled `pipe-package` and `io-adapter` skills) and never runs one.

@@ -24,10 +24,11 @@ It creates `<repos folder>/pipe-<name>/` with the source, tests, `AGENTS.md` and
 3. Ask what each pipe should do: where rows come from, what changes on the way, where they go, and which values vary per run. Turn the varying values into `params` (types, `required`, `default`, `choices`, `help`).
 4. Write each pipe in `src/`. Start from `transform` (input -> change a row -> every output); write the change as a conversion, `transform: convert({ id: 'order_id', amount: field.decimal('cents').shift(-2), paid: field.bool('paid') })` (`convert` and `field` from `@pulpfixer/plugin-io/api`: a string copies a column, a `field.*` converts one strictly, a function computes, an object nests). Use `run` with `from(inputs.x).filter(...).convert(shape).to(outputs.y)` only when the coupling needs it (several inputs, splitting rows between outputs). CSV cells arrive as text: convert on purpose with `field.int` / `number` / `date` / `bool`, and money with `field.decimal`, never floating point.
 5. Say clearly to the user which pipes write where: a database output is one transaction, a CSV output is created whole at the end.
-6. Add tests in `tests/`: logic on `memorySource` / `memorySink` through `runPipe`, SQL with the fake driver, CSV through temp files; check `--dry-run` writes nothing.
-7. Run `install` (first time), `typecheck`, `test` and `build` with `pf_run`. Fix failures before going on.
-8. Remove the sample `copy` pipe once real pipes exist (and its tests).
-9. Call `pf_bump` with `minor` (`major` when a pipe was renamed or removed, or its flags changed incompatibly).
+6. For anonymizing data, define an `anonymization({ key, tables })` policy and use `policy.pipe({ from, to })` (`anon.*` rules, one for every column; a column without a rule stops the pipe). Ask the user for the table definitions and propose a rule for each column: never `keep()` a column that looks personal (names, emails, phones, addresses, birth dates, free text, tokens), when unsure use `anon.null()` or a keyed fake and say so. Name the key and tell the user to run `pf io key create <name>`; never write or print a key. `AGENTS.md` of the repo has the details.
+7. Add tests in `tests/`: logic on `memorySource` / `memorySink` through `runPipe`, SQL with the fake driver, CSV through temp files; check `--dry-run` writes nothing.
+8. Run `install` (first time), `typecheck`, `test` and `build` with `pf_run`. Fix failures before going on.
+9. Remove the sample `copy` pipe once real pipes exist (and its tests).
+10. Call `pf_bump` with `minor` (`major` when a pipe was renamed or removed, or its flags changed incompatibly).
 
 Never run a pipe that writes to a real database or file yourself; the user runs it (`pf <name> <pipe> --dry-run` first).
 

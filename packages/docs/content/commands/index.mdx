@@ -41,7 +41,7 @@ Run `pf list` for the list that applies in the current directory, and `pf help` 
 | `pf service [status\|install\|uninstall\|restart]` | The pulpfixer background service (macOS): a menu bar app, process `pulpfixer`, started at login, that runs modules. See [System plugin](/plugins/system#the-pulpfixer-service) |
 | `pf switcher [list\|config]` | The data and hotkey of the Cursor window switcher, the service's first module: windows and history folders with tone color, logo and agents; `config set <hotkey>`. See [System plugin](/plugins/system#window-switcher) |
 | `pf otp`, `pf yk` | YubiKey plugin: OATH codes and a security audit |
-| `pf io [adapters]`, `pf csv [show\|columns]`, `pf pdf [info\|text\|show\|write\|templates]` | IO plugin: list the IO adapters pipes use; CSV plugin: look at a CSV file; PDF plugin: look at a PDF, or make one from rows with a template. Pipes themselves are plugins (`pf <pipe-package> <pipe>`). See [IO plugin](/plugins/io), [CSV plugin](/plugins/csv) and [PDF plugin](/plugins/pdf) |
+| `pf io [adapters\|key]`, `pf csv [show\|columns]`, `pf pdf [info\|text\|show\|write\|templates]` | IO plugin: list the IO adapters pipes use, manage the keys of [anonymization](/plugins/anonymization); CSV plugin: look at a CSV file; PDF plugin: look at a PDF, or make one from rows with a template. Pipes themselves are plugins (`pf <pipe-package> <pipe>`). See [IO plugin](/plugins/io), [CSV plugin](/plugins/csv) and [PDF plugin](/plugins/pdf) |
 | `pf host ...` | pf on EC2 instances. See [Host mode](/host) |
 | `pf art [list\|show <name>]` | List the pictures pf prints and which commands show them |
 | `pf setup`, `update`, `uninstall`, `doctor` | Machine tooling |

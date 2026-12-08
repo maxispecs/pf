@@ -74,6 +74,28 @@ Rules:
 8. **CSV values are text.** A CSV source gives every cell as a string (empty cell: empty string); convert them on purpose with a `convert({ ... })` conversion (`field.int`, `field.number`, `field.date`, `field.bool`). Money and big numbers go through `field.decimal` (exact text, e.g. `.shift(-2)` for cents) or stay strings, never through floating point.
 9. **No third-party runtime dependencies.** The `@pulpfixer/*` packages are the only ones.
 
+### Anonymization
+
+To copy tables with personal data taken out, define a **policy**: every column of every table gets a rule, and the policy makes the pipe (`anonymization`, `anon` and `policy.pipe` from `@pulpfixer/plugin-io/api`).
+
+```ts
+const policy = anonymization({
+  key: 'acme', // pf io key create acme (the key is never in the code or the output)
+  tables: {    // copied in this order, parents first
+    users: { id: anon.keep(), email: anon.email(), name: anon.name(), born: anon.date.year(), notes: anon.null() },
+    orders: { id: anon.keep(), user_id: anon.keep(), customer_email: anon.email(), total: anon.keep() },
+    sessions: anon.skip(),
+  },
+});
+// pipes: { staging: policy.pipe({ summary, from: (table) => dbSource(...), to: (table) => dbSink({ connection, table }) }) }
+```
+
+- **Every column needs a rule**, and a column without one stops the pipe. Rules: `keep`, `null`, `const`, `redact`, `hash`, `email`, `name`, `firstName`, `lastName`, `username`, `phone`, `street`, `city`, `ip`, `uuid`, `text`, `mask`, `truncate`, `date.year` / `month` / `shift`, `number.round`, `custom`.
+- **Never `keep()` a column that could identify a person or leak a secret** (names, emails, phones, addresses, birth dates, free text, notes, tokens, IP addresses, anything the user did not clearly call harmless). Ask for the table definitions (you have no database tools) and propose a rule for each column; when unsure, use `anon.null()` or a keyed fake, and say so.
+- Keyed rules (the fakes, `hash`, `date.shift`) give the same output for the same input under one key, in every table, so joins and foreign keys still match. Give the key a name, tell the user to run `pf io key create <name>`, never write or print a key. Use `date.shift({ days, by: 'user_id' })` so the dates of one person move together.
+- A pipe made by `policy.pipe` refuses an output that is its own input (the same connection or file). Do not set `allowSameConnection` unless the user asks for an in-place change.
+- For a custom pipe use `from(inputs.users!).convert(policy.table('users')).to(outputs.users!)`. Test with `memorySource` / `memorySink` and a key in the environment (`PF_ANON_KEY_<NAME>`), and check that no real value reaches the output.
+
 ## Running pf in this repo
 
 The global pf, run here, treats this checkout as `@pulpfixer/pipe-{{name}}`. The menu and `pf actions --all` list one action per pipe (`{{name}}:<pipe>`, icon `play`) and a dry-run twin (`{{name}}:<pipe>:dry-run`, icon `beaker`). None is a button until `pf actions feature {{name}}:<pipe>`. The first run asks before loading this build; `pf repo` remembers the yes. Update `@pulpfixer/plugin-io` when the command works but the actions do not appear.

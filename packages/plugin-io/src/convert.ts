@@ -371,6 +371,15 @@ function fromIso(s: string, raw: unknown): Date {
   return new Date(date.getTime() - offset * 60_000);
 }
 
+/** A `Date` from ISO 8601 text (no zone means UTC), or null when the text is not one. */
+export function parseIsoDate(text: string): Date | null {
+  try {
+    return fromIso(text, text);
+  } catch {
+    return null;
+  }
+}
+
 function dateParser(format: DateFormat): (raw: unknown) => Date {
   return (raw) => {
     if (raw instanceof Date) {
@@ -486,7 +495,9 @@ export interface ConvertOptions {
   keep?: boolean;
 }
 
-const BRAND = Symbol.for('pulpfixer.converter');
+/** What marks a function as a converter (`Symbol.for`, so every copy of plugin-io agrees). */
+export const CONVERTER_BRAND = Symbol.for('pulpfixer.converter');
+const BRAND = CONVERTER_BRAND;
 
 export const isConverter = (v: unknown): v is Converter<any> => typeof v === 'function' && (v as unknown as Record<symbol, unknown>)[BRAND] === true;
 

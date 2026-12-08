@@ -1,0 +1,125 @@
+# Anonymization
+
+A pipe can copy tables with the personal data taken out. You write a **policy**: every column of every table gets a rule. The policy makes the converters and, if you want, the whole pipe. It lives in `@pulpfixer/plugin-io/api` and needs no dependencies.
+
+```ts
+import { anon, anonymization, definePipes } from '@pulpfixer/plugin-io/api';
+import { dbSink, dbSource, sql } from '@pulpfixer/plugin-db/api';
+import { jsonSink } from '@pulpfixer/plugin-json/api';
+
+const policy = anonymization({
+  key: 'acme',                                   // a named key: pf io key create acme
+  tables: {                                      // copied in this order (parents first)
+    users: {
+      id: anon.keep(),                           // every column needs a rule: keep() says "not personal"
+      email: anon.email(),                       // same input, same fake, in every table
+      name: anon.name(),
+      phone: anon.phone(),
+      born: anon.date.year(),                    // 1987-06-14 -> 1987-01-01
+      zip: anon.truncate(3),                     // "10115" -> "101"
+      iban: anon.mask({ keepEnd: 4 }),           // "DE89...3000" -> "******3000"
+      notes: anon.null(),
+    },
+    orders: {
+      id: anon.keep(),
+      user_id: anon.keep(),
+      customer_email: anon.email(),
+      placed_at: anon.date.shift({ days: 30, by: 'user_id' }),
+      total: anon.keep(),
+    },
+    sessions: anon.skip(),                       // never copied
+  },
+});
+
+export default definePipes({
+  name: 'acme-anon',
+  summary: 'Anonymized copies of the acme database',
+  pipes: {
+    staging: policy.pipe({
+      summary: 'prod -> staging, anonymized',
+      from: (table) => dbSource({ connection: 'acme-prod', query: sql`SELECT * FROM ${sql.id(table)}` }),
+      to: (table) => dbSink({ connection: 'acme-staging', table }),
+    }),
+    dump: policy.pipe({
+      summary: 'prod -> JSON Lines files, anonymized',
+      params: { dir: { required: true } },
+      from: (table) => dbSource({ connection: 'acme-prod', query: sql`SELECT * FROM ${sql.id(table)}` }),
+      to: (table, { dir }) => jsonSink({ path: `${dir}/${table}.jsonl` }),
+    }),
+  },
+});
+```
+
+```bash
+pf io key create acme                              # once per key, kept in ~/.pf/io/keys
+pf acme-anon staging --dry-run                     # reads, shows what it would write
+pf acme-anon staging --tables users,orders --yes
+```
+
+The inputs and outputs are whatever adapters you give `from` and `to`: a database, CSV, JSON Lines or Excel.
+
+## It fails closed
+
+- A column that has **no rule** stops the pipe, and the error lists every such column. Say `anon.keep()` for a column that is not personal, on purpose.
+- A rule for a column that is **not in the data** stops it too (a typo, or the schema changed).
+- A failed pipe writes nothing: the database output rolls back, a file output is never moved into place.
+- A pipe refuses an output that is the **same connection or file** as its input, because that would overwrite the real data with fakes (`allowSameConnection: true` allows it).
+- Errors never contain the value that failed, because in an anonymization run it can be personal data.
+
+```
+table users: row 5: columns ssn, phone have no anonymization rule (add anon.keep() for a column that is not personal, anon.null() to drop it)
+```
+
+## Rules
+
+`null` stays `null` under every rule, so optional columns stay optional.
+
+| Rule | Result |
+|------|--------|
+| `anon.keep()` | the value as it is |
+| `anon.null()` | `null` |
+| `anon.const(v)`, `anon.redact(text?)` | the same value, or a fixed text (`***`) |
+| `anon.hash({ length? })` | a keyed hex token (16 characters by default) |
+| `anon.email()` | `maria.keller.a3f9c1d2@example.invalid`, unique per input; spaces and case are ignored |
+| `anon.name()`, `firstName()`, `lastName()` | a fake name from built-in lists |
+| `anon.username()` | `maria_keller_a3f9c1d2`, unique per input |
+| `anon.phone()` | `+1-415-555-0142`, always in the fictional 555-01xx range |
+| `anon.street()`, `anon.city()` | a fake address part |
+| `anon.ip()` | an address from the documentation ranges (IPv6 in gives IPv6 out) |
+| `anon.uuid()` | a UUID derived from the value |
+| `anon.text()` | text of the same length and shape: letters stay letters (case kept), digits stay digits |
+| `anon.mask({ keepStart?, keepEnd?, char? })` | the middle hidden; a value too short to keep that much is hidden whole |
+| `anon.truncate(n)` | the first `n` characters |
+| `anon.date.year()`, `anon.date.month()` | the date cut to its year or month |
+| `anon.date.shift({ days, by? })` | moved by up to `days` either way, the time of day kept; with `by: 'user_id'` every date of one user moves the same amount |
+| `anon.number.round(step)` | rounded to a multiple of `step` (ages to 10, amounts to 100) |
+| `anon.custom((value, helpers) => ...)` | your own; `helpers.hash(namespace, value)` and `helpers.stream(...)` are keyed like the built-in rules |
+
+A date stays the kind it was: a `Date` stays a `Date`, ISO text stays text, a plain day stays a plain day. Numbers stay numbers.
+
+## Keys: same input, same fake
+
+The fakes are computed with `HMAC-SHA256(key, namespace + value)`. The same key gives the same fake for the same value in every table and every run, so rows still join and foreign keys still match. A different key gives different fakes. Without the key nobody can reproduce a fake or check a guess.
+
+- Two columns map the same value to the same fake unless you give one `as`: `anon.email({ as: 'customer' })`.
+- A key is made once with `pf io key create <name>`. It is 32 random bytes in `~/.pf/io/keys/<name>.key` (folder mode 0700, file mode 0600) and is **never printed**: `pf io key list` shows a fingerprint (8 hex characters) only.
+- `pf io key import <name>` reads a key from stdin, so another machine can anonymize the same way. Never put a key in an argument or in code.
+- `PF_ANON_KEY_<NAME>` (name in capitals, dashes as underscores) holds a key in the environment and replaces the file. This is for CI.
+- `pf io key remove <name>` asks first (`--yes` without a terminal). Fakes made with a removed key cannot be reproduced.
+- Anonymized is not the same as safe to publish: a fake stays linkable to other fakes of the same key. Treat the key as a secret, and keep `keep()` for columns you know are not personal.
+
+## Without the ready-made pipe
+
+`policy.table(name)` is a [conversion](/plugins/io#conversions), so it works anywhere one does:
+
+```ts
+async run({ inputs, outputs, from }) {
+  await from(inputs.users!).filter((u) => u.active === 1).convert(policy.table('users')).to(outputs.users!);
+}
+```
+
+It checks each new set of columns once, so a table you forgot to describe still stops the pipe. `policy.tables`, `policy.skipped` and `policy.columns(table)` describe the policy.
+
+## No agent tools
+
+There are no agent or MCP tools for anonymization, for the same reason as the rest of IO: the data is the point. The agent helps *write* the policy (the `pipe-package` skill) from the table definitions you give it, and never runs a pipe.
