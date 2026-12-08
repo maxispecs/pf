@@ -27,7 +27,7 @@ The repo has `src/index.ts` (a `definePipes` with one sample `copy` pipe from th
 // @pulpfixer/pipe-orders: src/index.ts
 import { csvSink } from '@pulpfixer/plugin-csv/api';
 import { dbSource, sql } from '@pulpfixer/plugin-db/api';
-import { definePipes } from '@pulpfixer/plugin-io/api';
+import { convert, definePipes, field } from '@pulpfixer/plugin-io/api';
 
 export default definePipes({
   name: 'orders',
@@ -40,7 +40,7 @@ export default definePipes({
         orders: dbSource({ connection: 'billing', query: sql`SELECT id, customer, cents FROM orders WHERE period = ${month}` }),
       }),
       outputs: ({ out }) => ({ file: csvSink({ path: String(out) }) }),
-      transform: (row) => ({ id: row.id, customer: row.customer, euros: Number(row.cents) / 100 }),
+      transform: convert({ id: 'id', customer: 'customer', euros: field.decimal('cents').shift(-2) }),
     },
   },
 });
@@ -71,7 +71,7 @@ Each entry in `pipes` has:
 | `params` | the flags it takes, by name: `{ type?: 'string' \| 'number' \| 'boolean', required?, default?, help?, choices? }`, the same as a query's. A param named `minCents` is `--min-cents`. In a terminal a missing required flag is asked for (a pick when it has `choices`) |
 | `inputs` | where rows come from: an object of named references (`{ orders: dbSource({ ... }) }`), or a function of the params that returns one |
 | `outputs` | where rows go, the same shape |
-| `transform(row, params)` | optional: change each row on its way. Return a row, an array of rows, or `null` to drop it. It may be async |
+| `transform` | optional: change each row on its way. Either a [conversion](/plugins/io#conversions) (`convert({ ... })`, an object shaped like the row it produces, strict about types) or a function `(row, params)` that returns a row, an array of rows, or `null` to drop it (it may be async) |
 | `run(p)` | optional: the coupling, in code. Use one of `transform` and `run`, not both |
 
 Without `run`, a pipe copies its **one** input to **every** output, through `transform` when there is one (a pipe with several inputs needs a `run`). `run` receives `{ params, inputs, outputs, from, ctx, dryRun, log }`: the opened handles by the names you declared, and `from(source)`, the start of a chain (see [the helpers](/plugins/io#writing-pipes-in-code)):
@@ -94,7 +94,7 @@ pf shows the inputs and outputs before anything runs, so declare every one of th
 - **Stream.** A chain moves one batch at a time. `collect()` keeps everything in memory: use it for small lookups only.
 - **Fail loudly.** Do not catch an error to carry on: a failed pipe discards what it wrote (rolled back transaction, no file), a half-successful one cannot be told apart from a finished one.
 - **SQL only through the `sql` tagged template.** Values are bound parameters; `sql.id` is for names from a fixed list. A db source can only read.
-- **CSV cells are text.** Convert (`Number`, dates) in `transform`, on purpose. Excel cells are typed (numbers, booleans, `Date`s), so only text that should be a number needs converting. Money and big numbers stay strings or are converted deliberately, never through floating point.
+- **CSV cells are text.** Convert them on purpose with a [conversion](/plugins/io#conversions) (`field.int`, `field.number`, `field.date`, `field.bool`). Excel cells are typed (numbers, booleans, `Date`s), so only text that should be a number needs converting. Money and big numbers go through `field.decimal` (exact text, `.shift(-2)` turns cents into units) or stay strings, never through floating point.
 - **No connection details or secrets in the code.** The connection name is the only link to the database; credentials live in `pf db`.
 
 ### Database outputs

@@ -7,6 +7,7 @@ import type { Command, Entry, Group } from '@pulpfixer/kit/types';
 import { err } from '@pulpfixer/kit/ui/palette';
 import { badge, termLine, usageTable } from '@pulpfixer/kit/ui/text';
 import { takeFlag, takeOption } from '@pulpfixer/kit/util';
+import { isConverter } from './convert.js';
 import { IoError } from './errors.js';
 import { DEFAULT_BATCH_SIZE, from, type Flow, type FlowSource } from './flow.js';
 import { runPipe, type PipeSpec } from './run.js';
@@ -41,7 +42,10 @@ export interface PipeDef {
   outputs?: Record<string, IoRef> | ((params: Params) => Record<string, IoRef>);
   /** The coupling, in code. Without it the pipe copies its one input to every output (through `transform` when there is one). */
   run?(p: PipeRun): unknown;
-  /** Used when there is no `run`: change each row on its way. Return a row, an array of rows, or null to drop it. */
+  /**
+   * Used when there is no `run`: change each row on its way. Either a function (return a row, an array of rows,
+   * or null to drop it) or a `convert({ ... })` conversion, whose errors name the row number.
+   */
   transform?(row: Row, params: Params): Transformed | Promise<Transformed>;
 }
 
@@ -101,7 +105,8 @@ export function pipeSpec(pkg: string, name: string, def: PipeDef, params: Params
       if (sinks.length === 0) throw new IoError(`the pipe "${name}" has no outputs`);
       let flow = from(ins[names[0]!]!, batchSize);
       const transform = def.transform;
-      if (transform) flow = flow.flatMap(async (row) => rowsOf(await transform(row, params)));
+      if (isConverter(transform)) flow = flow.convert(transform);
+      else if (transform) flow = flow.flatMap(async (row) => rowsOf(await transform(row, params)));
       await flow.to(...sinks);
     },
   };

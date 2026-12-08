@@ -1,4 +1,5 @@
 import type { IoSink, IoSource, Row, RowBatches } from '@pulpfixer/kit/io';
+import { convert, isConverter, type ConvertSpec, type Converter } from './convert.js';
 import { IoError } from './errors.js';
 
 export const DEFAULT_BATCH_SIZE = 500;
@@ -65,6 +66,15 @@ export class Flow implements AsyncIterable<Row[]> {
       if (!isRow(r)) throw new IoError(`map must return a row (an object), it returned ${r === null ? 'null' : typeof r}: use filter to drop rows`);
       return [r];
     });
+  }
+
+  /**
+   * Convert each row with a conversion: a `convert({ ... })` converter, or the spec itself.
+   * A row that cannot be converted fails the flow with an error naming its number, the field and the column.
+   */
+  convert(conversion: ConvertSpec | Converter<any>): Flow {
+    const converter = isConverter(conversion) ? conversion : convert(conversion);
+    return this.map((row, i) => converter(row, i));
   }
 
   filter(fn: (row: Row, index: number) => boolean | Promise<boolean>): Flow {

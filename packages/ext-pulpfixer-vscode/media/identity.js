@@ -22,11 +22,105 @@
 	let actionsKey = '';
 	let actionsEl = null;
 
-	/** One flat icon button; the tooltip is the native `title`, which also names it for screen readers. */
+	// A native `title` tooltip does not show reliably in this webview, so the buttons' labels are drawn as a hint.
+	const HINT_DELAY_MS = 400;
+	/** Moving to the next button within this long after a hint closed shows its hint at once. */
+	const HINT_WARM_MS = 300;
+	const hint = h('div', 'hint');
+	hint.setAttribute('role', 'tooltip');
+	hint.setAttribute('aria-hidden', 'true');
+	document.body.append(hint);
+	let hintAnchor = null;
+	let hintShown = false;
+	let hintTimer = 0;
+	let hintClosedAt = 0;
+
+	function placeHint() {
+		if (!hintAnchor || !hintAnchor.isConnected) {
+			hideHint();
+			return;
+		}
+		hint.textContent = hintAnchor.dataset.hint || '';
+		const margin = 4;
+		const gap = 4;
+		const a = hintAnchor.getBoundingClientRect();
+		const vw = document.documentElement.clientWidth;
+		const vh = document.documentElement.clientHeight;
+		const w = hint.offsetWidth;
+		const ht = hint.offsetHeight;
+		// Below the button, above it when there is no room, else wherever it fits in the view.
+		let top = a.bottom + gap;
+		if (top + ht > vh - margin && a.top - gap - ht >= margin) {
+			top = a.top - gap - ht;
+		}
+		top = Math.max(margin, Math.min(top, vh - ht - margin));
+		const left = Math.max(margin, Math.min(a.left + a.width / 2 - w / 2, vw - w - margin));
+		hint.style.setProperty('left', Math.round(left) + 'px');
+		hint.style.setProperty('top', Math.round(top) + 'px');
+		hint.classList.add('hint-shown');
+		hintShown = true;
+	}
+
+	function showHint(anchor, immediate) {
+		clearTimeout(hintTimer);
+		hintAnchor = anchor;
+		if (immediate || hintShown || Date.now() - hintClosedAt < HINT_WARM_MS) {
+			placeHint();
+		} else {
+			hintTimer = setTimeout(placeHint, HINT_DELAY_MS);
+		}
+	}
+
+	function hideHint() {
+		clearTimeout(hintTimer);
+		if (hintShown) {
+			hintClosedAt = Date.now();
+		}
+		hintAnchor = null;
+		hintShown = false;
+		hint.classList.remove('hint-shown');
+	}
+
+	function hintTarget(node) {
+		return node instanceof Element ? node.closest('[data-hint]') : null;
+	}
+
+	document.addEventListener('mouseover', event => {
+		const target = hintTarget(event.target);
+		if (target !== hintAnchor) {
+			if (target) {
+				showHint(target, false);
+			} else {
+				hideHint();
+			}
+		}
+	});
+	document.documentElement.addEventListener('mouseleave', hideHint);
+	document.addEventListener('focusin', event => {
+		const target = hintTarget(event.target);
+		if (target && target.matches(':focus-visible')) {
+			showHint(target, true);
+		}
+	});
+	document.addEventListener('focusout', event => {
+		if (hintTarget(event.target) === hintAnchor) {
+			hideHint();
+		}
+	});
+	document.addEventListener('pointerdown', hideHint);
+	document.addEventListener('keydown', event => {
+		if (event.key === 'Escape') {
+			hideHint();
+		}
+	});
+	window.addEventListener('blur', hideHint);
+	window.addEventListener('scroll', hideHint, true);
+
+	/** One flat icon button; its label is the hover hint and names it for screen readers. */
 	function iconButton(icon, label, onClick, extraClass) {
 		const button = h('button', 'act' + (extraClass ? ' ' + extraClass : ''));
 		button.type = 'button';
-		button.title = label;
+		button.dataset.hint = label;
 		button.setAttribute('aria-label', label);
 		button.append(h('span', 'codicon codicon-' + (ICON_NAME.test(icon) ? icon : 'terminal')));
 		button.addEventListener('click', onClick);
@@ -255,6 +349,9 @@
 		updateAgentTime();
 		root.replaceChildren(...children);
 		fitCard();
+		if (hintShown) {
+			placeHint();
+		}
 	}
 
 	/**

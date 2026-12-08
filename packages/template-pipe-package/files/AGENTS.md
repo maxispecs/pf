@@ -27,18 +27,40 @@ export: {
   params: { month: { required: true, help: 'YYYY-MM' }, out: { required: true } },
   inputs: ({ month }) => ({ revenue: dbSource({ connection: 'revrec', query: sql`SELECT product, amount FROM revenue_schedule WHERE period = ${month}` }) }),
   outputs: ({ out }) => ({ file: csvSink({ path: String(out) }) }),
-  transform: (row) => ({ product: row.product, euros: Number(row.amount) / 100 }),
+  transform: convert({ product: 'product', euros: field.decimal('amount').shift(-2) }),
 },
 ```
 
-Without `run` the pipe copies its one input to every output, through `transform` when there is one (return a row, an array of rows, or `null` to drop it). When the coupling is more than that (several inputs, joins, splitting rows across outputs), write `run`:
+Without `run` the pipe copies its one input to every output, through `transform` when there is one: a `convert({ ... })` conversion (below), or a function (return a row, an array of rows, or `null` to drop it). When the coupling is more than that (several inputs, joins, splitting rows across outputs), write `run`:
 
 ```ts
 async run({ inputs, outputs, from, log }) {
-  const result = await from(inputs.orders!).filter((r) => r.paid === 1).map(shape).to(outputs.paid!, outputs.audit!);
+  const result = await from(inputs.orders!).filter((r) => r.paid === 1).convert(shape).to(outputs.paid!, outputs.audit!);
   log(`${result.rows} orders`);
 },
 ```
+
+### Conversions
+
+Define how a row changes as a **conversion**, an object shaped like the row it produces (`convert` and `field` come from `@pulpfixer/plugin-io/api`). It is a function, so it is a `transform`, a `.map(...)` callback or a `.convert(...)` step, and its output type is inferred.
+
+```ts
+export const shape = convert({
+  id: 'order_id',                                      // a string copies a column (exact name, then a dotted path)
+  customer: { name: 'cust_name', email: field.text('cust_email').trim().lower() },
+  amount: field.decimal('amount_cents').shift(-2),     // "12.34", digit for digit (never floating point)
+  paid: field.bool('paid'),                            // true/false, yes/no, 1/0
+  placedAt: field.date('placed_at'),                   // a Date; .iso() for text; 'epoch-s' / 'epoch-ms' for numbers
+  status: field.oneOf('status', ['open', 'paid']),
+  note: field.text('note').optional(),                 // no value gives null instead of an error
+  label: (row) => `${row.first} ${row.last}`,          // a function computes from the whole input row
+});
+```
+
+- Fields: `text`, `number`, `int`, `decimal`, `bool`, `date`, `json`, `oneOf`, `const`. Steps before the ending: `trim` / `lower` / `upper`, `div` / `times` / `round`, `shift` / `places`, `iso`, `map`. The ending is `optional()`, `default(v)` or `catch(v)`.
+- It is strict: an empty value is an error (never `0` or `''`), `abc` is not a number, a number too large to be exact is refused. The error names the row, the field and the column. Do not catch it; a failed pipe writes nothing.
+- `{ keep: true }` starts from the input row, so unlisted columns pass through. Without it the row has only the listed fields (a missing value is `null`, so every row has the same keys).
+- `shape.extend({ ... })` makes a variant. Drop rows, or split one row into several, with `filter` / `flatMap` or a `transform` function, not with a conversion.
 
 Rules:
 
@@ -49,7 +71,7 @@ Rules:
 5. **No connection details or secrets in the code**: no hosts, users, passwords or DSNs. The connection name (`{{connection}}`) is the only link to the database.
 6. **The schema and the files come from the user.** You have no database tools and must not try to connect: ask for the table definitions and for a sample of each CSV, and for what each pipe should do. Do not guess column names.
 7. **Params**: a camelCase name is a kebab flag (`minCents` is `--min-cents`); `type` is `string` (default), `number` or `boolean`; `required`, `default`, `help` and `choices` as needed. Params reach `inputs`, `outputs`, `transform` and `run`. In a terminal, pf asks for a required flag that was left off (a pick when it has `choices`).
-8. **CSV values are text.** A CSV source gives every cell as a string (empty cell: empty string); convert in `transform` (`Number`, dates) on purpose. Money and big numbers stay strings or are converted deliberately, never through floating point.
+8. **CSV values are text.** A CSV source gives every cell as a string (empty cell: empty string); convert them on purpose with a `convert({ ... })` conversion (`field.int`, `field.number`, `field.date`, `field.bool`). Money and big numbers go through `field.decimal` (exact text, e.g. `.shift(-2)` for cents) or stay strings, never through floating point.
 9. **No third-party runtime dependencies.** The `@pulpfixer/*` packages are the only ones.
 
 ## Running pf in this repo

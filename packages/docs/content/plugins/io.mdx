@@ -67,12 +67,12 @@ The outputs are closed after the body ran, and each is told whether the pipe wor
 A pipe package default-exports `definePipes(...)`; see [Writing a pipe package](/plugins/writing-a-pipe-package) for the whole picture. Inside a pipe, the helpers chain:
 
 ```ts
-import { from } from '@pulpfixer/plugin-io/api';
+import { from, field } from '@pulpfixer/plugin-io/api';
 
 async run({ inputs, outputs }) {
   const result = await from(inputs.orders!)
     .filter((r) => r.paid === 1)
-    .map((r) => ({ id: r.id, euros: Number(r.cents) / 100 }))
+    .convert({ id: 'id', euros: field.decimal('cents').shift(-2) })
     .to(outputs.paid!, outputs.audit!);        // every row goes to every sink
   // result = { rows, batches }
 }
@@ -82,12 +82,59 @@ async run({ inputs, outputs }) {
 |--------|------|
 | `from(source)`, `fromRows(rows)`, `concat(a, b, ...)` | start a chain from an input, an array, or several chains in a row |
 | `.map(fn)`, `.flatMap(fn)`, `.filter(fn)`, `.tap(fn)` | change, expand, drop or look at each row (`fn` may be async) |
+| `.convert(conversion)` | convert each row with a [conversion](#conversions) |
 | `.pick(...cols)`, `.omit(...cols)`, `.rename({ old: 'new' })` | reshape the columns |
 | `.take(n)`, `.batch(n)` | stop early, regroup into batches of `n` |
 | `.to(...sinks)` | write to the outputs, in order, and return `{ rows, batches }` |
 | `.rows()`, `.collect()`, `.count()` | iterate the rows, or collect / count them (collect keeps everything in memory: only for small inputs) |
 
 A chain is lazy and can be used once. `pf` opens and closes the inputs and outputs: a pipe never opens a file or a connection itself.
+
+## Conversions
+
+A conversion says how a row changes, written as an object shaped like the row it produces. `convert` and `field` come from `@pulpfixer/plugin-io/api`:
+
+```ts
+import { convert, field } from '@pulpfixer/plugin-io/api';
+
+export const invoice = convert({
+  id: 'invoice_id',                                   // a string copies a column
+  customer: { name: 'cust_name', email: field.text('cust_email').trim().lower() },   // an object nests
+  amount: field.decimal('amount_cents').shift(-2),    // 1234 -> "12.34", digit for digit
+  paid: field.bool('paid'),                           // true/false, yes/no, y/n, t/f, on/off, 1/0
+  issuedAt: field.date('issued'),                     // a Date (UTC); .iso() for text
+  status: field.oneOf('status', ['open', 'paid', 'void']),
+  note: field.text('note').optional(),                // no value gives null
+  label: (row) => `${row.first} ${row.last}`,         // a function computes from the whole input row
+});
+```
+
+A conversion is a function `(row, index?) => row` whose output type is inferred from the definition (`ReturnType<typeof invoice>`), so it is a pipe's `transform`, a `.map(invoice)` callback or a `.convert(invoice)` step (`.convert({ ... })` also takes the definition itself).
+
+| Value | Output |
+|-------|--------|
+| `'column'` | the column as it is. The exact column name is tried first, then a dotted path (`'address.city'`, `'items.0.sku'`). A missing value is `null`, so every row has the same keys |
+| `{ ... }` | a nested object |
+| `(row) => value` | a computed value (`undefined` is `null`) |
+| `field.text`, `number`, `int`, `decimal`, `bool`, `date`, `json`, `oneOf`, `const` | a converted value, see below |
+
+Fields are strict. An empty value is an error (never `0` or `''`), `abc` is not a number, hex and exponents are not numbers, and a number too large to be exact is refused (read it with `field.decimal`, which keeps every digit as text). The error names the row, the field and the column, and stops the pipe, so the outputs discard what they held:
+
+```
+row 12, field "amount": "abc" in amount_cents is not a decimal number
+```
+
+| Field | Steps before the ending |
+|-------|-------------------------|
+| `text(col)` | `trim()`, `lower()`, `upper()` |
+| `number(col)`, `int(col)` | `div(n)`, `times(n)`, `round(places)` (floating point: money belongs in `decimal`) |
+| `decimal(col)` | `shift(n)` moves the point (`shift(-2)` turns cents into units), `places(n)` pads or rounds half away from zero |
+| `date(col, format?)` | `format` is `'iso'` (the default, no zone means UTC), `'epoch-s'` or `'epoch-ms'`; `iso()` gives text |
+| `bool(col)`, `json(col)`, `oneOf(col, [...])`, `const(value)` | none; `map(fn)` works on every field |
+
+A field ends with `optional()` (no value gives `null`), `default(value)` or `catch(value)` (a value that cannot be converted also gives `value`: use it for data you decided to forgive). Nothing is chained after the ending. `convert(spec, { keep: true })` starts from the input row, so the columns you do not list pass through. `invoice.extend({ ... })` makes a variant.
+
+A conversion changes a row into one row. To drop rows or split one into several, use `.filter` / `.flatMap`.
 
 ## No agent tools
 

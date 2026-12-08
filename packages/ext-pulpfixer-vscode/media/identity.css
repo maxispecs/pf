@@ -184,3 +184,28 @@ body.compact .lines { display: none; }
 .act-edit { opacity: 0.55; }
 .act-edit:hover, .act-edit:focus-visible { opacity: 1; }
 .actions-hint { font-size: 0.9em; color: var(--vscode-descriptionForeground); }
+/* The buttons' hover hint, drawn like the workbench's own hover. identity.js sets `left` / `top` and keeps it in view. */
+.hint {
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: 10;
+	max-width: calc(100vw - 8px);
+	padding: 2px 6px;
+	border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-widget-border, transparent));
+	border-radius: 3px;
+	background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background));
+	color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+	box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+	font-size: 0.9em;
+	line-height: 1.4;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	pointer-events: none;
+	visibility: hidden;
+	opacity: 0;
+	transition: opacity 80ms ease-out;
+}
+.hint.hint-shown { visibility: visible; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .hint { transition: none; } }

@@ -5,6 +5,19 @@
  */
 export { definePipes, pipeSpec, pipeUsage, type PipeDef, type PipePackage, type PipeRun, type Transformed } from './define.js';
 export { Flow, from, fromRows, concat, collect, count, DEFAULT_BATCH_SIZE, type FlowSource, type ToResult } from './flow.js';
+export {
+  convert,
+  field,
+  isConverter,
+  ConvertError,
+  Field,
+  type Converted,
+  type ConvertOptions,
+  type ConvertSpec,
+  type Converter,
+  type DateFormat,
+  type SpecValue,
+} from './convert.js';
 export { runPipe, type Handles, type PipeSpec, type RunOptions, type RunReport } from './run.js';
 export { memoryAdapter, memorySource, memorySink, type MemoryConfig } from './adapters/memory.js';
 export { stdoutAdapter, stdoutSink, STDOUT_FORMATS, type StdoutConfig, type StdoutFormat } from './adapters/stdout.js';

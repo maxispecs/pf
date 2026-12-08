@@ -1,7 +1,7 @@
 {
   "stack": {
-    "version": "5.5",
-    "since": "2026-12-04"
+    "version": "5.6",
+    "since": "2026-12-08"
   },
   "categories": {
     "sdk": {
@@ -53,8 +53,8 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.75",
-      "since": "2026-12-03",
+      "version": "2.76",
+      "since": "2026-12-08",
       "type": "node",
       "featured": "regular",
       "category": "sdk"
@@ -73,8 +73,8 @@
       "featured": "regular"
     },
     "packages/ext-pulpfixer-vscode": {
-      "version": "2.35",
-      "since": "2026-12-04",
+      "version": "2.36",
+      "since": "2026-12-08",
       "type": "node",
       "category": "integrations",
       "featured": "regular"
@@ -123,8 +123,8 @@
       "category": "io"
     },
     "packages/plugin-io": {
-      "version": "1.3",
-      "since": "2026-12-01",
+      "version": "1.4",
+      "since": "2026-12-08",
       "type": "node",
       "category": "io",
       "featured": "regular"
@@ -167,8 +167,8 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "8.24",
-      "since": "2026-12-04",
+      "version": "8.25",
+      "since": "2026-12-08",
       "type": "node",
       "featured": "main"
     },
@@ -198,8 +198,8 @@
       "category": "sdk"
     },
     "packages/template-pipe-package": {
-      "version": "1.3",
-      "since": "2026-12-01",
+      "version": "1.4",
+      "since": "2026-12-08",
       "type": "node",
       "category": "sdk"
     },
