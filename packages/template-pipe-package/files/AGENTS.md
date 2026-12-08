@@ -96,6 +96,28 @@ const policy = anonymization({
 - A pipe made by `policy.pipe` refuses an output that is its own input (the same connection or file). Do not set `allowSameConnection` unless the user asks for an in-place change.
 - For a custom pipe use `from(inputs.users!).convert(policy.table('users')).to(outputs.users!)`. Test with `memorySource` / `memorySink` and a key in the environment (`PF_ANON_KEY_<NAME>`), and check that no real value reaches the output.
 
+### JSON specs and formulas
+
+A conversion or an anonymization policy can also be a **JSON file** in `specs/`, loaded with `loadConversion(new URL('../specs/orders.json', import.meta.url)).converter` or `loadAnonymization(...).policy` (both from `@pulpfixer/plugin-io/api`). The result is the same object the code makes, so it is a `transform` or a `policy.pipe(...)`.
+
+```json
+{
+  "kind": "conversion",
+  "version": 1,
+  "fields": {
+    "id": "order_id",
+    "label": "=first & ' ' & last",
+    "total": { "type": "decimal", "from": "cents", "shift": -2 },
+    "status": { "type": "oneOf", "values": ["open", "paid"], "optional": true }
+  }
+}
+```
+
+- A field is a column name, a formula (a string starting with `=`) or a typed field (`type`: `text`, `number`, `int`, `decimal`, `bool`, `date`, `json`, `oneOf`, `const`, `object`, with `from` or `expr`, the modifiers of that type, `map`, `optional`, `default`, `catch`). An anonymization policy has `kind: "anonymization"`, a `key` and `tables`, each column a rule name or `{ "rule": ..., options }`, a table `"skip"`; `anon.custom` is code only, `"expr"` takes a formula over `value` and the row.
+- Formulas are a small safe language, not JavaScript: operators `& + - * / % = != < and or not ??`, functions such as `upper`, `trim`, `left`, `replace`, `decimal`, `round`, `date`, `add_days`, `format_date`, `if`, `coalesce`, `is_empty`, `in`, and `col('odd name')` for a column with spaces. Money goes through `decimal(...)`, text is joined with `&`, an empty CSV value is an error until it is `optional`, `default` or `coalesce`d. The full list is in the pf docs (JSON specs and formulas) and in `node_modules/@pulpfixer/plugin-io/schemas/*.schema.json`; set `"$schema"` to the file for editor help.
+- `pf io check specs/orders.json` validates a spec and shows what it does; `pf io convert specs/orders.json sample.csv --limit 5` runs it over a file (add `--table users` for a policy). Use them before wiring the spec into a pipe. A spec error names the JSON path of the problem; fix it there, never work around it in code.
+- Do the same review for a JSON policy as for a code one: a rule for every column, and no `keep` on a column that could identify a person.
+
 ## Running pf in this repo
 
 The global pf, run here, treats this checkout as `@pulpfixer/pipe-{{name}}`. The menu and `pf actions --all` list one action per pipe (`{{name}}:<pipe>`, icon `play`) and a dry-run twin (`{{name}}:<pipe>:dry-run`, icon `beaker`). None is a button until `pf actions feature {{name}}:<pipe>`. The first run asks before loading this build; `pf repo` remembers the yes. Update `@pulpfixer/plugin-io` when the command works but the actions do not appear.

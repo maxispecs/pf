@@ -1,0 +1,497 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pf anonymization policy",
+  "type": "object",
+  "required": [
+    "kind",
+    "version",
+    "key",
+    "tables"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "kind": {
+      "const": "anonymization"
+    },
+    "version": {
+      "const": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+    },
+    "tables": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/table"
+      }
+    }
+  },
+  "$defs": {
+    "table": {
+      "description": "Every column needs a rule, or the table is \"skip\".",
+      "oneOf": [
+        {
+          "const": "skip"
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/rule"
+          }
+        }
+      ]
+    },
+    "rule": {
+      "oneOf": [
+        {
+          "enum": [
+            "keep",
+            "null",
+            "redact",
+            "hash",
+            "email",
+            "name",
+            "firstName",
+            "lastName",
+            "username",
+            "phone",
+            "street",
+            "city",
+            "ip",
+            "uuid",
+            "text",
+            "mask",
+            "date.year",
+            "date.month"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "keep"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "null"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule",
+            "value"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "const"
+            },
+            "value": {}
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "redact"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "hash"
+            },
+            "length": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "email"
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "name"
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "firstName"
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "lastName"
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "username"
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "phone"
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "street"
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "city"
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "ip"
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "uuid"
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "text"
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "mask"
+            },
+            "keepStart": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "keepEnd": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "char": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule",
+            "length"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "truncate"
+            },
+            "length": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "date.year"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "date.month"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule",
+            "days"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "date.shift"
+            },
+            "days": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "by": {
+              "type": "string",
+              "minLength": 1
+            },
+            "as": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule",
+            "step"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "number.round"
+            },
+            "step": {
+              "type": "number"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule",
+            "expr"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "expr"
+            },
+            "expr": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "formula": {
+      "description": "The \"expr\" rule takes a formula over value and the row.",
+      "type": "string",
+      "x-functions": [
+        "abs",
+        "add_days",
+        "ceil",
+        "coalesce",
+        "col",
+        "contains",
+        "date",
+        "day",
+        "days_between",
+        "decimal",
+        "ends_with",
+        "floor",
+        "format_date",
+        "if",
+        "in",
+        "int",
+        "is_empty",
+        "is_null",
+        "iso",
+        "json",
+        "left",
+        "length",
+        "lower",
+        "max",
+        "min",
+        "month",
+        "number",
+        "pad_start",
+        "replace",
+        "right",
+        "round",
+        "split",
+        "starts_with",
+        "substr",
+        "text",
+        "trim",
+        "upper",
+        "year"
+      ]
+    }
+  }
+}

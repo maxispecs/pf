@@ -1,6 +1,7 @@
 import type { Row } from '@pulpfixer/kit/io';
-import { parseIsoDate } from '../convert.js';
+import { internals, parseIsoDate } from '../convert.js';
 import { IoError } from '../errors.js';
+import { compileFormula, type FormulaOptions } from '../formula/index.js';
 import { CITIES, FAKE_DOMAIN, FIRST_NAMES, LAST_NAMES, STREETS, STREET_KINDS } from './fake.js';
 import { below, canonical, pick } from './keyed.js';
 
@@ -289,6 +290,28 @@ export const anon = {
       if (!Number.isFinite(step) || step <= 0) throw new IoError(`number.round needs a step above 0 (got ${String(step)})`);
       return rule('number.round', (v) => roundTo(v, step));
     },
+  },
+
+  /**
+   * A formula over the value and the row: `anon.expr("left(value, 1) & '.'")`. `value` is this column's
+   * value (never null here); every other name is a column of the same row (`col('value')` reaches a column
+   * that is itself called value). The columns it names must have a rule in the table.
+   */
+  expr: (text: string, options?: FormulaOptions): AnonRule => {
+    let f;
+    try {
+      f = compileFormula(text, options);
+    } catch (e) {
+      throw new IoError(`anon.expr: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    const formula = f;
+    // a dotted name is a path into a column's data, which the policy cannot check
+    const needs = formula.names.filter((n) => n !== 'value' && !n.includes('.'));
+    return rule(
+      'expr',
+      (v, c) => formula.run((name) => (name === 'value' ? v : internals.pick(c.row, name))),
+      needs.length ? needs : undefined,
+    );
   },
 
   /** Your own rule. `value` is never `null` here. `hash` / `stream` are keyed like the built-in rules. */

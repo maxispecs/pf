@@ -1,0 +1,190 @@
+# JSON specs and formulas
+
+A conversion or an anonymization policy can be a **JSON file** instead of code. The file is data: a pipe package loads it, or you try it with `pf io convert`. It builds the same objects the code does (`convert(...)`, `anonymization(...)`), so everything that works with those works with a spec: `transform`, `.convert(...)`, `policy.pipe(...)`, and the fail-closed checks.
+
+Computed values are written in a small **formula language**. A formula is parsed and checked when the spec is loaded, never run as code: there is no `eval`, no loops, no regular expressions and no way to reach anything but the row.
+
+## A conversion
+
+```json
+{
+  "kind": "conversion",
+  "version": 1,
+  "fields": {
+    "id": "invoice_id",
+    "label": "=first & ' ' & last",
+    "amount": { "type": "decimal", "from": "amount_cents", "shift": -2 },
+    "email": { "type": "text", "trim": true, "lower": true, "optional": true },
+    "status": { "type": "oneOf", "values": ["open", "paid"], "map": { "o": "open", "p": "paid" } },
+    "total": { "type": "decimal", "expr": "price * qty", "places": 2 },
+    "created": { "type": "date", "from": "created_at", "format": "epoch-s", "iso": true },
+    "customer": { "type": "object", "fields": { "name": "cust_name" } }
+  }
+}
+```
+
+A field is one of:
+
+| Written as | Means |
+|------------|-------|
+| `"invoice_id"` | copy that column (an exact name first, then a dotted path such as `customer.email`) |
+| `"=first & ' ' & last"` | a formula (the text after the `=`) |
+| `{ "type": ..., ... }` | a typed field, converted strictly like `field.*` in code |
+
+A typed field has a `type` and reads `from` a column (the field's own name when left out) or from a formula in `expr`, never both. Its result is then converted by the `type`.
+
+| `type` | Keys besides the common ones |
+|--------|------------------------------|
+| `text` | `trim`, `lower`, `upper` (each `true`) |
+| `number`, `int` | `div`, `times` (numbers), `round` (`true` or a number of places) |
+| `decimal` | `shift`, `places` (whole numbers; exact, never floating point) |
+| `bool` | none (true/false, yes/no, y/n, t/f, on/off, 1/0) |
+| `date` | `format` (`iso`, `epoch-s`, `epoch-ms`), `iso` (`true` gives ISO text instead of a date) |
+| `json` | none (JSON text is parsed, an object is kept) |
+| `oneOf` | `values` (a list of texts or numbers, required) |
+| `const` | `value` (any JSON, required); no `from`, `expr` or other keys |
+| `object` | `fields` (required): nests a group of fields |
+
+The common keys are `from`, `expr`, `map`, `optional`, `default` and `catch`. Their order in the file does not matter: a field applies `map` first (a lookup of one value to another, trimmed text too), then the conversion, then its modifiers, and last what happens without a value. `optional` gives `null`, `default` gives that value (checked against the type when the spec loads; `optional` and `default` exclude each other), `catch` gives a value for anything that cannot be converted. With no `optional`, `default` or `catch`, an empty value is an error, like in code.
+
+`"keep": true` at the top starts every row from the input columns, like `convert(spec, { keep: true })`.
+
+## An anonymization policy
+
+```json
+{
+  "kind": "anonymization",
+  "version": 1,
+  "key": "acme",
+  "tables": {
+    "users": {
+      "id": "keep",
+      "email": "email",
+      "name": { "rule": "name", "as": "person" },
+      "born": "date.year",
+      "zip": { "rule": "truncate", "length": 3 },
+      "iban": { "rule": "mask", "keepEnd": 4 },
+      "joined": { "rule": "date.shift", "days": 30, "by": "id" },
+      "initials": { "rule": "expr", "expr": "left(value, 1) & '.'" },
+      "notes": "null"
+    },
+    "sessions": "skip"
+  }
+}
+```
+
+A rule is its name, or `{ "rule": name, ...options }`. The names and options are those of [`anon`](/plugins/anonymization): `keep`, `null`, `const` (`value`), `redact` (`text`), `hash` (`length`, `as`), `email`, `name`, `firstName`, `lastName`, `username`, `phone`, `street`, `city`, `ip`, `uuid`, `text` (each `as`), `mask` (`keepStart`, `keepEnd`, `char`), `truncate` (`length`), `date.year`, `date.month`, `date.shift` (`days`, `by`, `as`), `number.round` (`step`) and `expr`. A rule that needs an option has no short form: `"truncate"` alone is an error that shows the long form. `anon.custom` is code only.
+
+`expr` is the one new rule, in code as well (`anon.expr(formula)`): a formula over `value` (this column's value, never null) and the other columns of the row. Every column it names must have a rule in the table, and a failure never contains a value. Use `col('value')` for a column that is itself called value.
+
+A policy from JSON is checked the same as one from code: every column needs a rule, a rule for a missing column stops the run, the key is read before anything opens. Everything in [Anonymization](/plugins/anonymization) applies.
+
+## Loading a spec
+
+```ts
+import { loadAnonymization, loadConversion, definePipes, jsonSink, jsonSource } from '@pulpfixer/plugin-io/api';
+
+const orders = loadConversion(new URL('../specs/orders.json', import.meta.url)).converter;
+const policy = loadAnonymization(new URL('../specs/acme.json', import.meta.url)).policy;
+
+export default definePipes({
+  name: 'acme',
+  summary: 'Acme data',
+  pipes: {
+    orders: { summary: 'orders, converted', inputs: { rows: jsonSource({ path: 'in.jsonl' }) }, outputs: { out: jsonSink({ path: 'out.jsonl' }) }, transform: orders },
+    staging: policy.pipe({ summary: 'anonymized copy', from: (t) => dbSource({ connection: 'prod', query: sql`SELECT * FROM ${sql.id(t)}` }), to: (t) => dbSink({ connection: 'staging', table: t }) }),
+  },
+});
+```
+
+- `loadSpec(path or URL)` reads the file (a regular file of at most 1 MiB) and builds what its `kind` says. `loadConversion` and `loadAnonymization` also check the kind. `parseSpec(text)`, `conversionFromJson(object)` and `anonymizationFromJson(object)` take text or an object you already have.
+- Each returns `{ kind, converter | policy, outline, description? }`.
+- Keep spec files next to `src/`, and read them with `new URL(..., import.meta.url)`, which works from `src/` and from the built `dist/`.
+- Pass `{ functions: { name: fn } }` as the second argument to give every formula more functions of your own. A name cannot be a built-in one.
+- A problem is a `SpecError` whose message starts with the JSON path, so an editor-less typo is easy to find:
+
+```
+orders.json: fields.amount.shfit: unknown key (did you mean shift?)
+orders.json: fields.label: unknown function "uper" (did you mean upper?)
+acme.json: tables.users.zip: the rule "truncate" needs "length"
+```
+
+For editor completion and checks, point a spec at its JSON Schema (`schemas/conversion.schema.json` and `schemas/anonymization.schema.json` in `@pulpfixer/plugin-io`) with `"$schema"`. The schemas list the same types, rules and functions as the code (a test keeps them equal).
+
+## The command line
+
+```bash
+pf io check orders.json                          # validate; shows each field or column and how it is made
+pf io check acme.json --json                     # the same for scripts
+pf io convert orders.json orders.csv             # run a conversion over a file, rows to stdout
+pf io convert orders.json orders.csv --limit 5 --format table
+pf io convert acme.json users.csv --table users  # anonymize one table of a policy
+```
+
+`check` reads no data and no key. `convert` reads the input by its extension (`.csv`, `.json`, `.jsonl`, `.ndjson`, `.xlsx`) through the adapter pf has for it, and writes ndjson (or `--format csv` or `table`) to standard output. An anonymization policy needs `--table`. Exit code 2 is a usage error, 1 a failure.
+
+## Formulas
+
+A formula is an expression. Examples:
+
+```
+first & ' ' & last
+decimal(price * qty, 2)
+if(is_empty(nick), first, nick)
+format_date(add_days(date(created_at), 30), 'yyyy-mm-dd')
+coalesce(mobile, phone, 'unknown')
+```
+
+**Values.** Numbers (`12`, `1.5`), texts in single or double quotes (a doubled quote is one quote: `'it''s'`), `true`, `false` and `null`. A name is a column, `customer.email` goes through nested data, and `col('First Name')` names a column with spaces or symbols. Names only read the row's own data: `constructor` or `__proto__` are just columns that are not there.
+
+**Operators**, from loosest to tightest:
+
+| Operators | Meaning |
+|-----------|---------|
+| `??` | the left side unless it is missing, then the right side |
+| `or`, `and`, `not` | logic, short circuit |
+| `=`, `!=`, `<`, `<=`, `>`, `>=` | comparison |
+| `&` | join text |
+| `+`, `-` | add, subtract |
+| `*`, `/`, `%` | multiply, divide, remainder |
+| `-x` | negate |
+
+**Rules of the language**
+
+- **Missing** means null, undefined or blank text, the same as for `field.*`. `??`, `coalesce` and `is_empty` use it.
+- **Null** in arithmetic or in a function gives null. `&` reads null as empty text. `null = null` is true, any other comparison with null is false (`<` and friends give null). In `and`, `or`, `not` and `if`, null and blank text are false.
+- **Numbers.** Arithmetic is floating point and reads numeric text (from a CSV) as a number. Text that is not a number is an error, and `+` on two texts says to use `&`. Division by zero and an infinite result are errors. For money use `decimal(...)`, which is exact.
+- **Comparison.** A number against numeric text compares as numbers. Two texts compare as texts (so `'007' = '7'` is false: use `number(a)` to compare numbers). Dates compare as dates. Anything else is an error.
+- **Logic.** `yes`, `no`, `y`, `n`, `t`, `f`, `on`, `off`, `1` and `0` are read as booleans, like `field.bool`.
+- **Errors never contain a value**, and a failing row says the function and the character: `row 7, field "total": number(): the first value is not a number (character 7 of "'x' & number(a)")`.
+- **No clock and no randomness**: there is no `now()`, so a conversion gives the same result on every run.
+- **Limits.** 4096 characters, 64 levels of nesting, 1 MiB of text from one function.
+
+**Functions**
+
+| Group | Functions |
+|-------|-----------|
+| Text | `upper(s)`, `lower(s)`, `trim(s)`, `left(s, n)`, `right(s, n)`, `substr(s, start, length?)` (start counts from 1), `replace(s, find, with)` (plain text, every occurrence), `length(s)`, `split(s, sep, n)` (the nth part, from 1, or null), `pad_start(s, width, fill?)`, `contains(s, part)`, `starts_with(s, part)`, `ends_with(s, part)`, `text(x)` |
+| Numbers | `number(x)`, `int(x)` (a whole number or an error), `round(x, places?)` (half away from zero), `floor(x)`, `ceil(x)`, `abs(x)`, `min(a, b, ...)`, `max(a, b, ...)` (nulls skipped), `decimal(x, places?)` (exact text, rounds half away from zero) |
+| Dates | `date(x, format?)` (`iso` by default, or `epoch-s`, `epoch-ms`), `year(d)`, `month(d)`, `day(d)`, `add_days(d, n)`, `days_between(a, b)`, `iso(d)`, `format_date(d, pattern)` with `yyyy`, `mm` (month), `dd`, `HH`, `MM` (minute), `SS` |
+| Logic | `if(test, then, else?)`, `coalesce(a, b, ...)` (the first one that is not missing), `is_null(x)`, `is_empty(x)`, `in(x, a, b, ...)`, `json(text)` |
+| Names | `col('any column name')` |
+
+Dates are UTC. `in` compares like `=`.
+
+In code a formula is `expr(text)`, a function of the row that fits anywhere a `convert` field does:
+
+```ts
+import { convert, expr } from '@pulpfixer/plugin-io/api';
+
+const invoice = convert({
+  label: expr("first & ' ' & last"),
+  total: expr('decimal(price * qty, 2)'),
+});
+```
+
+`expr` checks the formula when it is called (a typo in a function name throws then), and `compileFormula(text)` gives the parsed formula with the `names` and `calls` it uses.
+
+## No agent tools
+
+There are no agent or MCP tools for specs, conversions or formulas: they run over rows that can hold user data. The agent can help write a spec from column names you give it (the `pipe-package` skill), and never runs one.

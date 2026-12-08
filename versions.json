@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "5.8",
+    "version": "5.9",
     "since": "2026-12-08"
   },
   "categories": {
@@ -53,7 +53,7 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.77",
+      "version": "2.78",
       "since": "2026-12-08",
       "type": "node",
       "featured": "regular",
@@ -123,7 +123,7 @@
       "category": "io"
     },
     "packages/plugin-io": {
-      "version": "2.0",
+      "version": "2.1",
       "since": "2026-12-08",
       "type": "node",
       "category": "io",
@@ -167,7 +167,7 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "8.26",
+      "version": "8.27",
       "since": "2026-12-08",
       "type": "node",
       "featured": "main"
@@ -198,7 +198,7 @@
       "category": "sdk"
     },
     "packages/template-pipe-package": {
-      "version": "1.5",
+      "version": "1.6",
       "since": "2026-12-08",
       "type": "node",
       "category": "sdk"

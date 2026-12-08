@@ -74,6 +74,8 @@ function show(v: unknown): string {
 interface FieldState {
   missing?: { value: unknown };
   rescue?: { value: unknown };
+  /** Where the raw value comes from when it is not a column (a formula). `source` is then only a label for errors. */
+  read?: (row: Row) => unknown;
 }
 
 /**
@@ -99,11 +101,21 @@ export class Field<T> {
     }
   }
 
+  /**
+   * The same field, reading its raw value with `read` instead of from a column (a formula, a lookup table).
+   * `label` names it in errors. Steps chained afterwards (`trim`, `shift`, ...) work as usual.
+   */
+  readWith(label: string, read: (row: Row) => unknown): this {
+    const Self = this.constructor as new (source: string | undefined, parse: (raw: unknown) => T, state: FieldState) => this;
+    return new Self(label, this.parse, { ...this.state, read });
+  }
+
   /** @internal Throws `Failure`; `convert` turns it into a `ConvertError`. */
   fromRow(row: Row): T {
     try {
-      const raw = this.source === undefined ? undefined : pick(row, this.source);
-      if (this.source !== undefined && isMissing(raw)) {
+      const reads = this.state.read !== undefined || this.source !== undefined;
+      const raw = this.state.read ? this.state.read(row) : this.source === undefined ? undefined : pick(row, this.source);
+      if (reads && isMissing(raw)) {
         if (this.state.missing) return this.state.missing.value as T;
         throw new Failure('is empty', raw, `make it optional or give it a default: ${this.source} has no value in this row`, true);
       }
@@ -132,6 +144,11 @@ export class Step<T> extends Field<T> {
         throw new Failure(`cannot be converted (${e instanceof Error ? e.message : String(e)})`, raw);
       }
     });
+  }
+
+  /** What happens without a usable value, both at once (`optional` / `default` and `catch`). Used by the JSON loader. */
+  ends(missing?: { value: unknown }, rescue?: { value: unknown }): Field<any> {
+    return new Field<any>(this.source, this.parse, { ...this.state, ...(missing ? { missing } : {}), ...(rescue ? { rescue } : {}) });
   }
 
   /** No value (missing, null or empty text) gives null instead of an error. */
@@ -579,3 +596,11 @@ export function convert(spec: ConvertSpec, options: ConvertOptions = {}): Conver
     [BRAND]: { value: true },
   }) as unknown as Converter<Row>;
 }
+
+/**
+ * Building blocks of the formula language and the JSON loaders (same package, not part of the API):
+ * the strict coercions, the exact decimal arithmetic and the `Failure` they throw.
+ * @internal
+ */
+export const internals = { Failure, pick, show, toText, toNumber, wholeNumber, toBool, toDec, decText, shiftDec, placesDec, dateParser, isMissing };
+export type { Dec };

@@ -93,6 +93,7 @@ table users: row 5: columns ssn, phone have no anonymization rule (add anon.keep
 | `anon.date.year()`, `anon.date.month()` | the date cut to its year or month |
 | `anon.date.shift({ days, by? })` | moved by up to `days` either way, the time of day kept; with `by: 'user_id'` every date of one user moves the same amount |
 | `anon.number.round(step)` | rounded to a multiple of `step` (ages to 10, amounts to 100) |
+| `anon.expr(formula)` | a formula over `value` and the row's other columns, such as `left(value, 1) & '.'` |
 | `anon.custom((value, helpers) => ...)` | your own; `helpers.hash(namespace, value)` and `helpers.stream(...)` are keyed like the built-in rules |
 
 A date stays the kind it was: a `Date` stays a `Date`, ISO text stays text, a plain day stays a plain day. Numbers stay numbers.
@@ -107,6 +108,10 @@ The fakes are computed with `HMAC-SHA256(key, namespace + value)`. The same key 
 - `PF_ANON_KEY_<NAME>` (name in capitals, dashes as underscores) holds a key in the environment and replaces the file. This is for CI.
 - `pf io key remove <name>` asks first (`--yes` without a terminal). Fakes made with a removed key cannot be reproduced.
 - Anonymized is not the same as safe to publish: a fake stays linkable to other fakes of the same key. Treat the key as a secret, and keep `keep()` for columns you know are not personal.
+
+## As a JSON file
+
+The same policy can be a JSON file, with one more rule, `anon.expr`, that takes a formula over the value and the row (`"expr": "left(value, 1) & '.'"`). See [JSON specs and formulas](/plugins/json-specs): `loadAnonymization(...)`, and `pf io check` / `pf io convert --table` to try it on a file.
 
 ## Without the ready-made pipe
 

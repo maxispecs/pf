@@ -1,0 +1,472 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pf conversion",
+  "type": "object",
+  "required": [
+    "kind",
+    "version",
+    "fields"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "kind": {
+      "const": "conversion"
+    },
+    "version": {
+      "const": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "keep": {
+      "type": "boolean"
+    },
+    "fields": {
+      "$ref": "#/$defs/fields"
+    }
+  },
+  "$defs": {
+    "fields": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/field"
+      }
+    },
+    "field": {
+      "description": "A column name, a formula starting with =, or a typed field.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "$ref": "#/$defs/type-text"
+        },
+        {
+          "$ref": "#/$defs/type-number"
+        },
+        {
+          "$ref": "#/$defs/type-int"
+        },
+        {
+          "$ref": "#/$defs/type-decimal"
+        },
+        {
+          "$ref": "#/$defs/type-bool"
+        },
+        {
+          "$ref": "#/$defs/type-date"
+        },
+        {
+          "$ref": "#/$defs/type-json"
+        },
+        {
+          "$ref": "#/$defs/type-oneOf"
+        },
+        {
+          "$ref": "#/$defs/type-const"
+        },
+        {
+          "$ref": "#/$defs/type-object"
+        }
+      ]
+    },
+    "formula": {
+      "description": "Formulas (a string starting with =, or \"expr\") may call these functions.",
+      "type": "string",
+      "x-functions": [
+        "abs",
+        "add_days",
+        "ceil",
+        "coalesce",
+        "col",
+        "contains",
+        "date",
+        "day",
+        "days_between",
+        "decimal",
+        "ends_with",
+        "floor",
+        "format_date",
+        "if",
+        "in",
+        "int",
+        "is_empty",
+        "is_null",
+        "iso",
+        "json",
+        "left",
+        "length",
+        "lower",
+        "max",
+        "min",
+        "month",
+        "number",
+        "pad_start",
+        "replace",
+        "right",
+        "round",
+        "split",
+        "starts_with",
+        "substr",
+        "text",
+        "trim",
+        "upper",
+        "year"
+      ]
+    },
+    "type-text": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "text"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The column to read (default: the field name)."
+        },
+        "expr": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A formula to read instead of a column."
+        },
+        "map": {
+          "type": "object",
+          "description": "Replace values before converting."
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "default": {},
+        "catch": {},
+        "trim": {
+          "type": "boolean"
+        },
+        "lower": {
+          "type": "boolean"
+        },
+        "upper": {
+          "type": "boolean"
+        }
+      }
+    },
+    "type-number": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "number"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The column to read (default: the field name)."
+        },
+        "expr": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A formula to read instead of a column."
+        },
+        "map": {
+          "type": "object",
+          "description": "Replace values before converting."
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "default": {},
+        "catch": {},
+        "div": {
+          "type": "number"
+        },
+        "times": {
+          "type": "number"
+        },
+        "round": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ]
+        }
+      }
+    },
+    "type-int": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "int"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The column to read (default: the field name)."
+        },
+        "expr": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A formula to read instead of a column."
+        },
+        "map": {
+          "type": "object",
+          "description": "Replace values before converting."
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "default": {},
+        "catch": {},
+        "div": {
+          "type": "number"
+        },
+        "times": {
+          "type": "number"
+        },
+        "round": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ]
+        }
+      }
+    },
+    "type-decimal": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "decimal"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The column to read (default: the field name)."
+        },
+        "expr": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A formula to read instead of a column."
+        },
+        "map": {
+          "type": "object",
+          "description": "Replace values before converting."
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "default": {},
+        "catch": {},
+        "shift": {
+          "type": "integer"
+        },
+        "places": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "type-bool": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "bool"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The column to read (default: the field name)."
+        },
+        "expr": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A formula to read instead of a column."
+        },
+        "map": {
+          "type": "object",
+          "description": "Replace values before converting."
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "default": {},
+        "catch": {}
+      }
+    },
+    "type-date": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "date"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The column to read (default: the field name)."
+        },
+        "expr": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A formula to read instead of a column."
+        },
+        "map": {
+          "type": "object",
+          "description": "Replace values before converting."
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "default": {},
+        "catch": {},
+        "format": {
+          "enum": [
+            "iso",
+            "epoch-s",
+            "epoch-ms"
+          ]
+        },
+        "iso": {
+          "type": "boolean"
+        }
+      }
+    },
+    "type-json": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "json"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The column to read (default: the field name)."
+        },
+        "expr": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A formula to read instead of a column."
+        },
+        "map": {
+          "type": "object",
+          "description": "Replace values before converting."
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "default": {},
+        "catch": {}
+      }
+    },
+    "type-oneOf": {
+      "type": "object",
+      "required": [
+        "type",
+        "values"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "oneOf"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The column to read (default: the field name)."
+        },
+        "expr": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A formula to read instead of a column."
+        },
+        "map": {
+          "type": "object",
+          "description": "Replace values before converting."
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "default": {},
+        "catch": {},
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": [
+              "string",
+              "number"
+            ]
+          }
+        }
+      }
+    },
+    "type-const": {
+      "type": "object",
+      "required": [
+        "type",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "const"
+        },
+        "value": {}
+      }
+    },
+    "type-object": {
+      "type": "object",
+      "required": [
+        "type",
+        "fields"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "object"
+        },
+        "fields": {
+          "$ref": "#/$defs/fields"
+        }
+      }
+    }
+  }
+}

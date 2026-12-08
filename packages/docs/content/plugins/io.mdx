@@ -21,6 +21,8 @@ The built-in `io` plugin (`@pulpfixer/plugin-io`) is the base of pf's data plumb
 ```bash
 pf io                  # the adapters, what each can do and where it came from
 pf io adapters --json  # the same, for scripts
+pf io check spec.json  # validate a JSON conversion or anonymization spec
+pf io convert spec.json in.csv  # run it over a file
 pf plugin install io-<name>   # an adapter add-on from the registry
 ```
 
@@ -135,6 +137,10 @@ row 12, field "amount": "abc" in amount_cents is not a decimal number
 A field ends with `optional()` (no value gives `null`), `default(value)` or `catch(value)` (a value that cannot be converted also gives `value`: use it for data you decided to forgive). Nothing is chained after the ending. `convert(spec, { keep: true })` starts from the input row, so the columns you do not list pass through. `invoice.extend({ ... })` makes a variant.
 
 A conversion changes a row into one row. To drop rows or split one into several, use `.filter` / `.flatMap`.
+
+## JSON specs
+
+A conversion can also be a JSON file, with computed values written in a small safe formula language (`"=first & ' ' & last"`): see [JSON specs and formulas](/plugins/json-specs). `pf io check` validates a spec and `pf io convert` runs one over a file.
 
 ## Anonymization
 
