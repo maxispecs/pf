@@ -18,7 +18,7 @@ const as = (o: Obj): { as?: string } => (str(o, 'as') === undefined ? {} : { as:
 
 const KEYED: RuleSpec['options'] = { as: 'string' };
 
-/** Every rule a JSON spec can name, with its options. `custom` is code-only. */
+/** Every rule an mxspec policy can name, with its options. `custom` is code-only. */
 const RULES: Record<string, RuleSpec> = {
   keep: { options: {}, required: [], build: () => anon.keep() },
   null: { options: {}, required: [], build: () => anon.null() },
@@ -53,7 +53,7 @@ const RULES: Record<string, RuleSpec> = {
   expr: { options: { expr: 'string' }, required: ['expr'], build: (o, options) => anon.expr(str(o, 'expr')!, options) },
 };
 
-/** The rule names a JSON spec accepts, sorted. The JSON Schema file lists the same. */
+/** The rule names an mxspec policy accepts, sorted. The JSON Schema file lists the same. */
 export const ANON_RULE_NAMES: readonly string[] = Object.freeze(Object.keys(RULES).sort());
 
 /** The options of each rule and which are required (what the JSON Schema file lists). */
@@ -111,7 +111,7 @@ function buildRule(v: unknown, path: string, options: SpecOptions): { rule: Anon
   return { rule, text: given.length ? `${name} (${given.join(', ')})` : name };
 }
 
-/** Build an anonymization policy from its parsed JSON. Everything is checked here; the policy then fails closed as usual. */
+/** Build an anonymization policy from a parsed mxspec document. Everything is checked here; the policy then fails closed as usual. */
 export function anonymizationFromJson(doc: unknown, options: SpecOptions = {}): AnonymizationSpec {
   const d = checkHeader(doc, 'anonymization', ['key', 'tables']);
   const key = needString(d, 'key', '');

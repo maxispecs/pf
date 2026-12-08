@@ -214,6 +214,7 @@ test('syntax errors show the position and a caret', () => {
 
 test('unknown functions and wrong argument counts are errors at compile time, with a guess', () => {
   assert.match(bad('uper(a)').message, /unknown function "uper" \(did you mean upper\?\)/);
+  assert.match((bad('uper(a)') as FormulaError).hint ?? '', /mxspec > Formulas/);
   assert.match(bad('left(a)').message, /left\(\) takes 2 values, got 1/);
   assert.match(bad('round(a, 1, 2)').message, /round\(\) takes 1 to 2 values/);
   assert.match(bad('min()').message, /min\(\) takes at least 1 value/);

@@ -333,7 +333,7 @@ test('loadSpec reads a file, dispatches on kind, and names the file in errors', 
   const badFile = write('bad.json', JSON.stringify({ kind: 'conversion', version: 1, fields: { a: { type: 'nope' } } }));
   assert.match(problem(() => loadSpec(badFile)).message, /^bad\.json: fields\.a\.type: unknown type "nope"/);
   assert.match(problem(() => loadSpec(write('junk.json', '{oops'))).message, /^junk\.json: is not valid JSON/);
-  assert.match(problem(() => loadSpec(write('k.json', '{"kind":"other"}'))).message, /^k\.json: kind: must be "conversion" or "anonymization"/);
+  assert.match(problem(() => loadSpec(write('k.json', '{"kind":"other"}'))).message, /^k\.json: kind: must be "conversion" or "anonymization" \(an mxspec document is one of the two\)/);
   assert.match(problem(() => loadSpec(path.join(work, 'missing.json'))).message, /does not exist/);
   assert.match(problem(() => loadSpec(work)).message, /is not a file/);
   assert.match(problem(() => loadSpec(write('big.json', ' '.repeat(1024 * 1024 + 1)))).message, /larger than 1024 KiB/);
@@ -346,6 +346,7 @@ const readSchema = (name: string): any => JSON.parse(fs.readFileSync(new URL(`..
 
 test('conversion.schema.json lists the same types, keys and functions as the code', () => {
   const s = readSchema('conversion');
+  assert.equal(s.title, 'mxspec conversion');
   for (const t of CONVERSION_TYPES) {
     const def = s.$defs[`type-${t}`];
     assert.ok(def, `type ${t}`);
@@ -360,6 +361,7 @@ test('conversion.schema.json lists the same types, keys and functions as the cod
 
 test('anonymization.schema.json lists the same rules, options and functions as the code', () => {
   const s = readSchema('anonymization');
+  assert.equal(s.title, 'mxspec anonymization policy');
   const rules: Array<{ properties: Record<string, any>; required: string[] }> = s.$defs.rule.oneOf.slice(1);
   const simple: string[] = s.$defs.rule.oneOf[0].enum;
   const objectNames = rules.map((r) => r.properties.rule.const as string);
@@ -398,7 +400,7 @@ test('pf io check validates a spec and shows what it does without reading anythi
   const c = write('check-c.json', JSON.stringify({ kind: 'conversion', version: 1, description: 'invoices', fields: { id: 'invoice_id', label: '=upper(a)' } }));
   const r = await run('check', c);
   assert.equal(r.code, 0);
-  assert.match(r.stdout, /check-c\.json is a conversion of 2 fields/);
+  assert.match(r.stdout, /check-c\.json is an mxspec conversion of 2 fields/);
   assert.match(r.stdout, /invoice_id/);
   assert.match(r.stdout, /= upper\(a\)/);
   assert.match(r.stderr, /Valid\. Nothing was read or run/);
@@ -407,7 +409,7 @@ test('pf io check validates a spec and shows what it does without reading anythi
 
   const a = write('check-a.json', JSON.stringify(policyDoc));
   const ra = await run('check', a);
-  assert.match(ra.stdout, /an anonymization policy: key "t", 1 table, 1 skipped/);
+  assert.match(ra.stdout, /an mxspec anonymization policy: key "t", 1 table, 1 skipped/);
   assert.match(ra.stdout, /users\.zip +│ truncate \(length 3\)/);
   assert.match(ra.stdout, /sessions +│ skipped/);
   const ja = JSON.parse((await run('check', a, '--json')).stdout);

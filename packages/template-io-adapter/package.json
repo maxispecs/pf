@@ -1,6 +1,6 @@
 {
   "name": "@pulpfixer/template-io-adapter",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "pf template: a new IO adapter add-on (@pulpfixer/io-<name>), created by pf template apply io-adapter <name>",
   "license": "MIT",
   "type": "module",

@@ -95,6 +95,7 @@ pf shows the inputs and outputs before anything runs, so declare every one of th
 - **Fail loudly.** Do not catch an error to carry on: a failed pipe discards what it wrote (rolled back transaction, no file), a half-successful one cannot be told apart from a finished one.
 - **SQL only through the `sql` tagged template.** Values are bound parameters; `sql.id` is for names from a fixed list. A db source can only read.
 - **CSV cells are text.** Convert them on purpose with a [conversion](/plugins/io#conversions) (`field.int`, `field.number`, `field.date`, `field.bool`). Excel cells are typed (numbers, booleans, `Date`s), so only text that should be a number needs converting. Money and big numbers go through `field.decimal` (exact text, `.shift(-2)` turns cents into units) or stay strings, never through floating point.
+- **A conversion or a policy can be a file.** An [mxspec](/mxspec) file (`specs/<name>.mxspec.json`) declares the same conversion or anonymization policy as JSON with formulas; load it with `loadConversion` / `loadAnonymization`, add `specs` to the package's `files`, and check it with `pf io check`. The bundled `mxspec` skill guides the agent that writes one.
 - **No connection details or secrets in the code.** The connection name is the only link to the database; credentials live in `pf db`.
 
 ### Database outputs

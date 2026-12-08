@@ -2,7 +2,10 @@ import { IoError } from '../errors.js';
 import type { FormulaOptions } from '../formula/index.js';
 import { didYouMean } from '../suggest.js';
 
-/** A JSON spec that is not valid. The message starts with the JSON path of the problem. */
+/** The name of pf's JSON language for conversions and anonymization policies (with its formulas). */
+export const MXSPEC_NAME = 'mxspec';
+
+/** An mxspec document that is not valid. The message starts with the JSON path of the problem. */
 export class SpecError extends IoError {
   constructor(
     readonly path: string,
@@ -14,7 +17,7 @@ export class SpecError extends IoError {
   }
 }
 
-/** The spec format version this pf reads. */
+/** The mxspec version this pf reads. */
 export const SPEC_VERSION = 1;
 
 export interface SpecOptions extends FormulaOptions {}

@@ -109,9 +109,9 @@ The fakes are computed with `HMAC-SHA256(key, namespace + value)`. The same key 
 - `pf io key remove <name>` asks first (`--yes` without a terminal). Fakes made with a removed key cannot be reproduced.
 - Anonymized is not the same as safe to publish: a fake stays linkable to other fakes of the same key. Treat the key as a secret, and keep `keep()` for columns you know are not personal.
 
-## As a JSON file
+## As an mxspec file
 
-The same policy can be a JSON file, with one more rule, `anon.expr`, that takes a formula over the value and the row (`"expr": "left(value, 1) & '.'"`). See [JSON specs and formulas](/plugins/json-specs): `loadAnonymization(...)`, and `pf io check` / `pf io convert --table` to try it on a file.
+The same policy can be an [mxspec](/mxspec) file, with one more rule, `anon.expr`, that takes a formula over the value and the row (`"expr": "left(value, 1) & '.'"`). See [mxspec anonymization policies](/mxspec/anonymization): `loadAnonymization(...)`, and `pf io check` / `pf io convert --table` to try it on a file.
 
 ## Without the ready-made pipe
 

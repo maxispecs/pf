@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "pf anonymization policy",
+  "title": "mxspec anonymization policy",
+  "description": "An mxspec anonymization policy: a rule for every column of every table, under a secret key. Reference: pf docs, section mxspec (/mxspec/anonymization).",
   "type": "object",
   "required": [
     "kind",

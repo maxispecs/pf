@@ -10,8 +10,8 @@ import { from } from '../flow.js';
 import { runPipe } from '../run.js';
 import { loadSpec } from '../spec/load.js';
 
-export const CHECK_USAGE = 'pf io check <spec.json> [--json]';
-export const CONVERT_USAGE = 'pf io convert <spec.json> <input> [--table <name>] [--format ndjson|csv|table] [--limit <n>]';
+export const CHECK_USAGE = 'pf io check <spec.mxspec.json> [--json]';
+export const CONVERT_USAGE = 'pf io convert <spec.mxspec.json> <input> [--table <name>] [--format ndjson|csv|table] [--limit <n>]';
 
 const say = (s: string): void => void process.stderr.write(s + '\n');
 const usageError = (msg: string, usage: string): number => {
@@ -28,7 +28,7 @@ const fail = (e: unknown): number => {
 /** The adapter that reads a file, from its extension. */
 const READERS: Record<string, string> = { '.csv': 'csv', '.json': 'json', '.jsonl': 'json', '.ndjson': 'json', '.xlsx': 'excel' };
 
-/** `pf io check`: validate a spec and show what it does. It reads no data and no key. */
+/** `pf io check`: validate an mxspec document and show what it does. It reads no data and no key. */
 export function checkCommand(args: string[]): number {
   const rest = [...args];
   const json = takeFlag(rest, '--json');
@@ -55,7 +55,7 @@ export function checkCommand(args: string[]): number {
       return 0;
     }
     const c = out();
-    const head = spec.kind === 'conversion' ? `a conversion of ${spec.converter.fields.length} field${spec.converter.fields.length === 1 ? '' : 's'}${spec.converter.keep ? ' (keeps the input columns)' : ''}` : `an anonymization policy: key "${spec.policy.key}", ${spec.policy.tables.length} table${spec.policy.tables.length === 1 ? '' : 's'}${spec.policy.skipped.length ? `, ${spec.policy.skipped.length} skipped` : ''}`;
+    const head = spec.kind === 'conversion' ? `an mxspec conversion of ${spec.converter.fields.length} field${spec.converter.fields.length === 1 ? '' : 's'}${spec.converter.keep ? ' (keeps the input columns)' : ''}` : `an mxspec anonymization policy: key "${spec.policy.key}", ${spec.policy.tables.length} table${spec.policy.tables.length === 1 ? '' : 's'}${spec.policy.skipped.length ? `, ${spec.policy.skipped.length} skipped` : ''}`;
     process.stdout.write(`${path.basename(file)} is ${head}\n`);
     if (spec.description) process.stdout.write(`${c.dim(spec.description)}\n`);
     process.stdout.write(table([spec.kind === 'conversion' ? 'field' : 'column', 'how'], rows.map((r) => [r.where, r.how]), c) + '\n');
@@ -66,7 +66,7 @@ export function checkCommand(args: string[]): number {
   }
 }
 
-/** `pf io convert`: run a spec over a file and print the rows. */
+/** `pf io convert`: run an mxspec document over a file and print the rows. */
 export async function convertCommand(ctx: Context, args: string[]): Promise<number> {
   const rest = [...args];
   const tableName = takeOption(rest, '--table');

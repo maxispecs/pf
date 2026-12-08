@@ -96,9 +96,9 @@ const policy = anonymization({
 - A pipe made by `policy.pipe` refuses an output that is its own input (the same connection or file). Do not set `allowSameConnection` unless the user asks for an in-place change.
 - For a custom pipe use `from(inputs.users!).convert(policy.table('users')).to(outputs.users!)`. Test with `memorySource` / `memorySink` and a key in the environment (`PF_ANON_KEY_<NAME>`), and check that no real value reaches the output.
 
-### JSON specs and formulas
+### mxspec (JSON specs and formulas)
 
-A conversion or an anonymization policy can also be a **JSON file** in `specs/`, loaded with `loadConversion(new URL('../specs/orders.json', import.meta.url)).converter` or `loadAnonymization(...).policy` (both from `@pulpfixer/plugin-io/api`). The result is the same object the code makes, so it is a `transform` or a `policy.pipe(...)`.
+A conversion or an anonymization policy can also be an **mxspec** file, pf's JSON language for them, named `specs/<name>.mxspec.json` and loaded with `loadConversion(new URL('../specs/orders.mxspec.json', import.meta.url)).converter` or `loadAnonymization(...).policy` (both from `@pulpfixer/plugin-io/api`). The result is the same object the code makes, so it is a `transform` or a `policy.pipe(...)`. Add `specs` to `files` in `package.json` so the specs are published. The bundled `mxspec` skill (`pf skill mxspec`, or `pf_skill` from the agent) is the workflow and has a reference of every type, rule and function; the pf docs (`pf docs`) have the mxspec section with the grammar and the principles.
 
 ```json
 {
@@ -114,8 +114,8 @@ A conversion or an anonymization policy can also be a **JSON file** in `specs/`,
 ```
 
 - A field is a column name, a formula (a string starting with `=`) or a typed field (`type`: `text`, `number`, `int`, `decimal`, `bool`, `date`, `json`, `oneOf`, `const`, `object`, with `from` or `expr`, the modifiers of that type, `map`, `optional`, `default`, `catch`). An anonymization policy has `kind: "anonymization"`, a `key` and `tables`, each column a rule name or `{ "rule": ..., options }`, a table `"skip"`; `anon.custom` is code only, `"expr"` takes a formula over `value` and the row.
-- Formulas are a small safe language, not JavaScript: operators `& + - * / % = != < and or not ??`, functions such as `upper`, `trim`, `left`, `replace`, `decimal`, `round`, `date`, `add_days`, `format_date`, `if`, `coalesce`, `is_empty`, `in`, and `col('odd name')` for a column with spaces. Money goes through `decimal(...)`, text is joined with `&`, an empty CSV value is an error until it is `optional`, `default` or `coalesce`d. The full list is in the pf docs (JSON specs and formulas) and in `node_modules/@pulpfixer/plugin-io/schemas/*.schema.json`; set `"$schema"` to the file for editor help.
-- `pf io check specs/orders.json` validates a spec and shows what it does; `pf io convert specs/orders.json sample.csv --limit 5` runs it over a file (add `--table users` for a policy). Use them before wiring the spec into a pipe. A spec error names the JSON path of the problem; fix it there, never work around it in code.
+- Formulas are a small safe language, not JavaScript: operators `& + - * / % = != < and or not ??`, functions such as `upper`, `trim`, `left`, `replace`, `decimal`, `round`, `date`, `add_days`, `format_date`, `if`, `coalesce`, `is_empty`, `in`, and `col('odd name')` for a column with spaces. Money goes through `decimal(...)`, text is joined with `&`, an empty CSV value is an error until it is `optional`, `default` or `coalesce`d. The full list is in the pf docs (mxspec, Formulas), the `mxspec` skill's `reference.md` and `node_modules/@pulpfixer/plugin-io/schemas/*.schema.json`; set `"$schema"` to the file for editor help.
+- `pf io check specs/orders.mxspec.json` validates a spec and shows what it does (it reads no data and no key); `pf io convert specs/orders.mxspec.json sample.csv --limit 5` runs it over a file (add `--table users` for a policy). Use them before wiring the spec into a pipe. A spec error names the JSON path of the problem; fix it there, never work around it in code.
 - Do the same review for a JSON policy as for a code one: a rule for every column, and no `keep` on a column that could identify a person.
 
 ## Running pf in this repo

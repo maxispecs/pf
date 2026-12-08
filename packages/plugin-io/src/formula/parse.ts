@@ -148,7 +148,7 @@ const BIN: Record<string, { bp: number; op: BinOp }> = {
 const NOT_BP = 4;
 const NEG_BP = 9;
 
-/** Text to a syntax tree. Nothing is evaluated here. */
+/** An mxspec formula to a syntax tree. Nothing is evaluated here. */
 export function parseFormula(text: string): Node {
   if (typeof text !== 'string' || text.trim() === '') throw new FormulaError('the formula is empty');
   if (text.length > MAX_FORMULA_LENGTH) throw new FormulaError(`the formula is longer than ${MAX_FORMULA_LENGTH} characters`);

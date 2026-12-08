@@ -1,0 +1,124 @@
+# Conversions
+
+A conversion document turns each input row into one output row. It compiles to `convert(...)` with the same fields.
+
+```json
+{
+  "$schema": "../node_modules/@pulpfixer/plugin-io/schemas/conversion.schema.json",
+  "kind": "conversion",
+  "version": 1,
+  "description": "Invoices from the billing export",
+  "fields": {
+    "id": "invoice_id",
+    "label": "=first & ' ' & last",
+    "amount": { "type": "decimal", "from": "amount_cents", "shift": -2 },
+    "email": { "type": "text", "trim": true, "lower": true, "optional": true },
+    "status": { "type": "oneOf", "values": ["open", "paid"], "map": { "o": "open", "p": "paid" } },
+    "total": { "type": "decimal", "expr": "price * qty", "places": 2 },
+    "created": { "type": "date", "from": "created_at", "format": "epoch-s", "iso": true },
+    "customer": { "type": "object", "fields": { "name": "cust_name" } }
+  }
+}
+```
+
+## The document
+
+| Key | Required | Meaning |
+|-----|----------|---------|
+| `kind` | yes | `"conversion"` |
+| `version` | yes | `1` |
+| `fields` | yes | the output row: one entry per field, in order |
+| `keep` | no | `true` starts every output row from a copy of the input row, like `convert(spec, { keep: true })` |
+| `description` | no | shown by `pf io check` |
+| `$schema` | no | for your editor; pf ignores it |
+
+Any other key is an error.
+
+## A field
+
+A field is written in one of three ways:
+
+| Written as | Means |
+|------------|-------|
+| `"invoice_id"` | copy that column: an exact name first, then a dotted path such as `customer.email`. A missing column gives `null` |
+| `"=first & ' ' & last"` | a [formula](/mxspec/formulas): the text after the `=` |
+| `{ "type": ..., ... }` | a typed field, converted strictly like `field.*` in code |
+
+A column whose name starts with `=` is read with a typed field: `{ "type": "text", "from": "=odd" }`.
+
+## Typed fields
+
+A typed field has a `type`. It reads `from` a column (the field's own name when left out) or from a formula in `expr`, never both. The value it reads is then converted by the type.
+
+| `type` | Converts to | Keys besides the common ones |
+|--------|-------------|------------------------------|
+| `text` | text (numbers, booleans and dates become their text) | `trim`, `lower`, `upper` (each `true`) |
+| `number` | a finite number from a number or plain decimal text | `div`, `times` (numbers), `round` (`true` or a number of places) |
+| `int` | a whole number | the same as `number` |
+| `decimal` | exact decimal text, never floating point | `shift`, `places` (whole numbers) |
+| `bool` | true or false, from true/false, yes/no, y/n, t/f, on/off, 1/0 | none |
+| `date` | a date (UTC when the text has no zone) | `format` (`iso`, `epoch-s`, `epoch-ms`), `iso` (`true` gives ISO text) |
+| `json` | the value of JSON text (an object is kept) | none |
+| `oneOf` | one of a fixed list | `values` (texts or numbers, required) |
+| `const` | the same value in every row | `value` (any JSON, required); no other key |
+| `object` | a nested group of fields | `fields` (required); no other key |
+
+The common keys:
+
+| Key | Meaning |
+|-----|---------|
+| `from` | the column to read (default: the field's name) |
+| `expr` | a formula to read instead of a column |
+| `map` | an object that replaces a value before it is converted (`{ "o": "open" }`); trimmed text matches too, other values pass through |
+| `optional` | `true`: no value gives `null` |
+| `default` | no value gives this value. It is checked against the type when the spec loads, and it excludes `optional` |
+| `catch` | any value that cannot be converted (and a missing one) gives this value |
+
+**No value** means missing, `null` or blank text. Without `optional`, `default` or `catch` it is an error that names the row, the field and the column.
+
+## The order of steps
+
+Whatever their order in the file, a field does this:
+
+1. read the column or the formula;
+2. `map`;
+3. convert by `type`;
+4. the type's modifiers: `trim`, `lower`, `upper`, then `div`, `times`, `round`, then `shift`, `places`, then `iso`;
+5. `optional` / `default` and `catch`.
+
+For another order, compute the value with a formula: `{ "type": "number", "expr": "round(qty / 12, 2) * 100" }`.
+
+## Errors
+
+The spec is checked completely when it loads, so a bad spec never reaches a row. Each problem starts with its JSON path:
+
+```
+orders.mxspec.json: fields.amount.shfit: unknown key (did you mean shift?)
+orders.mxspec.json: fields.a.type: unknown type "decmal" (did you mean decimal?)
+orders.mxspec.json: fields.a: "from" and "expr" exclude each other: a field reads a column or a formula
+orders.mxspec.json: fields.a.default: the default must be a whole number
+orders.mxspec.json: version: 2 is newer than this pf reads (1): update pf
+```
+
+A row that cannot be converted fails the pipe (an output database rolls back, an output file is not written):
+
+```
+row 12, field "amount": "abc" in amount_cents is not a decimal number
+```
+
+## The same in code
+
+```ts
+import { convert, expr, field } from '@pulpfixer/plugin-io/api';
+
+const invoice = convert({
+  id: 'invoice_id',
+  label: expr("first & ' ' & last"),
+  amount: field.decimal('amount_cents').shift(-2),
+  email: field.text('email').trim().lower().optional(),
+  created: field.date('created_at', 'epoch-s').iso(),
+  customer: { name: 'cust_name' },
+});
+```
+
+A conversion in code can also hold a TypeScript function of the row. A spec cannot: anything a formula cannot say stays in code.

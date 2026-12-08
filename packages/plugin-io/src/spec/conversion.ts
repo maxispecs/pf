@@ -255,7 +255,7 @@ function buildFields(fields: unknown, path: string, options: SpecOptions, outlin
   return spec;
 }
 
-/** Build a conversion from its parsed JSON. Everything is checked here; a bad spec never reaches a row. */
+/** Build a conversion from a parsed mxspec document. Everything is checked here; a bad spec never reaches a row. */
 export function conversionFromJson(doc: unknown, options: SpecOptions = {}): ConversionSpec {
   const d = checkHeader(doc, 'conversion', ['keep', 'fields']);
   const keep = optBool(d, 'keep', '') === true;

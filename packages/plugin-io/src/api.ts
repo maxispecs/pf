@@ -19,10 +19,10 @@ export {
   type SpecValue,
 } from './convert.js';
 export { expr, compileFormula, FormulaError, FORMULA_FUNCTIONS, type Formula, type FormulaFunction, type FormulaOptions } from './formula/index.js';
-export { conversionFromJson, CONVERSION_TYPES, type ConversionSpec } from './spec/conversion.js';
-export { anonymizationFromJson, ANON_RULE_NAMES, type AnonymizationSpec } from './spec/anonymization.js';
+export { conversionFromJson, CONVERSION_FIELD_KEYS, CONVERSION_TYPES, type ConversionSpec } from './spec/conversion.js';
+export { ANON_RULE_INFO, anonymizationFromJson, ANON_RULE_NAMES, type AnonymizationSpec } from './spec/anonymization.js';
 export { loadSpec, loadConversion, loadAnonymization, parseSpec, type LoadedSpec } from './spec/load.js';
-export { SpecError, type SpecOptions } from './spec/common.js';
+export { MXSPEC_NAME, SpecError, type SpecOptions } from './spec/common.js';
 export { anon, isRule, type AnonRule, type CustomHelpers, type HashOptions, type KeyedOptions, type MaskOptions, type RuleContext, type ShiftOptions } from './anon/rules.js';
 export { anonymization, type AnonPolicy, type AnonymizationOptions, type PolicyPipe, type TablePolicy } from './anon/policy.js';
 export { createKey, importKey, listKeys, readKey, removeKey, fingerprint, keyEnvName, keysDir, type KeyInfo } from './anon/keys.js';

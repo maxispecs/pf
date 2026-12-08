@@ -217,7 +217,7 @@ export function compileFormula(text: string, options: FormulaOptions = {}): Form
         const builtin = BUILTINS.get(node.fn);
         const fn = custom.get(node.fn);
         if (!builtin && !fn) {
-          return bad(`unknown function "${node.fn}"${didYouMean(node.fn, known)}`, node.pos, 'see the function list in the docs (plugins/json-specs)');
+          return bad(`unknown function "${node.fn}"${didYouMean(node.fn, known)}`, node.pos, 'the functions are listed in pf docs, mxspec > Formulas');
         }
         if (builtin) {
           if (args.length < builtin.min || args.length > builtin.max) {

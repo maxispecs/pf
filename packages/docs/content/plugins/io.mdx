@@ -21,8 +21,8 @@ The built-in `io` plugin (`@pulpfixer/plugin-io`) is the base of pf's data plumb
 ```bash
 pf io                  # the adapters, what each can do and where it came from
 pf io adapters --json  # the same, for scripts
-pf io check spec.json  # validate a JSON conversion or anonymization spec
-pf io convert spec.json in.csv  # run it over a file
+pf io check orders.mxspec.json  # validate an mxspec conversion or anonymization policy
+pf io convert orders.mxspec.json in.csv  # run it over a file
 pf plugin install io-<name>   # an adapter add-on from the registry
 ```
 
@@ -138,9 +138,9 @@ A field ends with `optional()` (no value gives `null`), `default(value)` or `cat
 
 A conversion changes a row into one row. To drop rows or split one into several, use `.filter` / `.flatMap`.
 
-## JSON specs
+## mxspec files
 
-A conversion can also be a JSON file, with computed values written in a small safe formula language (`"=first & ' ' & last"`): see [JSON specs and formulas](/plugins/json-specs). `pf io check` validates a spec and `pf io convert` runs one over a file.
+A conversion can also be an [mxspec](/mxspec) file, pf's JSON language for conversions, with computed values written in its small safe formula language (`"=first & ' ' & last"`): see [mxspec conversions](/mxspec/conversion). `pf io check` validates a spec and `pf io convert` runs one over a file.
 
 ## Anonymization
 

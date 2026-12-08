@@ -598,7 +598,7 @@ export function convert(spec: ConvertSpec, options: ConvertOptions = {}): Conver
 }
 
 /**
- * Building blocks of the formula language and the JSON loaders (same package, not part of the API):
+ * Building blocks of mxspec (the formula language and the JSON loaders) (same package, not part of the API):
  * the strict coercions, the exact decimal arithmetic and the `Failure` they throw.
  * @internal
  */

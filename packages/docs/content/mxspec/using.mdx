@@ -1,0 +1,97 @@
+# Using mxspec
+
+## In a pipe package
+
+Keep the specs in `specs/` next to `src/`, named `<name>.mxspec.json`, and load them with a URL relative to the module, which works from `src/` and from the built `dist/`:
+
+```ts
+import { definePipes, loadAnonymization, loadConversion } from '@pulpfixer/plugin-io/api';
+import { dbSink, dbSource, sql } from '@pulpfixer/plugin-db/api';
+import { jsonSink, jsonSource } from '@pulpfixer/plugin-json/api';
+
+const orders = loadConversion(new URL('../specs/orders.mxspec.json', import.meta.url)).converter;
+const policy = loadAnonymization(new URL('../specs/acme.mxspec.json', import.meta.url)).policy;
+
+export default definePipes({
+  name: 'acme',
+  summary: 'Acme data',
+  pipes: {
+    orders: {
+      summary: 'Orders, converted',
+      params: { in: { required: true }, out: { required: true } },
+      inputs: ({ in: path }) => ({ rows: jsonSource({ path: String(path) }) }),
+      outputs: ({ out }) => ({ out: jsonSink({ path: String(out) }) }),
+      transform: orders,
+    },
+    staging: policy.pipe({
+      summary: 'An anonymized copy of production',
+      from: (table) => dbSource({ connection: 'acme-prod', query: sql`SELECT * FROM ${sql.id(table)}` }),
+      to: (table) => dbSink({ connection: 'acme-staging', table }),
+    }),
+  },
+});
+```
+
+The spec files must be published with the package: add `specs` to `files` in `package.json`. A spec is read when the module loads, so a broken spec fails `pf <name>` at once with its path, before anything is opened.
+
+## The loaders
+
+All of them come from `@pulpfixer/plugin-io/api`.
+
+| Function | Takes | Returns |
+|----------|-------|---------|
+| `loadSpec(file, options?)` | a path or a `file:` URL | a conversion or a policy, by `kind` |
+| `loadConversion(file, options?)` | the same, which must be a conversion | `{ kind, converter, outline, description? }` |
+| `loadAnonymization(file, options?)` | the same, which must be a policy | `{ kind, policy, outline, description? }` |
+| `parseSpec(text, options?, name?)` | JSON text | like `loadSpec` |
+| `conversionFromJson(object, options?)`, `anonymizationFromJson(object, options?)` | an object you already parsed | as above |
+
+- A file must be a regular file of at most 1 MiB.
+- `options.functions` gives every formula of the spec your own functions: `loadConversion(url, { functions: { vat: (n) => Number(n) * 1.2 } })`.
+- `outline` lists each field (or `table.column`) and how it is made, as `pf io check` shows it.
+- A problem is a `SpecError` (an `IoError`) whose message starts with the file name and the JSON path.
+
+## JSON Schemas
+
+`@pulpfixer/plugin-io` ships `schemas/conversion.schema.json` and `schemas/anonymization.schema.json` (JSON Schema 2020-12). Point a spec at one with `"$schema"` for completion and checks in an editor:
+
+```json
+{ "$schema": "../node_modules/@pulpfixer/plugin-io/schemas/conversion.schema.json", "kind": "conversion", "version": 1, "fields": { "id": "id" } }
+```
+
+The schemas list the same types, keys, rules and functions as the code; a test keeps them equal. pf itself does not need them: its own checks are stricter (a formula is parsed, a default is checked against its type).
+
+## The command line
+
+```bash
+pf io check specs/orders.mxspec.json                         # valid? shows each field and how it is made
+pf io check specs/acme.mxspec.json --json                    # the same for scripts (schema 1)
+pf io convert specs/orders.mxspec.json orders.csv            # run a conversion over a file, ndjson to stdout
+pf io convert specs/orders.mxspec.json orders.csv --limit 5 --format table
+pf io convert specs/acme.mxspec.json users.csv --table users  # anonymize one table of a policy
+```
+
+- `check` reads no data and no key.
+- `convert` reads the input by its extension (`.csv`, `.json`, `.jsonl`, `.ndjson`, `.xlsx`) through the adapter pf has for it, and writes ndjson, or `--format csv` or `table`, to standard output. A policy needs `--table`, and its key.
+- Exit code 2 is a usage error, 1 a failure.
+
+## Testing a spec
+
+Load the spec in a test and call the converter on rows, or run it through `from(...)`:
+
+```ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { loadConversion } from '@pulpfixer/plugin-io/api';
+
+const orders = loadConversion(new URL('../specs/orders.mxspec.json', import.meta.url)).converter;
+
+test('orders: cents become an exact amount', () => {
+  assert.deepEqual(orders({ id: '1', cents: '1250' }), { id: 1, total: '12.50' });
+  assert.throws(() => orders({ id: '1', cents: 'x' }), /field "total"/);
+});
+```
+
+Here the spec has `"id": { "type": "int" }` and `"total": { "type": "decimal", "from": "cents", "shift": -2 }`.
+
+For a policy, set `PF_ANON_KEY_<NAME>` (the key name in upper case, `-` as `_`) to at least 64 hex characters in the test, so no key file is needed, and check that no input value reaches the output.

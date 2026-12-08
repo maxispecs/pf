@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "pf conversion",
+  "title": "mxspec conversion",
+  "description": "An mxspec conversion: each output field from a column, a formula or a typed field. Reference: pf docs, section mxspec (/mxspec/conversion).",
   "type": "object",
   "required": [
     "kind",

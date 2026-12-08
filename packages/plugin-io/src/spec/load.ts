@@ -3,10 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IoError } from '../errors.js';
 import { anonymizationFromJson, type AnonymizationSpec } from './anonymization.js';
-import { isObject, SpecError, type SpecOptions } from './common.js';
+import { isObject, MXSPEC_NAME, SpecError, type SpecOptions } from './common.js';
 import { conversionFromJson, type ConversionSpec } from './conversion.js';
 
-/** The largest spec file pf reads. */
+/** The largest mxspec file pf reads. */
 export const MAX_SPEC_BYTES = 1024 * 1024;
 
 export type LoadedSpec = ConversionSpec | AnonymizationSpec;
@@ -23,14 +23,14 @@ export function parseSpec(text: string, options: SpecOptions = {}, name = 'spec'
     const kind = isObject(doc) ? doc.kind : undefined;
     if (kind === 'conversion') return conversionFromJson(doc, options);
     if (kind === 'anonymization') return anonymizationFromJson(doc, options);
-    throw new SpecError('kind', 'must be "conversion" or "anonymization"');
+    throw new SpecError('kind', `must be "conversion" or "anonymization" (an ${MXSPEC_NAME} document is one of the two)`);
   } catch (e) {
     if (e instanceof IoError) throw new IoError(`${name}: ${e.message}`, e.hint);
     throw e;
   }
 }
 
-/** Read a spec file (at most 1 MiB, a regular file) and build it. */
+/** Read an mxspec file (at most 1 MiB, a regular file) and build it. */
 export function loadSpec(source: string | URL, options: SpecOptions = {}): LoadedSpec {
   const file = source instanceof URL ? fileURLToPath(source) : path.resolve(source);
   const name = path.basename(file);

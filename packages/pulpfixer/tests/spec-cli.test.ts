@@ -127,5 +127,5 @@ test('pf io convert anonymizes a real JSON Lines file with a JSON policy, and a 
 test('pf io check on a real spec file', async () => {
   const r = await run('check', file('check.json', policy));
   assert.equal(r.code, 0);
-  assert.match(r.stdout, /an anonymization policy: key "specs", 1 table, 1 skipped/);
+  assert.match(r.stdout, /an mxspec anonymization policy: key "specs", 1 table, 1 skipped/);
 });

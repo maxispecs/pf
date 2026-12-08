@@ -13,7 +13,6 @@ const meta: MetaRecord = {
   db: 'Database plugin',
   io: 'IO plugin',
   anonymization: 'Anonymization (pipes)',
-  'json-specs': 'JSON specs and formulas',
   csv: 'CSV plugin',
   json: 'JSON plugin',
   pdf: 'PDF plugin',

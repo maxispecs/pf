@@ -21,7 +21,7 @@ It creates `<repos folder>/io-<name>/` with a working sample (JSON Lines files),
 
 1. Read `AGENTS.md` in the repo: it has the rules (stream in batches, nothing visible before `close(true)`, discard on `close(false)`, dry run changes nothing, `describe` shows no secrets, no third-party runtime dependencies). Call `pf_commands` for the repo's commands.
 2. Ask the user what the backend is, how it authenticates, how it pages or accepts bulk writes, and what a row looks like. Credentials are never in the code or the config of a pipe: take a name or reference and resolve it at run time.
-3. Replace the sample in `src/adapter.ts`: the `Config` type, `describe`, `source` (an async iterable of row batches), `sink` (`write(batch)` then `close(ok)`), and the `source(config)` / `sink(config)` builders pipes import.
+3. Replace the sample in `src/adapter.ts`: the `Config` type, `describe`, `source` (an async iterable of row batches), `sink` (`write(batch)` then `close(ok)`), and the `source(config)` / `sink(config)` builders pipes import. Rows hold plain values (text, numbers, booleans, `Date`, null; bigint or exact text for big numbers), never the backend's own types, because pipes reshape them with conversions and mxspec specs (the `mxspec` skill).
 4. Keep `harmless` off unless writing changes nothing outside the process.
 5. Tests in `tests/`: keep the contract test (`validateIoAdapter`), the round trip, the failed-pipe and dry-run cases, and add the backend's own cases against a fake of the service, never the real one.
 6. Run `install` (first time), `typecheck`, `test` and `build` with `pf_run`. Fix failures before going on.

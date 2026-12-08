@@ -1,0 +1,95 @@
+# Anonymization policies
+
+An anonymization document gives a rule to every column of every table, under one secret key. It compiles to `anonymization(...)` with `anon.*` rules, so it behaves exactly as described in [Anonymization](/plugins/anonymization): it fails closed, its fakes are keyed, and `policy.pipe(...)` copies the tables.
+
+```json
+{
+  "$schema": "../node_modules/@pulpfixer/plugin-io/schemas/anonymization.schema.json",
+  "kind": "anonymization",
+  "version": 1,
+  "key": "acme",
+  "tables": {
+    "users": {
+      "id": "keep",
+      "email": "email",
+      "name": { "rule": "name", "as": "person" },
+      "born": "date.year",
+      "zip": { "rule": "truncate", "length": 3 },
+      "iban": { "rule": "mask", "keepEnd": 4 },
+      "joined": { "rule": "date.shift", "days": 30, "by": "id" },
+      "initials": { "rule": "expr", "expr": "left(value, 1) & '.'" },
+      "notes": "null"
+    },
+    "sessions": "skip"
+  }
+}
+```
+
+## The document
+
+| Key | Required | Meaning |
+|-----|----------|---------|
+| `kind` | yes | `"anonymization"` |
+| `version` | yes | `1` |
+| `key` | yes | the name of the key (`pf io key create acme`); the key itself is never in the file |
+| `tables` | yes | each table in copy order (parents first): an object of column to rule, or `"skip"` |
+| `description`, `$schema` | no | as for a conversion |
+
+## Rules
+
+A rule is its name, or an object `{ "rule": name, ...options }`. A rule that needs an option has no short form: `"truncate"` alone is an error that shows the long form.
+
+| Rule | Options | Result |
+|------|---------|--------|
+| `keep` | | the value as it is (say it on purpose: the column is not personal) |
+| `null` | | `null` |
+| `const` | `value` (required) | that value |
+| `redact` | `text` | a fixed text (`***`) |
+| `hash` | `length` (1 to 64), `as` | a keyed hex token |
+| `email`, `username` | `as` | a fake, unique per input |
+| `name`, `firstName`, `lastName` | `as` | a fake name |
+| `phone`, `street`, `city`, `ip`, `uuid` | `as` | a fake of that kind |
+| `text` | `as` | text of the same length and shape |
+| `mask` | `keepStart`, `keepEnd`, `char` | the middle hidden |
+| `truncate` | `length` (required) | the first characters |
+| `date.year`, `date.month` | | the date cut to its year or month |
+| `date.shift` | `days` (required), `by`, `as` | moved by up to `days` either way; `by` names a column so one person's dates move together |
+| `number.round` | `step` (required) | rounded to a multiple of `step` |
+| `expr` | `expr` (required) | a [formula](/mxspec/formulas) over `value` and the row |
+
+`as` gives a column its own fakes: two columns with the same `as` (or none) map the same value to the same fake.
+
+`anon.custom` is code only. In a spec, use `expr` or move the policy to code.
+
+## The expr rule
+
+`{ "rule": "expr", "expr": "left(value, 1) & '.'" }` computes the new value with a formula. In the formula:
+
+- `value` is this column's value (never `null`: `null` stays `null` before any rule runs);
+- any other name is a column of the same input row, and every column it names must have a rule in the table (checked when the spec loads);
+- `col('value')` reads a column that is itself called value;
+- an error names the table, column, function and character, never the value.
+
+A formula is not keyed: `left(value, 1)` gives the same initial for everybody with that initial, under any key. Use the keyed rules when the result must not be guessable.
+
+## Fails closed
+
+The policy is checked when it loads (rule names, options, the columns `by` and `expr` read). When it runs:
+
+- a column with no rule stops the pipe: `table users: row 5: column ssn has no anonymization rule (add anon.keep() for a column that is not personal, anon.null() to drop it)`;
+- a rule for a column the data does not have stops it too;
+- the key is read before anything is opened, and a missing key says `pf io key create <name>`.
+
+## The same in code
+
+```ts
+import { anon, anonymization } from '@pulpfixer/plugin-io/api';
+
+const policy = anonymization({
+  key: 'acme',
+  tables: {
+    users: { id: anon.keep(), email: anon.email(), born: anon.date.year(), initials: anon.expr("left(value, 1) & '.'") },
+    sessions: anon.skip(),
+  },
+});
+```
