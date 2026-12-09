@@ -98,11 +98,14 @@ export async function convertCommand(ctx: Context, args: string[]): Promise<numb
       converter = spec.converter;
     }
     const ref: IoRef = ioRef(adapter, { path: input });
+    // a missing key or text detector is reported before the file is opened
+    const policy = spec.kind === 'anonymization' ? spec.policy : undefined;
     await runPipe(
       {
         label: `convert ${path.basename(input)}`,
         inputs: { in: ref },
         outputs: { out: stdoutSink(format) },
+        ...(policy ? { prepare: () => policy.prepare([tableName!]), cleanup: () => policy.close() } : {}),
         async body({ inputs, outputs }) {
           let flow = from(inputs.in!).convert(converter);
           if (limit !== undefined) flow = flow.take(limit);

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 // Revision of this CLI, bumped whenever it changes. `--cli-version` prints it so the /ver skill
 // can tell whether a repo's copy is older than the skill's. Copies without it count as 0.
-const CLI_VERSION = 12;
+const CLI_VERSION = 13;
 const MANIFEST = 'versions.json';
 // Events a repo can hook into through the "hooks" key of versions.json.
 const HOOK_EVENTS = ['postSync', 'preCommit'];
@@ -61,6 +61,12 @@ Commands:
                           Put packages in a category (create it first with "category").
   categorize --none <target> [<target> ...]
                           Take packages out of their category.
+  tag <target> <text>     Label the current version of the stack or a package (for example
+                          "stable"; at most 40 characters). Stored as "tag" on the entry in
+                          versions.json. Does not change any version. Bumping that entry
+                          drops its tag, because it described the old version.
+  untag <target> [<target> ...]
+                          Remove the tag of the stack or of packages.
   init                    Create versions.json from discovered packages, or add newly
                           discovered packages to an existing one. New versions record
                           today's date as "since".
@@ -74,7 +80,7 @@ VER_STACK, VER_CHANGES (JSON), VER_FILES (newline separated).
 
 Options:
   --json                  (list) machine-readable output
-  --dry-run               (bump, feature, unfeature, category, categorize, init, sync) show changes without writing files
+  --dry-run               (bump, feature, unfeature, category, categorize, tag, untag, init, sync) show changes without writing files
   --no-hooks              (bump, sync, commit button) do not run hooks
   --prune                 (init) drop packages from versions.json that no longer exist
   --color <#rgb|#rrggbb|none>
@@ -204,6 +210,23 @@ function isCalendarDate(value) {
   return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
 }
 
+const TAG_MAX = 40;
+
+// The reason a tag is not valid, or null. A tag is trimmed text of 1 to TAG_MAX characters with no control characters.
+function tagProblem(value) {
+  if (typeof value !== 'string') return 'expected text';
+  if (!value.trim() || value !== value.trim()) return 'no empty text, no leading or trailing spaces';
+  if (/[\x00-\x1f\x7f]/.test(value)) return 'no control characters';
+  if ([...value].length > TAG_MAX) return `at most ${TAG_MAX} characters`;
+  return null;
+}
+
+function checkTag(value, where) {
+  if (value == null) return;
+  const problem = tagProblem(value);
+  if (problem) throw new CliError(`Invalid tag for ${where} in ${MANIFEST}: ${problem}`);
+}
+
 function checkSince(value, where) {
   if (value == null) return;
   if (typeof value !== 'string' || !isCalendarDate(value)) {
@@ -212,11 +235,12 @@ function checkSince(value, where) {
 }
 
 // Rewrites version and since, keeping type and any extra keys. since sits next to version.
+// A "tag" labels the version it was set on, so a new version drops it.
 function stampVersion(entry, version, since) {
   const next = { version, since };
   if (entry.type) next.type = entry.type;
   for (const [key, value] of Object.entries(entry)) {
-    if (key === 'version' || key === 'since' || key === 'type') continue;
+    if (key === 'version' || key === 'since' || key === 'type' || key === 'tag') continue;
     next[key] = value;
   }
   return next;
@@ -709,10 +733,12 @@ function loadManifest(root) {
   if (!data.stack) throw new CliError(`${MANIFEST} is missing "stack"`);
   parseVersion(data.stack.version, 'stack');
   checkSince(data.stack.since, 'stack');
+  checkTag(data.stack.tag, 'stack');
   data.packages ??= {};
   for (const [rel, pkg] of Object.entries(data.packages)) {
     parseVersion(pkg.version, rel);
     checkSince(pkg.since, rel);
+    checkTag(pkg.tag, rel);
     if (!TYPES.includes(pkg.type)) {
       throw new CliError(`Invalid type "${pkg.type}" for ${rel} in ${MANIFEST}: expected ${TYPES.join(' or ')}`);
     }
@@ -970,6 +996,7 @@ function cmdList(root, flags) {
     category,
     version: pkg.version,
     since: pkg.since ?? null,
+    tag: pkg.tag ?? null,
     commands: { minor: cmd(rel, 'minor'), major: cmd(rel, 'major') },
   }));
 
@@ -982,6 +1009,7 @@ function cmdList(root, flags) {
         name: stackName(root),
         version: manifest.stack.version,
         since: manifest.stack.since ?? null,
+        tag: manifest.stack.tag ?? null,
         commands: { minor: cmd('stack', 'minor'), major: cmd('stack', 'major') },
       },
       // `main` is the first main package (kept for older readers), `mains` lists them all.
@@ -1008,19 +1036,25 @@ function cmdList(root, flags) {
   // CATEGORY column (last, so it never skews the others) names it.
   const anyCategories = categories.length > 0;
   const withCategory = (row, p) => (anyCategories ? [...row, cell(p?.category ?? '-', p?.category ? hexPaint(colorOf(p.category)) : c.dim)] : row);
-  const packageRow = (p) => withCategory([
+  // A TAG column (after CATEGORY, so it never skews the others) shows once any version has a tag.
+  const anyTags = manifest.stack.tag != null || packages.some((p) => p.tag != null);
+  const withTag = (row, tag) => (anyTags ? [...row, cell(tag ?? '-', tag ? c.boldYellow : c.dim)] : row);
+  const packageRow = (p) => withTag(withCategory([
     targetCell(p.path, p.level, p.category && colorOf(p.category) ? hexPaint(colorOf(p.category)) : c.cyan),
     cell(p.type, colorType(p.type)), cell(p.version, c.bold),
     sinceCell(p.since), cell(p.name ?? '-', c.dim),
-  ], p);
+  ], p), p.tag);
   // The main packages sit on top, above the stack row.
   const rows = [
-    header(anyCategories ? ['TARGET', 'TYPE', 'VERSION', 'SINCE', 'NAME', 'CATEGORY'] : ['TARGET', 'TYPE', 'VERSION', 'SINCE', 'NAME']),
+    header([
+      'TARGET', 'TYPE', 'VERSION', 'SINCE', 'NAME',
+      ...(anyCategories ? ['CATEGORY'] : []), ...(anyTags ? ['TAG'] : []),
+    ]),
     ...packages.filter((p) => p.level === 'main').map(packageRow),
-    withCategory([
+    withTag(withCategory([
       targetCell('stack', null, c.boldMagenta), cell('stack', c.magenta), cell(manifest.stack.version, c.boldMagenta),
       sinceCell(manifest.stack.since), cell(stackName(root), c.dim),
-    ], null),
+    ], null), manifest.stack.tag),
     ...packages.filter((p) => p.level !== 'main').map(packageRow),
   ];
   console.log(table(rows));
@@ -1253,6 +1287,40 @@ function cmdCategorize(root, positional, flags) {
     }
     const outcome = none ? (changed ? 'no category' : 'had no category') : (changed ? `-> ${category}` : `already in ${category}`);
     rows.push([cell(rel, c.cyan), cell(outcome, changed ? c.green : c.dim)]);
+  }
+  saveManifest(root, manifest, flags.dryRun);
+  console.log(flags.dryRun ? c.yellow('Dry run, no files written:') : c.green(`Updated ${MANIFEST}:`));
+  console.log(table(rows, '  '));
+}
+
+// Sets or clears the tag of one version (the stack or a package). Only that entry's "tag" key changes:
+// no version, since, stack bump, native sync or hook is involved. A bump drops the tag again.
+function cmdTag(root, positional, flags, on) {
+  const verb = on ? 'tag' : 'untag';
+  const usage = on ? 'Usage: tag <target> <text>' : 'Usage: untag <target> [<target> ...]';
+  if (on ? positional.length !== 2 : !positional.length) throw new CliError(usage);
+  const manifest = loadManifest(root);
+  const targets = on ? [positional[0]] : positional;
+  const text = on ? positional[1] : null;
+  if (on) {
+    const problem = tagProblem(text);
+    if (problem) throw new CliError(`Invalid tag "${text}": ${problem}`);
+  }
+  const rows = [];
+  const seen = new Set();
+  for (const target of targets) {
+    const rel = resolveTarget(root, manifest, target);
+    const key = rel ?? 'stack';
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const entry = rel ? manifest.packages[rel] : manifest.stack;
+    const before = entry.tag ?? null;
+    if (on) entry.tag = text;
+    else delete entry.tag;
+    const outcome = on
+      ? (before === text ? `already "${text}"` : before ? `"${before}" -> "${text}"` : `"${text}"`)
+      : (before ? `removed "${before}"` : 'had no tag');
+    rows.push([cell(key, () => colorTarget(key)), cell(entry.version, c.dim), cell(outcome, before === text || (!on && !before) ? c.dim : c.green)]);
   }
   saveManifest(root, manifest, flags.dryRun);
   console.log(flags.dryRun ? c.yellow('Dry run, no files written:') : c.green(`Updated ${MANIFEST}:`));
@@ -1807,6 +1875,7 @@ function main() {
   else if (command === 'feature' || command === 'unfeature') cmdFeature(root, rest, flags, command === 'feature');
   else if (command === 'category') cmdCategory(root, rest, flags);
   else if (command === 'categorize') cmdCategorize(root, rest, flags);
+  else if (command === 'tag' || command === 'untag') cmdTag(root, rest, flags, command === 'tag');
   else if (command === 'sync') cmdSync(root, flags);
   else throw new CliError(`Unknown command "${command}"\n\n${HELP}`);
 }

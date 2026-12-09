@@ -13,6 +13,7 @@ The built-in `io` plugin (`@pulpfixer/plugin-io`) is the base of pf's data plumb
 | `json` | [JSON plugin](/plugins/json) | a JSON file: an array of objects, or JSON Lines; or standard input / output | yes | yes |
 | `pdf` | [PDF plugin](/plugins/pdf) | a PDF file: lines, pages, positioned text, metadata or form fields in; rows through a layout template out | yes | yes |
 | `excel` | [Excel plugin](/plugins/excel) | an `.xlsx` workbook: one sheet in with typed cells; a new workbook with one sheet out (no append) | yes | yes |
+| `s3` | [S3 plugin](/plugins/s3) | one object or every object under a prefix in Amazon S3 (or an S3-compatible store), read or written as a `csv` / `json` / `excel` / `pdf` file | yes | yes |
 | `eventbridge` | [AWS plugin](/plugins/aws) | Amazon EventBridge: one event per row | - | yes |
 | `memory` | `io` | rows in an array (tests, small glue code) | yes | yes |
 | `stdout` | `io` | the terminal: `ndjson`, `csv` or `table` | - | yes |
@@ -21,6 +22,7 @@ The built-in `io` plugin (`@pulpfixer/plugin-io`) is the base of pf's data plumb
 ```bash
 pf io                  # the adapters, what each can do and where it came from
 pf io adapters --json  # the same, for scripts
+pf io detectors        # the text detectors the scrub anonymization rule can use
 pf io check orders.mxspec.json  # validate an mxspec conversion or anonymization policy
 pf io convert orders.mxspec.json in.csv  # run it over a file
 pf plugin install io-<name>   # an adapter add-on from the registry

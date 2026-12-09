@@ -17,6 +17,10 @@ export interface PipeSpec {
   inputs: Record<string, IoRef>;
   outputs: Record<string, IoRef>;
   body(handles: Handles, io: IoContext): Promise<unknown>;
+  /** Before anything is opened or asked: load what the body needs, so a missing piece is reported first. */
+  prepare?(): Promise<void>;
+  /** After the pipe is over (ran, failed or declined). */
+  cleanup?(): Promise<void>;
 }
 
 export interface RunOptions {
@@ -104,6 +108,15 @@ const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
  * A failure anywhere closes everything that was opened and is thrown after that.
  */
 export async function runPipe(spec: PipeSpec, opts: RunOptions): Promise<RunReport> {
+  await spec.prepare?.();
+  try {
+    return await runPrepared(spec, opts);
+  } finally {
+    await spec.cleanup?.();
+  }
+}
+
+async function runPrepared(spec: PipeSpec, opts: RunOptions): Promise<RunReport> {
   const say = opts.say ?? stderrSay;
   const dryRun = opts.dryRun === true;
   const c = err();

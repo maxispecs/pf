@@ -40,6 +40,10 @@ export interface PipeDef {
   inputs?: Record<string, IoRef> | ((params: Params) => Record<string, IoRef>);
   /** Where rows go: `{ report: csvSink({ ... }) }`. */
   outputs?: Record<string, IoRef> | ((params: Params) => Record<string, IoRef>);
+  /** Runs before anything is opened or asked (a missing key or plugin is reported here, not halfway). */
+  prepare?(params: Params): Promise<void> | void;
+  /** Runs when the pipe is over, whether or not it worked. */
+  cleanup?(params: Params): Promise<void> | void;
   /** The coupling, in code. Without it the pipe copies its one input to every output (through `transform` when there is one). */
   run?(p: PipeRun): unknown;
   /**
@@ -95,6 +99,8 @@ export function pipeSpec(pkg: string, name: string, def: PipeDef, params: Params
     label,
     inputs,
     outputs,
+    ...(def.prepare ? { prepare: async () => def.prepare!(params) } : {}),
+    ...(def.cleanup ? { cleanup: async () => def.cleanup!(params) } : {}),
     async body({ inputs: ins, outputs: outs }, io) {
       const sinks = Object.values(outs);
       if (def.run) {

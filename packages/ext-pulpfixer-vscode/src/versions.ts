@@ -24,7 +24,37 @@ interface Entry {
 	version: string;
 	since?: string;
 	type?: string;
+	/** A short label for the version the entry has now (the ver CLI's `tag`); a bump drops it. */
+	tag?: string;
 	[key: string]: unknown;
+}
+
+/** The longest tag (characters, not UTF-16 units), the ver CLI's `TAG_MAX`. */
+export const TAG_MAX = 40;
+
+/** Why `value` cannot be a tag (trimmed text of 1 to `TAG_MAX` characters, no control characters), or `undefined` when it can. */
+export function tagProblem(value: unknown): string | undefined {
+	if (typeof value !== 'string') {
+		return 'The tag must be text';
+	}
+	if (!value.trim()) {
+		return 'Type a tag, or remove it';
+	}
+	if (value !== value.trim()) {
+		return 'No leading or trailing spaces';
+	}
+	if (/[\x00-\x1f\x7f]/.test(value)) {
+		return 'No control characters';
+	}
+	if ([...value].length > TAG_MAX) {
+		return `At most ${TAG_MAX} characters`;
+	}
+	return undefined;
+}
+
+/** The tag if it is valid (what the page may show), else undefined: a bad value in the file is ignored, not an error. */
+export function parseTag(value: unknown): string | undefined {
+	return tagProblem(value) === undefined ? (value as string) : undefined;
 }
 
 /**
@@ -178,14 +208,14 @@ export function localDate(now: Date = new Date()): string {
 	return `${now.getFullYear()}-${month}-${day}`;
 }
 
-/** The CLI's `stampVersion`: `version`, `since`, `type` first, then every other key in its order. */
+/** The CLI's `stampVersion`: `version`, `since`, `type` first, then every other key in its order, except `tag`: a new version drops its label. */
 function stamp(entry: Entry, version: string, since: string): Entry {
 	const next: Entry = { version, since };
 	if (entry.type) {
 		next.type = entry.type;
 	}
 	for (const [key, value] of Object.entries(entry)) {
-		if (key !== 'version' && key !== 'since' && key !== 'type') {
+		if (key !== 'version' && key !== 'since' && key !== 'type' && key !== 'tag') {
 			next[key] = value;
 		}
 	}
@@ -331,6 +361,39 @@ export function planFeature(text: string | null, target: unknown, level: unknown
 	return { ok: true, text: composeVersionsText(file.data), changed: true };
 }
 
+export type TagPlan = { ok: true; text: string; changed: boolean } | { ok: false; reason: string };
+
+/**
+ * The new file text after tagging the current version of `stack` or a package (`null` removes the tag), like the
+ * CLI's `tag` / `untag`: the label is the `tag` key of the entry. No version changes, no sync.
+ */
+export function planTag(text: string | null, target: unknown, tag: unknown): TagPlan {
+	const file = parseVersionsFile(text);
+	if (!file) {
+		return { ok: false, reason: 'versions.json is missing or not a valid ver file' };
+	}
+	if (!isTarget(file, target)) {
+		return { ok: false, reason: 'unknown target' };
+	}
+	if (tag !== null) {
+		const problem = tagProblem(tag);
+		if (problem) {
+			return { ok: false, reason: problem };
+		}
+	}
+	const entry = target === STACK_TARGET ? file.stack : file.packages[target];
+	// Compare with what the entry says, so a stray value gets fixed too.
+	if (entry.tag === tag || (tag === null && entry.tag === undefined)) {
+		return { ok: true, text: text as string, changed: false };
+	}
+	if (tag === null) {
+		delete entry.tag;
+	} else {
+		entry.tag = tag as string;
+	}
+	return { ok: true, text: composeVersionsText(file.data), changed: true };
+}
+
 /**
  * Whether the stack was already bumped since the last commit: `HEAD` has no valid `versions.json`, or its
  * stack version differs from the working copy's. That also counts a bump made from a terminal.
@@ -451,6 +514,8 @@ export interface VersionRow {
 	category?: string;
 	/** That category's color, `#rrggbb` / `#rgb`, left out when it has none. */
 	color?: string;
+	/** The label of this version (`tag` in the file), left out for none. A bump removes it. */
+	tag?: string;
 	tips: { major: string; minor: string };
 }
 
@@ -522,6 +587,7 @@ export function versionsState(
 		typeof entry.category === 'string' ? file.categories.find(c => c.name === entry.category) : undefined;
 	const row = (target: string, label: string, entry: Entry, level?: FeatureLevel): VersionRow => {
 		const category = target === STACK_TARGET ? undefined : categoryOf(entry);
+		const tag = parseTag(entry.tag);
 		return {
 			target,
 			label,
@@ -530,6 +596,7 @@ export function versionsState(
 			...(level ? { level } : {}),
 			...(category ? { category: category.name } : {}),
 			...(category?.color ? { color: category.color } : {}),
+			...(tag ? { tag } : {}),
 			tips: {
 				major: previewBump(file, target, 'major', options.stackDone),
 				minor: previewBump(file, target, 'minor', options.stackDone),
@@ -576,13 +643,15 @@ export function parseVersionsState(raw: unknown): VersionsState {
 		)
 		.map(r => {
 			// A category name is text and a color only ever a plain hex color: the page paints with it.
-			const { category, color, level, featured, ...base } = r as VersionRow & { featured?: unknown };
+			const { category, color, level, featured, tag, ...base } = r as VersionRow & { featured?: unknown };
 			const hex = categoryColor(color);
+			const label = parseTag(tag);
 			// A state saved before the levels has `featured: true`: that block is "promoted" now.
 			const shown = isFeatureLevel(level) ? level : featured === true ? 'promoted' : undefined;
 			return {
 				...base,
 				...(shown ? { level: shown } : {}),
+				...(label ? { tag: label } : {}),
 				...(typeof category === 'string' && category.trim() ? { category } : {}),
 				...(typeof category === 'string' && category.trim() && hex ? { color: hex } : {}),
 			};

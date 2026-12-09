@@ -427,3 +427,27 @@ test('the bundled skills for pipes, adapters, plugins and skills exist and name 
     assert.doesNotMatch(text, /NPM_TOKEN=\S/);
   }
 });
+
+test('the anonymization template renders a private project repo whose command pf runs from the checkout', () => {
+  const r = renderBundled('anonymization', { name: 'acme-data' });
+  assert.deepEqual(r.values, { name: 'acme-data', summary: 'Anonymized copies of the acme-data data' });
+  assert.deepEqual(renderDir(r.t, r.values), { dir: 'acme-data' });
+  for (const p of ['package.json', '.gitignore', '.npmrc', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'anon.project.json', 'specs/anonymize.mxspec.json', 'specs/orders-export.mxspec.json', 'src/index.ts', 'src/commands.ts', 'src/job.ts', 'src/plan.ts', 'src/project.ts', 'src/runner.ts', 'tests/project.test.ts', 'tests/plan.test.ts', 'tests/runner.test.ts', 'tests/job.test.ts', 'tsconfig.json', 'tsconfig.build.json', 'pnpm-workspace.yaml']) assert.ok(p in r.byPath, p);
+  assert.equal(r.pkg.name, '@pulpfixer/pipe-acme-data', 'pf loads the checkout as a pipe package');
+  assert.equal(r.pkg.private, true);
+  for (const dep of ['kit', 'plugin-io', 'plugin-db', 'plugin-s3']) assert.equal(r.pkg.dependencies[`@pulpfixer/${dep}`], `^${r.versions[`@pulpfixer/${dep}`]}`, dep);
+  assert.match(r.byPath['.npmrc']!, /_authToken=\$\{NPM_TOKEN\}/);
+  assert.match(r.byPath['src/commands.ts']!, /export const NAME = 'acme-data'/);
+  assert.equal(JSON.parse(r.byPath['pulpfixer.json']!).name, 'acme-data');
+  assert.match(r.byPath['.gitignore']!, /^\.pf\/$/m);
+  assert.match(r.byPath['.gitignore']!, /^data\/$/m);
+  const project = JSON.parse(r.byPath['anon.project.json']!);
+  assert.equal(project.kind, 'anonymization-project');
+  assert.deepEqual(Object.values(project.connections).map((c) => (c as { type: string }).type), ['db', 'db', 's3']);
+  assert.equal(project.connections.source.connection, 'acme-data-source');
+  assert.equal(JSON.parse(r.byPath['specs/anonymize.mxspec.json']!).key, 'acme-data');
+  // nothing secret in the sample project
+  assert.doesNotMatch(r.byPath['anon.project.json']!, /password|secret|token/i);
+  assert.ok('error' in resolveParams(r.t.params, { name: 'Bad Name' }));
+  assert.ok('error' in resolveParams(r.t.params, { name: '1abc' }));
+});

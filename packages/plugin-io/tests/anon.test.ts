@@ -11,6 +11,7 @@ import { definePipes } from '../src/define.js';
 import { IoError } from '../src/errors.js';
 import { from } from '../src/flow.js';
 import { Hasher, canonical } from '../src/anon/keyed.js';
+import { KnownValues } from '../src/anon/known.js';
 import { createKey, fingerprint, importKey, keyEnvName, keysDir, listKeys, readKey, removeKey } from '../src/anon/keys.js';
 import type { AnonRule, RuleContext } from '../src/anon/rules.js';
 import { capture, ctx, freshAdapters } from './helpers.js';
@@ -27,7 +28,7 @@ process.env[keyEnvName('other')] = KEY_B;
 /** Apply one rule to a value, with the key `t` (or `other`). */
 function apply(rule: AnonRule, value: unknown, row: Row = {}, key = KEY_A): unknown {
   const h = new Hasher(Buffer.from(key, 'hex'));
-  const c: RuleContext = { table: 't', column: 'c', row, hash: (n, v) => h.digest(n, v), stream: (n, v, b) => h.stream(n, v, b) };
+  const c: RuleContext = { table: 't', column: 'c', row, known: new KnownValues(), hash: (n, v) => h.digest(n, v), stream: (n, v, b) => h.stream(n, v, b) };
   return rule.apply(value, c);
 }
 

@@ -1,0 +1,13 @@
+{
+  "$schema": "../node_modules/@pulpfixer/plugin-io/schemas/conversion.schema.json",
+  "kind": "conversion",
+  "version": 1,
+  "description": "The anonymized orders as the file the bucket receives",
+  "fields": {
+    "id": "id",
+    "user_id": "user_id",
+    "amount": { "type": "decimal", "from": "amount_cents", "shift": -2 },
+    "note": { "type": "text", "optional": true },
+    "month": "created_at"
+  }
+}

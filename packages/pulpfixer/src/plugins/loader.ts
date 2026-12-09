@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { registerDbDrivers, validateDbDriver } from '@pulpfixer/kit/db';
 import { registerIoAdapters, validateIoAdapter } from '@pulpfixer/kit/io';
 import { PLUGIN_API, type Plugin } from '@pulpfixer/kit/plugin';
+import { registerTextDetectors, validateTextDetector } from '@pulpfixer/kit/text-detector';
 import { readJson } from '@pulpfixer/kit/util';
 import { entryOf, installedPlugins, type InstalledPlugin } from './registry.js';
 
@@ -54,6 +55,14 @@ export function validatePlugin(value: unknown): Plugin | string {
       if (problem) return problem;
     }
   }
+  if (p.textDetectors !== undefined) {
+    if (!Array.isArray(p.textDetectors)) return 'textDetectors must be an array of text detectors';
+    if ((p.api ?? 1) < 3) return 'textDetectors needs "api": 3';
+    for (const d of p.textDetectors) {
+      const problem = validateTextDetector(d);
+      if (problem) return problem;
+    }
+  }
   return p as Plugin;
 }
 
@@ -65,6 +74,7 @@ export function registerPluginContributions(plugins: readonly Plugin[], builtin 
   for (const p of plugins) {
     if (p.dbDrivers?.length) registerDbDrivers(p.dbDrivers);
     if (p.ioAdapters?.length) registerIoAdapters(p.ioAdapters, builtin ? 'built in' : `plugin ${p.name}`);
+    if (p.textDetectors?.length) registerTextDetectors(p.textDetectors, builtin ? 'built in' : `plugin ${p.name}`);
   }
 }
 

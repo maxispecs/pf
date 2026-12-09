@@ -1,6 +1,7 @@
 import { ioAdapters } from '@pulpfixer/kit/io';
 import type { Plugin } from '@pulpfixer/kit/plugin';
 import type { Entry } from '@pulpfixer/kit/types';
+import { builtinDetector } from './anon/scrub.js';
 import { memoryAdapter } from './adapters/memory.js';
 import { stdoutAdapter } from './adapters/stdout.js';
 import { ioCommand } from './commands/io.js';
@@ -21,6 +22,7 @@ export const ioPlugin: Plugin = {
   summary: 'IO adapters and pipes: move rows between databases, CSV files and more',
   commands: [ioCommand],
   ioAdapters: [memoryAdapter, stdoutAdapter],
+  textDetectors: [builtinDetector],
   entries(ctx): Entry[] {
     const n = ioAdapters().length;
     return [{ name: 'io', summary: 'IO adapters for pipes: list', group: 'Tools', detail: `${n} adapter${n === 1 ? '' : 's'}`, run: () => ioCommand.run(ctx, []) }];

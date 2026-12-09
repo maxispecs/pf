@@ -4,6 +4,7 @@ import { CONVERTER_BRAND, ConvertError, convert, type ConvertSpec, type Converte
 import type { PipeDef, PipeRun } from '../define.js';
 import { IoError } from '../errors.js';
 import { Hasher } from './keyed.js';
+import { KnownValues } from './known.js';
 import { checkKeyName, readKey } from './keys.js';
 import { isRule, isSkip, type AnonRule, type RuleContext, type TableSkip } from './rules.js';
 
@@ -43,6 +44,14 @@ export interface AnonPolicy {
   table(name: string): Converter<Row>;
   /** A pipe that copies every table (or `--tables a,b`) from `from` to `to`, anonymized. */
   pipe(def: PolicyPipe): PipeDef;
+  /**
+   * Load what the rules need (the key, the text detector of a `scrub` rule) for these tables (default: all), before the
+   * first row. A pipe from `pipe()` does it for you; call it yourself before running `table(name)` by hand. It reports a
+   * missing key or detector with the command that fixes it.
+   */
+  prepare(tables?: readonly string[]): Promise<void>;
+  /** Release what `prepare` loaded and forget the values learned during the run. A pipe from `pipe()` does it for you. */
+  close(): Promise<void>;
 }
 
 const NAME_OK = (s: string): boolean => typeof s === 'string' && s !== '' && s !== '__proto__' && !s.includes(',');
@@ -98,6 +107,10 @@ export function anonymization(options: AnonymizationOptions): AnonPolicy {
 
   const converters = new Map<string, Converter<Row>>();
 
+  // Personal values seen so far, only kept when some rule will search for them (`scrub` with `known`).
+  const wantsKnown = [...rules.values()].some((cols) => [...cols.values()].some((r) => r.wantsKnown));
+  let known = new KnownValues();
+
   function tableConverter(name: string): Converter<Row> {
     const columns = rules.get(name);
     if (!columns) {
@@ -113,10 +126,12 @@ export function anonymization(options: AnonymizationOptions): AnonPolicy {
         const value = row[column];
         if (value === null || value === undefined) return null;
         const h = keyed();
+        if (wantsKnown && rule.learns) known.add(rule.learns, value);
         const ctx: RuleContext = {
           table: name,
           column,
           row,
+          known,
           hash: (namespace, v) => h.digest(namespace, v),
           stream: (namespace, v, bytes) => h.stream(namespace, v, bytes),
         };
@@ -207,6 +222,8 @@ export function anonymization(options: AnonymizationOptions): AnonPolicy {
     return undefined;
   }
 
+  const preparedRules = new Set<AnonRule>();
+
   const policy: AnonPolicy = {
     key: keyName,
     tables: order,
@@ -220,6 +237,24 @@ export function anonymization(options: AnonymizationOptions): AnonPolicy {
       let c = converters.get(name);
       if (!c) converters.set(name, (c = tableConverter(name)));
       return c;
+    },
+    async prepare(tables) {
+      keyed(); // a missing key stops here with its own message
+      for (const t of tables ?? order) {
+        const columns = rules.get(t);
+        if (!columns) throw new IoError(skipped.includes(t) ? `table ${t} is skipped by the policy` : `the policy has no table "${t}". Have: ${list(order)}`);
+        for (const rule of columns.values()) {
+          if (!rule.prepare || preparedRules.has(rule)) continue;
+          await rule.prepare();
+          preparedRules.add(rule);
+        }
+      }
+    },
+    async close() {
+      known = new KnownValues();
+      const done = [...preparedRules];
+      preparedRules.clear();
+      for (const rule of done) await rule.close?.();
     },
     pipe(def) {
       if (def.params && Object.hasOwn(def.params, 'tables')) throw new IoError('a policy pipe adds the "tables" flag itself: choose another name for yours');
@@ -242,6 +277,8 @@ export function anonymization(options: AnonymizationOptions): AnonPolicy {
         params: { ...def.params, tables: { help: `only these tables, comma separated (default: ${list(order)})` } },
         inputs: (params) => build(params).inputs,
         outputs: (params) => build(params).outputs,
+        prepare: (params) => policy.prepare(selected(params)),
+        cleanup: () => policy.close(),
         async run(p: PipeRun) {
           for (const t of selected(p.params)) {
             const result = await p.from(p.inputs[t]!).convert(policy.table(t)).to(p.outputs[t]!);

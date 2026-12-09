@@ -14,11 +14,13 @@ import {
 	PendingCommit,
 	VersionsFile,
 	VersionsState,
+	TagPlan,
 	commitMessage,
 	hookCommands,
 	pendingChanges,
 	planBump,
 	planFeature,
+	planTag,
 	parseVersionsFile,
 	stackBumpedSinceHead,
 	targetPath,
@@ -205,19 +207,24 @@ export class VersionsService {
 		return this.edit('assign categories', text => planCategorize(text, target, category));
 	}
 
+	/** Labels the current version of `stack` or a package with a tag, or removes it (`null`). Same queue and checks; no version changes, so no sync. */
+	setTag(target: unknown, tag: unknown): Promise<boolean> {
+		return this.edit(tag === null ? 'remove a tag' : 'set a tag', text => planTag(text, target, tag));
+	}
+
 	/** Adds, recolors, renames, moves or removes a category. Same queue and checks; no version changes, so no sync. */
 	editCategories(edit: CategoryEdit): Promise<boolean> {
 		return this.edit('edit categories', text => planCategoryEdit(text, edit));
 	}
 
 	/** Runs one plan over the file just read, in the queue, in a trusted local workspace. True when the file changed. */
-	private edit(what: string, plan: (text: string | null) => CategoryPlan): Promise<boolean> {
+	private edit(what: string, plan: (text: string | null) => CategoryPlan | TagPlan): Promise<boolean> {
 		const result = this.queue.then(() => this.runEdit(what, plan));
 		this.queue = result.then(() => undefined, () => undefined);
 		return result;
 	}
 
-	private async runEdit(what: string, make: (text: string | null) => CategoryPlan): Promise<boolean> {
+	private async runEdit(what: string, make: (text: string | null) => CategoryPlan | TagPlan): Promise<boolean> {
 		const folder = localFolder();
 		if (!folder) {
 			return false;

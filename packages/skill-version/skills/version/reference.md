@@ -19,7 +19,8 @@
 - `type` is `node` (synced to `package.json`), `python` (synced to `pyproject.toml`, falling back to `setup.py`), `php` (synced to `composer.json`) or `skill` (synced to the `SKILL.md` frontmatter).
 - `featured` (optional, on a package) is its feature level: `"regular"`, `"promoted"` or `"main"`. Any number of packages can be `main` (CLI revision 12; older revisions refuse a file with two); any other value makes the CLI refuse to run. Use `feature` / `unfeature` to edit it (see below). A top-level `featured` array of package paths (CLI revision 9 and older) is still read, as `"promoted"` for those packages, and is not written back.
 - `categories` (optional, top level) is an ordered object of category names, each `{ "color"?: "#rgb" | "#rrggbb" }`, for example `"categories": { "core": { "color": "#4aa3ff" }, "data": {} }`. Names have no leading or trailing spaces and no control characters; a malformed object or color makes the CLI refuse to run. A package's optional `"category"` is one of those names; a name that is not defined is a warning in `list` and counts as no category. The CLI writes `categories` right after `stack` and drops the key when it is empty. Use `category` / `categorize` to edit it (see below).
-- Unknown top-level keys, and unknown keys on an entry, are preserved. On bump, `version` and `since` are written first, then `type`, then any extra keys.
+- `tag` (optional, on the stack or a package, CLI revision 13) is a short label for the version the entry has now, for example `"stable"`. Trimmed text of 1 to 40 characters with no control characters; anything else makes the CLI refuse to run. Use `tag` / `untag` to edit it (see below). **A bump of that entry drops its tag**, because it described the old version; `sync` and `init` keep it.
+- Unknown top-level keys, and unknown keys on an entry, are preserved. On bump, `version` and `since` are written first, then `type`, then any extra keys (except `tag`).
 
 ## Bump semantics
 
@@ -65,6 +66,15 @@ Targets resolve like `bump` targets; `stack` is rejected. Only `categories` and 
 **Cellars hint (CLI revision 11).** For `node` packages, `sync` and every bump also write the npm keyword `cellars:category=<name>` as the first entry of the package's `package.json` `keywords`, from the package's `category`, so the cellars registry can form project page tabs from it. The keyword is removed (and an empty `keywords` list dropped) when the package has no category or its category is not defined; other keywords keep their order. `categorize` and `category` still write only `versions.json`, so run `sync` afterwards. Python, PHP and skill packages are left alone.
 
 Order in `list`, the bump commands block, `list --json` (`packages` array, each with `category`; top-level `categories` is `[{ name, color }]` in order) and the interactive list: the main packages, the stack, the promoted packages (whatever their category), then one group per category in the `categories` order (regular featured packages first, then alphabetical), then the packages with no category (same rule). `list` shows a CATEGORY column (last) only when categories exist and paints a package's target in its category's color (24-bit color when `COLORTERM` says so, else the 256-color cube; `NO_COLOR` turns it off). The interactive list draws a `-- <category>` header before each group.
+
+## Tags (`tag`, `untag`)
+
+| Command | Effect |
+|---------|--------|
+| `tag <target> <text>` | Sets `tag` on the stack or one package (quote text with spaces). |
+| `untag <target> [<target> ...]` | Removes `tag` from each target. |
+
+Targets resolve like `bump` targets; `stack` is allowed. Only the entry's `tag` key of `versions.json` is written: no version, `since`, stack bump, native manifest or hook, and the commit button does not pick it up. `--dry-run` shows the result without writing. `list` adds a TAG column (last) once any version has a tag and `list --json` has `tag` (text or `null`) on the stack and on each package.
 
 ## Discovery (`init`, and drift warnings in `list`)
 

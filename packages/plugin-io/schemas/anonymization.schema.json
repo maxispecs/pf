@@ -72,7 +72,8 @@
             "text",
             "mask",
             "date.year",
-            "date.month"
+            "date.month",
+            "scrub"
           ]
         },
         {
@@ -447,6 +448,54 @@
               "minLength": 1
             }
           }
+        },
+        {
+          "type": "object",
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "const": "scrub"
+            },
+            "detector": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The text detector that finds the personal data: builtin (the default) or one a plugin adds, such as stella (pf plugin install io-stella)."
+            },
+            "language": {
+              "description": "Language code or list of codes, passed to the detector.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              ]
+            },
+            "known": {
+              "type": "boolean",
+              "description": "Also look for the names, emails and other values that earlier tables showed."
+            },
+            "labels": {
+              "type": "object",
+              "description": "What happens to each kind of finding (default: a keyed fake or a placeholder).",
+              "propertyNames": {
+                "$ref": "#/$defs/label"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/rule"
+              }
+            }
+          }
         }
       ]
     },
@@ -492,6 +541,25 @@
         "trim",
         "upper",
         "year"
+      ]
+    },
+    "label": {
+      "description": "The kinds of finding a text detector reports.",
+      "enum": [
+        "person",
+        "organization",
+        "email",
+        "phone",
+        "address",
+        "place",
+        "date",
+        "iban",
+        "account",
+        "card",
+        "id",
+        "ip",
+        "url",
+        "other"
       ]
     }
   }

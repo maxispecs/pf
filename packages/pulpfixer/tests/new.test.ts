@@ -36,12 +36,13 @@ const run = (cwd: string, ...args: string[]) => capture(() => newCommand.run(bui
 test('pf new is a command and a menu entry', () => {
   assert.ok(allCommands().some((c) => c.name === 'new'));
   assert.ok(entriesFor(buildContext(mkRepo())).some((e) => e.name === 'new'));
-  assert.deepEqual(NEW_KINDS.map((k) => k.kind), ['query', 'pipe', 'scratch', 'empty']);
+  assert.deepEqual(NEW_KINDS.map((k) => k.kind), ['query', 'pipe', 'anon', 'scratch', 'empty']);
 });
 
 test('the kinds map to their templates, empty has none', () => {
   assert.equal(templateOfKind('query'), 'query-package');
   assert.equal(templateOfKind('pipe'), 'pipe-package');
+  assert.equal(templateOfKind('anon'), 'anonymization');
   assert.equal(templateOfKind('scratch'), 'scratch');
   assert.equal(templateOfKind('empty'), null);
 });
@@ -114,11 +115,11 @@ test('pf new empty runs git init in the new folder', async () => {
   }
 });
 
-test('pf new query, pipe and scratch hand their arguments to pf template apply', async () => {
+test('pf new query, pipe, anon and scratch hand their arguments to pf template apply', async () => {
   const home = mkRepo();
   process.env.PF_HOME = home;
   try {
-    for (const [kind, template] of [['query', 'query-package'], ['pipe', 'pipe-package'], ['scratch', 'scratch']] as const) {
+    for (const [kind, template] of [['query', 'query-package'], ['pipe', 'pipe-package'], ['anon', 'anonymization'], ['scratch', 'scratch']] as const) {
       const r = await run(mkRepo(), kind, 'demo', '--offline');
       assert.notEqual(r.code, 0, 'nothing is cached, so an offline run cannot find the template');
       assert.match(r.stderr, new RegExp(template), r.stderr);

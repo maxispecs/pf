@@ -1,9 +1,12 @@
 import type { Row } from '@pulpfixer/kit/io';
+import { checkSpans, DETECTOR_LABELS, isDetectorLabel, textDetector, textDetectors, type DetectorLabel, type PreparedDetector, type TextSpan } from '@pulpfixer/kit/text-detector';
 import { internals, parseIsoDate } from '../convert.js';
 import { IoError } from '../errors.js';
 import { compileFormula, type FormulaOptions } from '../formula/index.js';
 import { CITIES, FAKE_DOMAIN, FIRST_NAMES, LAST_NAMES, STREETS, STREET_KINDS } from './fake.js';
 import { below, canonical, pick } from './keyed.js';
+import type { KnownValues } from './known.js';
+import { mergeSpans, replaceSpans } from './scrub.js';
 
 /** What a rule can use besides the value. */
 export interface RuleContext {
@@ -11,6 +14,8 @@ export interface RuleContext {
   readonly column: string;
   /** The whole input row (before any rule). */
   readonly row: Row;
+  /** The personal values seen so far in this run, to search free text for. */
+  readonly known: KnownValues;
   /** 32 keyed bytes for `value` in `namespace`: same key, namespace and value, same bytes. */
   hash(namespace: string, value: unknown): Buffer;
   /** Any number of keyed bytes. */
@@ -22,6 +27,14 @@ export interface AnonRule {
   readonly kind: string;
   /** Other columns of the row this rule reads (the policy checks they exist). */
   readonly needs?: readonly string[];
+  /** The values of this column are personal values of this kind: later `scrub` rules with `known` look for them in free text. */
+  readonly learns?: DetectorLabel;
+  /** This rule searches free text for the values other columns showed (`scrub` with `known`). */
+  readonly wantsKnown?: boolean;
+  /** Load what the rule needs (a detector). Awaited once before the first row; an error stops the pipe before anything is opened. */
+  prepare?(): Promise<void>;
+  /** Release what `prepare` loaded. Called when the pipe is over, whether or not it worked. */
+  close?(): Promise<void>;
   apply(value: unknown, ctx: RuleContext): unknown;
 }
 
@@ -36,9 +49,12 @@ export interface TableSkip {
 }
 export const isSkip = (v: unknown): v is TableSkip => typeof v === 'object' && v !== null && (v as Record<symbol, unknown>)[SKIP] === true;
 
-function rule(kind: string, apply: AnonRule['apply'], needs?: readonly string[]): AnonRule {
-  return Object.freeze({ [RULE]: true, kind, apply, ...(needs ? { needs } : {}) }) as unknown as AnonRule;
+function rule(kind: string, apply: AnonRule['apply'], needs?: readonly string[], extra: Partial<AnonRule> = {}): AnonRule {
+  return Object.freeze({ [RULE]: true, kind, apply, ...(needs ? { needs } : {}), ...extra }) as unknown as AnonRule;
 }
+
+/** A rule whose input values are personal values of `label` (a name, an email, ...), so `scrub` can look for them. */
+const learning = (label: DetectorLabel): Partial<AnonRule> => ({ learns: label });
 
 const ns = (kind: string, as?: string): string => (as ? `${kind}:${as}` : kind);
 
@@ -118,6 +134,19 @@ export interface ShiftOptions extends KeyedOptions {
   by?: string;
 }
 
+export interface ScrubOptions {
+  /** The detector that finds the personal data in the text (`builtin` by default; `pf plugin install io-stella` adds `stella`). */
+  detector?: string;
+  /** Detector settings. `language` is the usual one (`stella` takes one or several codes). */
+  language?: string | readonly string[];
+  /** More detector settings, passed to it as they are (code only). */
+  config?: unknown;
+  /** What happens to what is found, by label (`person`, `email`, ...). A label not listed gets its default (see `SCRUB_DEFAULTS`). */
+  labels?: Partial<Record<DetectorLabel, AnonRule>>;
+  /** Also look for the personal values earlier tables showed (names, emails, ... that went through a keyed rule). Parents first, so those tables come before this one. */
+  known?: boolean;
+}
+
 export interface CustomHelpers {
   hash: RuleContext['hash'];
   stream: RuleContext['stream'];
@@ -125,6 +154,44 @@ export interface CustomHelpers {
   table: string;
   column: string;
 }
+
+/** What `scrub` does with each kind of finding when `labels` does not say. Names, emails, phones, addresses and IPs become keyed fakes; identifiers keep their shape; the rest is hidden. */
+function scrubDefaults(): Record<DetectorLabel, AnonRule> {
+  return {
+    person: anon.name(),
+    organization: anon.redact('[organization]'),
+    email: anon.email(),
+    phone: anon.phone(),
+    address: anon.street(),
+    place: anon.city(),
+    date: anon.redact('[date]'),
+    iban: anon.text(),
+    account: anon.text(),
+    card: anon.text(),
+    id: anon.text(),
+    ip: anon.ip(),
+    url: anon.redact('[url]'),
+    other: anon.redact('[redacted]'),
+  };
+}
+
+/** The rule name `scrub` uses for each label by default, for the docs and `pf io check`. */
+export const SCRUB_DEFAULTS: Readonly<Record<DetectorLabel, string>> = Object.freeze({
+  person: 'name',
+  organization: 'redact [organization]',
+  email: 'email',
+  phone: 'phone',
+  address: 'street',
+  place: 'city',
+  date: 'redact [date]',
+  iban: 'text',
+  account: 'text',
+  card: 'text',
+  id: 'text',
+  ip: 'ip',
+  url: 'redact [url]',
+  other: 'redact [redacted]',
+});
 
 /**
  * The rules of a policy, one per column. Every rule except `keep` takes a value out of the data. A rule
@@ -156,7 +223,7 @@ export const anon = {
     return rule('email', (v, c) => {
       const d = c.hash(ns('email', options.as), canonical(v).trim().toLowerCase());
       return `${pick(FIRST_NAMES, d, 0).toLowerCase()}.${pick(LAST_NAMES, d, 1).toLowerCase()}.${d.subarray(8, 12).toString('hex')}@${FAKE_DOMAIN}`;
-    });
+    }, undefined, learning('email'));
   },
   /** A fake full name. */
   name: (options: KeyedOptions = {}): AnonRule => {
@@ -164,15 +231,15 @@ export const anon = {
     return rule('name', (v, c) => {
       const d = c.hash(ns('name', options.as), v);
       return `${pick(FIRST_NAMES, d, 0)} ${pick(LAST_NAMES, d, 1)}`;
-    });
+    }, undefined, learning('person'));
   },
   firstName: (options: KeyedOptions = {}): AnonRule => {
     checkAs(options.as);
-    return rule('firstName', (v, c) => pick(FIRST_NAMES, c.hash(ns('firstName', options.as), v), 0));
+    return rule('firstName', (v, c) => pick(FIRST_NAMES, c.hash(ns('firstName', options.as), v), 0), undefined, learning('person'));
   },
   lastName: (options: KeyedOptions = {}): AnonRule => {
     checkAs(options.as);
-    return rule('lastName', (v, c) => pick(LAST_NAMES, c.hash(ns('lastName', options.as), v), 0));
+    return rule('lastName', (v, c) => pick(LAST_NAMES, c.hash(ns('lastName', options.as), v), 0), undefined, learning('person'));
   },
   /** A fake username, unique per input. */
   username: (options: KeyedOptions = {}): AnonRule => {
@@ -180,7 +247,7 @@ export const anon = {
     return rule('username', (v, c) => {
       const d = c.hash(ns('username', options.as), canonical(v).trim().toLowerCase());
       return `${pick(FIRST_NAMES, d, 0).toLowerCase()}_${pick(LAST_NAMES, d, 1).toLowerCase()}_${d.subarray(8, 12).toString('hex')}`;
-    });
+    }, undefined, learning('id'));
   },
   /** A fake phone number in the fictional 555-01xx range. */
   phone: (options: KeyedOptions = {}): AnonRule => {
@@ -188,7 +255,7 @@ export const anon = {
     return rule('phone', (v, c) => {
       const d = c.hash(ns('phone', options.as), v);
       return `+1-${200 + below(800, d, 0)}-555-01${String(below(100, d, 1)).padStart(2, '0')}`;
-    });
+    }, undefined, learning('phone'));
   },
   /** A fake street address. */
   street: (options: KeyedOptions = {}): AnonRule => {
@@ -196,12 +263,12 @@ export const anon = {
     return rule('street', (v, c) => {
       const d = c.hash(ns('street', options.as), v);
       return `${1 + below(999, d, 0)} ${pick(STREETS, d, 1)} ${pick(STREET_KINDS, d, 2)}`;
-    });
+    }, undefined, learning('address'));
   },
   /** A fake city. */
   city: (options: KeyedOptions = {}): AnonRule => {
     checkAs(options.as);
-    return rule('city', (v, c) => pick(CITIES, c.hash(ns('city', options.as), v), 0));
+    return rule('city', (v, c) => pick(CITIES, c.hash(ns('city', options.as), v), 0), undefined, learning('place'));
   },
   /** A fake IP address from the documentation ranges (RFC 5737, RFC 3849). An IPv6 input gives IPv6. */
   ip: (options: KeyedOptions = {}): AnonRule => {
@@ -211,7 +278,7 @@ export const anon = {
       if (canonical(v).includes(':')) return `2001:db8::${d.readUInt16BE(0).toString(16)}:${d.readUInt16BE(2).toString(16)}`;
       const base = ['192.0.2', '198.51.100', '203.0.113'][below(3, d, 0)]!;
       return `${base}.${1 + below(254, d, 1)}`;
-    });
+    }, undefined, learning('ip'));
   },
   /** A UUID (version 4 shaped) derived from the value. */
   uuid: (options: KeyedOptions = {}): AnonRule => {
@@ -311,6 +378,71 @@ export const anon = {
       'expr',
       (v, c) => formula.run((name) => (name === 'value' ? v : internals.pick(c.row, name))),
       needs.length ? needs : undefined,
+    );
+  },
+
+  /**
+   * Free text: find the personal data in it and replace each finding with a keyed fake. A detector (`builtin`, or
+   * `stella` from `@pulpfixer/io-stella`) says **where** the findings are; the replacing is done by pf's own keyed
+   * rules, so a name in a note becomes the same fake as the same name in a `name` column, and nothing is
+   * reversible. Every label has a default rule (`SCRUB_DEFAULTS`) and `labels` changes it; a finding is never
+   * kept unless a label is mapped to `anon.keep()` on purpose. **Best effort**: no detector catches everything,
+   * so a column that must not leak at all should be `anon.null()`.
+   */
+  scrub: (options: ScrubOptions = {}): AnonRule => {
+    const detectorId = options.detector ?? 'builtin';
+    if (typeof detectorId !== 'string' || detectorId === '') throw new IoError('scrub "detector" must be the name of a detector');
+    const language = options.language;
+    if (language !== undefined && !(typeof language === 'string' && language !== '') && !(Array.isArray(language) && language.length > 0 && language.every((l) => typeof l === 'string' && l !== ''))) {
+      throw new IoError('scrub "language" must be a language code or a non-empty list of them');
+    }
+    const config = options.config !== undefined ? options.config : language !== undefined ? { language } : {};
+    const labelRules = new Map<DetectorLabel, AnonRule>(Object.entries(scrubDefaults()) as [DetectorLabel, AnonRule][]);
+    for (const [label, r] of Object.entries(options.labels ?? {})) {
+      if (!isDetectorLabel(label)) throw new IoError(`scrub: "${label}" is not a label (${DETECTOR_LABELS.join(', ')})`);
+      if (!isRule(r)) throw new IoError(`scrub label "${label}": the rule must come from anon (anon.name(), anon.redact(), anon.keep(), ...)`);
+      if (r.needs?.length || r.prepare || r.wantsKnown) throw new IoError(`scrub label "${label}": a rule that reads other columns or searches text (${r.kind}) cannot replace a finding`);
+      labelRules.set(label, r);
+    }
+    const known = options.known === true;
+    let prepared: PreparedDetector | undefined;
+    return rule(
+      'scrub',
+      (v, c) => {
+        if (!prepared) throw new IoError('the scrub rule is not ready: its policy must be prepared first (await policy.prepare(), which pf pipes do for you)');
+        if (typeof v !== 'string') throw new Error(`a ${typeof v} is not text (scrub reads text columns)`);
+        let found: (TextSpan & { value?: string })[];
+        try {
+          found = checkSpans(v, prepared.detect(v), `detector "${detectorId}"`);
+        } catch (e) {
+          throw new IoError(`scrub: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        if (known) found.push(...c.known.find(v));
+        return replaceSpans(v, mergeSpans(found), (piece, label) => canonical(labelRules.get(label)!.apply(piece, c)));
+      },
+      undefined,
+      {
+        wantsKnown: known,
+        async prepare() {
+          if (prepared) return;
+          const d = textDetector(detectorId);
+          if (!d) {
+            const have = textDetectors().map((x) => x.id);
+            throw new IoError(`no text detector "${detectorId}" is installed${have.length ? `, have: ${have.join(', ')}` : ''}`, `pf plugin install io-${detectorId}`);
+          }
+          try {
+            prepared = await d.prepare(config);
+          } catch (e) {
+            const hint = (e as { hint?: unknown } | null)?.hint;
+            throw new IoError(`the text detector "${detectorId}" could not start: ${e instanceof Error ? e.message : String(e)}`, typeof hint === 'string' ? hint : undefined);
+          }
+        },
+        async close() {
+          const p = prepared;
+          prepared = undefined;
+          await p?.close();
+        },
+      },
     );
   },
 

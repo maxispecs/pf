@@ -1,6 +1,6 @@
 # Anonymization
 
-A pipe can copy tables with the personal data taken out. You write a **policy**: every column of every table gets a rule. The policy makes the converters and, if you want, the whole pipe. It lives in `@pulpfixer/plugin-io/api` and needs no dependencies.
+A pipe can copy tables with the personal data taken out. You write a **policy**: every column of every table gets a rule. The policy makes the converters and, if you want, the whole pipe. It lives in `@pulpfixer/plugin-io/api` and needs no dependencies (the optional [stella](/plugins/io-stella) detector for free text is an add-on).
 
 ```ts
 import { anon, anonymization, definePipes } from '@pulpfixer/plugin-io/api';
@@ -94,9 +94,49 @@ table users: row 5: columns ssn, phone have no anonymization rule (add anon.keep
 | `anon.date.shift({ days, by? })` | moved by up to `days` either way, the time of day kept; with `by: 'user_id'` every date of one user moves the same amount |
 | `anon.number.round(step)` | rounded to a multiple of `step` (ages to 10, amounts to 100) |
 | `anon.expr(formula)` | a formula over `value` and the row's other columns, such as `left(value, 1) & '.'` |
+| `anon.scrub({ detector?, language?, known?, labels? })` | **free text**: finds the personal data inside it and replaces each finding with a keyed fake, see [Free text](#free-text) |
 | `anon.custom((value, helpers) => ...)` | your own; `helpers.hash(namespace, value)` and `helpers.stream(...)` are keyed like the built-in rules |
 
 A date stays the kind it was: a `Date` stays a `Date`, ISO text stays text, a plain day stays a plain day. Numbers stay numbers.
+
+## Free text
+
+A `notes`, `comment` or `description` column holds prose, and a name or an email inside it is not something a column rule can see. `anon.scrub` reads the text, finds the personal data and replaces each finding. The two halves are separate on purpose:
+
+- A **detector** says *where* the findings are (spans with a label such as `person`, `email`, `phone`, `iban`, `address`). It never rewrites anything.
+- pf **replaces** each finding through its own keyed rules. A `person` becomes `anon.name()`, an `email` becomes `anon.email()`, and so on. So `Ada Lovelace` in a note becomes the same fake as `Ada Lovelace` in `users.name`, joins keep working, and nothing can be reversed.
+
+```ts
+users: { id: anon.keep(), name: anon.name(), email: anon.email() },
+notes: {
+  id: anon.keep(),
+  body: anon.scrub({ known: true, labels: { organization: anon.keep(), phone: anon.redact('[tel]') } }),
+},
+```
+
+| Option | Meaning |
+|--------|---------|
+| `detector` | which detector finds the data (default `builtin`; `pf io detectors` lists what is installed) |
+| `language` | a code or a list, passed to the detector (`stella` takes `cs`, `de`, `en`, ..., or `all`) |
+| `known` | also look for the names, emails, phones, addresses, cities and IPs that earlier tables showed (see below) |
+| `labels` | what happens to a kind of finding, by label; any rule that does not read other columns |
+
+Every label has a default, so a finding is **never kept unless you map its label to `anon.keep()`** on purpose:
+
+| Label | Default |
+|-------|---------|
+| `person`, `email`, `phone`, `address`, `place`, `ip` | `name`, `email`, `phone`, `street`, `city`, `ip` (keyed fakes) |
+| `iban`, `account`, `card`, `id` | `text` (same length and shape) |
+| `organization`, `date`, `url` | `[organization]`, `[date]`, `[url]` |
+| `other` | `[redacted]` |
+
+**Detectors.** `builtin` needs nothing installed and finds identifiers whose shape settles it: emails, URLs, IP addresses, IBANs (checksum verified), card numbers (Luhn verified) and phone numbers. It does not find names or addresses. For those, install [stella](/plugins/io-stella) (`pf plugin install io-stella`) and use `"detector": "stella"`, or use `known`.
+
+**Known values.** With `known: true` the run remembers the values that went through `name`, `firstName`, `lastName`, `email`, `phone`, `street`, `city`, `ip` and `username` rules in tables copied **earlier**, and looks for exactly those (whole words, ignoring case) in the text. Put the table that holds the names before the table that mentions them, which is the order a policy has anyway (parents first). The values stay in memory, never on disk, and are gone when the pipe ends. A run holds at most 200,000 of them and stops with an error beyond that, rather than quietly protecting less.
+
+**Best effort.** No detector catches everything, and `scrub` does not make a column safe to publish on its own. A column that must not leak at all should be `anon.null()`. A finding the detector misses stays in the text, and a name that is also an ordinary word can be hidden when it should not be. Test it on a sample of your data before you rely on it.
+
+The rest still holds: a detector that is not installed stops the pipe before anything is read and says which plugin to install; a detector that returns a bad span is an error that never quotes the text; a value that is not text is an error; `null` stays `null`.
 
 ## Keys: same input, same fake
 
@@ -111,7 +151,7 @@ The fakes are computed with `HMAC-SHA256(key, namespace + value)`. The same key 
 
 ## As an mxspec file
 
-The same policy can be an [mxspec](/mxspec) file, with one more rule, `anon.expr`, that takes a formula over the value and the row (`"expr": "left(value, 1) & '.'"`). See [mxspec anonymization policies](/mxspec/anonymization): `loadAnonymization(...)`, and `pf io check` / `pf io convert --table` to try it on a file.
+The same policy can be an [mxspec](/mxspec) file, with the rules `expr` (a formula over the value and the row: `"expr": "left(value, 1) & '.'"`) and `scrub` (`{ "rule": "scrub", "detector": "stella", "language": ["cs", "en"], "known": true }`). See [mxspec anonymization policies](/mxspec/anonymization): `loadAnonymization(...)`, and `pf io check` / `pf io convert --table` to try it on a file.
 
 ## Without the ready-made pipe
 

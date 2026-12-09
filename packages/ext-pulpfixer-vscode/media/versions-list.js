@@ -73,6 +73,31 @@
 		return button;
 	}
 
+	/**
+	 * The label of this version (the `tag` of the entry): a small chip with the text once set, a faint bookmark on row
+	 * hover otherwise. Click opens the tag input (change or remove). Text only, never HTML. The stack has one too.
+	 */
+	function versionLabel(row, canEdit, post) {
+		const text = typeof row.tag === 'string' ? row.tag : '';
+		const what = row.target === 'stack' ? 'the stack' : row.label;
+		const label = text
+			? 'Tag of ' + what + ' ' + row.version + ': ' + text + ' (click to change or remove; the next bump removes it)'
+			: 'Tag ' + what + ' ' + row.version + ' (for example stable)';
+		const button = h('button', 'ver-label' + (text ? ' ver-label-on' : ''));
+		button.type = 'button';
+		button.title = canEdit ? label : label + ' (trust this workspace to edit versions)';
+		button.setAttribute('aria-label', label);
+		button.disabled = !canEdit;
+		if (text) {
+			button.append(h('span', 'ver-label-text', text));
+		} else {
+			button.append(h('span', 'codicon codicon-bookmark'));
+		}
+		// Only the target leaves the page; the extension opens the input and checks everything it writes.
+		button.addEventListener('click', () => post({ type: 'tag', target: row.target }));
+		return button;
+	}
+
 	/** The card's title row: "Versions" and a button for the category manager (the Versions view has it in its toolbar). */
 	function cardTitle(canEdit, post) {
 		const title = h('div', 'versions-title');
@@ -181,7 +206,7 @@
 			const control = h('span', 'ver-control');
 			control.append(plus(row, 'major', v.canBump, post), h('span', 'ver-version', row.version), plus(row, 'minor', v.canBump, post));
 			// The stack cannot be featured: an empty slot keeps the rows lined up.
-			el.append(row.target === 'stack' ? h('span', 'ver-star-slot') : star(row, v.canBump, post), name);
+			el.append(row.target === 'stack' ? h('span', 'ver-star-slot') : star(row, v.canBump, post), name, versionLabel(row, v.canBump, post));
 			// The stack has no category: an empty slot keeps the version columns lined up.
 			el.append(row.target === 'stack' ? h('span', 'ver-tag-slot') : tag(row, v.canBump, post), control);
 			list.append(el);

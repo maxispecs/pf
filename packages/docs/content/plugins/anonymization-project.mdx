@@ -1,0 +1,72 @@
+# Anonymization project
+
+An **anonymization project** is a repo that holds everything needed to make anonymized copies of real data, again and again: the **connections** (databases and S3 buckets), the **mxspec** specs that say how each table or file is changed, the **jobs** that apply a spec from one place to another, and the **sets** that run jobs together, in **parallel processes**. It is declared in one JSON file, `anon.project.json`; the code in the repo only reads it and runs it.
+
+```bash
+pf new anon acme-data          # = pf template apply anonymization acme-data
+cd ~/dev/acme-data && pnpm install
+pf io key create acme-data     # the secret key of the policy, kept in ~/.pf/io/keys
+pf db add acme-data-source     # and acme-data-target: pf keeps the passwords
+pf acme-data check             # validates the project and its specs; reads no data and no key
+pf acme-data run --set refresh --dry-run
+pf acme-data run --set refresh
+```
+
+The project is a private [pipe package](/plugins/writing-a-pipe-package) (`@pulpfixer/pipe-<name>`, never published), so pf loads it when you run `pf` inside it, with the db drivers and IO adapters you already have, and `pf <name>` is its command. The agent works on it with the bundled `mxspec` skill and the repo's `AGENTS.md`.
+
+## The project file
+
+```json
+{
+  "kind": "anonymization-project",
+  "version": 1,
+  "connections": {
+    "source":  { "type": "db", "connection": "acme-data-source" },
+    "target":  { "type": "db", "connection": "acme-data-target" },
+    "archive": { "type": "s3", "bucket": "acme-data-anon-exports", "prefix": "exports/" }
+  },
+  "jobs": {
+    "users":  { "spec": "specs/anonymize.mxspec.json", "tables": ["users"],  "from": { "connection": "source" }, "to": { "connection": "target" } },
+    "orders": { "spec": "specs/anonymize.mxspec.json", "tables": ["orders"], "from": { "connection": "source" }, "to": { "connection": "target" } },
+    "orders-archive": { "spec": "specs/orders-export.mxspec.json", "from": { "connection": "target", "table": "orders" }, "to": { "connection": "archive", "key": "orders.csv" } }
+  },
+  "sets": {
+    "refresh": { "stages": [["users", "orders"]] },
+    "archive": { "stages": [["orders-archive"]] }
+  }
+}
+```
+
+It follows the [mxspec principles](/mxspec): data not code, strict keys with a guess for a typo, errors that start with the JSON path and never hold a data value, a `kind` and `version` header, and no secrets.
+
+| Part | Meaning |
+|------|---------|
+| `connections` | A name for a place. `db`: a connection of [`pf db`](/plugins/db) (pf keeps its secrets). `s3`: a `bucket`, an optional key `prefix` (ending in `/`), `region`, AWS `profile` and `endpoint` (an S3-compatible service). `file`: a `dir` inside the project (used by the tests). A connection holds **names, never a password, token or key**: an unknown key such as `password` is an error. |
+| `jobs` | One spec applied from one end (`from`) to another (`to`). A job on an anonymization policy names its `tables`; a job on a conversion has none. |
+| `sets` | `stages`: a list of lists of job ids. The jobs of a stage run in parallel; a stage starts when the one before it has worked. |
+
+**Ends.** A `db` end is a `table` (a policy job defaults to the table it copies). An `s3` or `file` end is a `key`; an s3 input may instead read every object under a `prefix` (with an optional `suffix`). `{table}` in a key or table stands for the table, and a job with several tables must use it so each table gets its own place. The file format comes from the name (`.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.xlsx`), or from `format` and `options`. An output has a `mode`, `create` (the default: never replace what exists) or `overwrite`.
+
+**What `check` refuses**: an unknown connection, job or set; a path with `..`; a job that **writes where it reads** (it would replace real data with fakes); two jobs of one stage that write the same place; a spec of the wrong kind for the job (a policy without `tables`, a conversion with them) or with a table the policy does not have.
+
+## Running
+
+```
+pf <name> check                              validate the project and every spec (no data, no key)
+pf <name> connections                        what each connection points at
+pf <name> plan [--set <name> | --job <id>]   the stages a run goes through
+pf <name> run [--set <name> | --job <id>] [--jobs <n>] [--dry-run] [--yes] [--batch-size <n>]
+pf <name> job <id>                           one job in this process (what run starts for each job)
+```
+
+`run` checks every job first (specs, ends and the keys, which it only reads to know they exist), shows the plan, asks once, then starts one `pf <name> job <id> --yes` **child process** per job, at most `--jobs` at a time (default up to 4). Each child reads the key itself, so the key is never on a command line or in the runner; its output is shown with the job id in front and kept in `.pf/logs/<time>-<set>/<id>.log` (mode 0600). When a job fails, no new job starts in its stage, the running ones finish and the later stages are skipped. Exit code 0 when every job worked, 1 on a failure, 2 for a usage error. Without a terminal, `run` needs `--yes` (or `--dry-run`).
+
+Keyed rules give the same fake for the same value in every process, so a foreign key still matches across tables copied by different jobs. The one exception is a `scrub` rule with `known`, which learns names from the earlier tables **of its own process**: put those tables in one job, in the policy's order.
+
+## S3
+
+Buckets are reached through the [S3 plugin](/plugins/s3)'s `s3` IO adapter (hand-written SigV4, no SDK), with your AWS profile or environment. Use a separate bucket (or prefix) for the anonymized output.
+
+## Writing one by hand
+
+`pf new anon` is the way to start, but the pieces are public: `@pulpfixer/plugin-io/api` has `loadSpec`, `definePipes` and the policy's `pipe`, and `@pulpfixer/plugin-s3/api` has `s3Source` and `s3Sink`. The generated `src/` shows how a job becomes a pipe (`job.ts`) and how the processes are started (`runner.ts`).

@@ -75,6 +75,30 @@ export default { name: 'io-acme-api', api: 3, commands: [], ioAdapters: [adapter
 
 `api: 3` is what a plugin that brings IO adapters declares (revision 3 added `ioAdapters`; see [Writing a plugin](/plugins/writing-a-plugin)); pf refuses `ioAdapters` below it. pf registers the adapters when it loads the plugin, in a registry every plugin's copy of the kit shares (on `globalThis`, because each registry plugin installs its own kit). An adapter with the same id as an earlier one replaces it, so never reuse `db`, `csv`, `pdf`, `excel`, `memory` or `stdout`. Export `source` and `sink` by name too: a pipe package imports them for its inputs and outputs.
 
+## Text detectors
+
+An add-on can also bring a **text detector** for the [`scrub` anonymization rule](/plugins/anonymization#free-text), the same way (`textDetectors`, needs `api: 3`, registered by the same loader, listed by `pf io detectors`). A detector only says where personal data is in a text; pf does the replacing.
+
+```ts
+import type { TextDetector } from '@pulpfixer/kit/text-detector';
+
+const detector: TextDetector<{ language?: string }> = {
+  id: 'acme',                                      // "detector": "acme" in a policy
+  label: 'Acme entity finder',
+  describe: (config) => `acme (${config.language ?? 'all'})`,
+  async prepare(config) {                          // once per pipe: load models, check the platform
+    const finder = await loadFinder(config.language);
+    return {
+      detect: (text) => finder.find(text).map((f) => ({ start: f.from, end: f.to, label: 'person' })),
+      close: () => finder.dispose(),               // runs when the pipe ends, ok or not
+    };
+  },
+};
+export default { name: 'io-acme', api: 3, commands: [], textDetectors: [detector] };
+```
+
+Offsets are **UTF-16 code units** (what a JavaScript string index is), `start < end`, inside the text, and `label` is one of `DETECTOR_LABELS` (`person`, `organization`, `email`, `phone`, `address`, `place`, `date`, `iban`, `account`, `card`, `id`, `ip`, `url`, `other`). pf checks every span (`checkSpans`) and stops the pipe on a bad one, without quoting the text. `detect` is synchronous and `prepare` is where anything async or slow goes. Never log or return the text, and never send it anywhere: it is personal data. pf's own `builtin` detector (emails, IPs, IBANs, cards, phones) is the reference; `@pulpfixer/io-stella` is a detector add-on with a native dependency.
+
 ## Rules
 
 1. **Stream** in batches; do not hold a whole input in memory.

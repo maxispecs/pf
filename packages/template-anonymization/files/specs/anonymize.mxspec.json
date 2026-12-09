@@ -1,0 +1,23 @@
+{
+  "$schema": "../node_modules/@pulpfixer/plugin-io/schemas/anonymization.schema.json",
+  "kind": "anonymization",
+  "version": 1,
+  "description": "Every column of every table has a rule: a column with none stops the copy",
+  "key": "{{name}}",
+  "tables": {
+    "users": {
+      "id": "keep",
+      "email": "email",
+      "name": { "rule": "name", "as": "person" },
+      "phone": "phone",
+      "born": "date.year"
+    },
+    "orders": {
+      "id": "keep",
+      "user_id": "keep",
+      "amount_cents": "keep",
+      "note": "scrub",
+      "created_at": "date.month"
+    }
+  }
+}

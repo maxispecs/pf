@@ -84,7 +84,8 @@ test('SDK_KINDS: unique ids, and every kind has something to hand its work to', 
     if (k.skill) assert.ok(fs.existsSync(path.join(repoRoot, 'packages', 'pulpfixer', 'assets', 'skills', k.skill, 'SKILL.md')), `skill ${k.skill} exists`);
   }
   assert.deepEqual(kindsOf('scratch').map((k) => k.id), ['script', 'pipes', 'queries', 'bundle']);
-  assert.deepEqual(kindsOf('repo').map((k) => k.id), ['query', 'pipe', 'io', 'plugin', 'skill', 'scratch', 'empty']);
+  assert.deepEqual(kindsOf('repo').map((k) => k.id), ['query', 'pipe', 'anon', 'io', 'plugin', 'skill', 'scratch', 'empty']);
+  assert.equal(findKind('repo', 'anon')?.skill, 'mxspec');
   assert.equal(findKind('repo', 'plugin')?.via, 'template');
   assert.equal(findKind('repo', 'nope'), undefined);
 });
@@ -178,7 +179,7 @@ test('pf sdk repo hands plugin, skill and io to pf template apply', async () => 
   });
 });
 
-test('pf sdk repo query, pipe and empty go through pf new', async () => {
+test('pf sdk repo query, pipe, anon and empty go through pf new', async () => {
   const repos = mkRepo();
   await withEnv({ PF_REPOS_DIR: repos }, async () => {
     const r = await run(mkRepo(), 'repo', 'empty', 'try-sdk', '--no-git', '--no-repo');
@@ -186,7 +187,7 @@ test('pf sdk repo query, pipe and empty go through pf new', async () => {
     assert.ok(fs.statSync(path.join(repos, 'try-sdk')).isDirectory());
     const home = mkRepo();
     await withEnv({ PF_HOME: home }, async () => {
-      for (const [kind, template] of [['query', 'query-package'], ['pipe', 'pipe-package']] as const) {
+      for (const [kind, template] of [['query', 'query-package'], ['pipe', 'pipe-package'], ['anon', 'anonymization']] as const) {
         const t = await run(mkRepo(), 'repo', kind, 'demo', '--offline');
         assert.notEqual(t.code, 0, 'nothing is cached, so an offline run cannot find the template');
         assert.match(t.stderr, new RegExp(template), t.stderr);

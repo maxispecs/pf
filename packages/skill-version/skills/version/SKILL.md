@@ -206,7 +206,8 @@ Suggestion: add a "Versioning" rule to AGENTS.md so agents bump the minor versio
 | Take packages out of the featured levels | `node scripts/version.mjs unfeature <path-or-name> [...]` |
 | List, create, recolor or remove categories | `node scripts/version.mjs category [<name>] [--color <#hex\|none>] [--remove]` |
 | Put packages in a category (or take them out) | `node scripts/version.mjs categorize <category> <path-or-name> [...]` / `categorize --none <path-or-name> [...]` |
-| Preview any bump, feature, unfeature, category or categorize | add `--dry-run` |
+| Label the current version of the stack or a package (dropped by its next bump) | `node scripts/version.mjs tag <path-or-name\|stack> <text>` / `untag <path-or-name\|stack> [...]` |
+| Preview any bump, feature, unfeature, category, categorize, tag or untag | add `--dry-run` |
 | Pick up new packages | `node scripts/version.mjs init` (add `--prune` to drop deleted ones) |
 | Fix native manifests that drifted | `node scripts/version.mjs sync` |
 
@@ -223,6 +224,10 @@ Never edit versions in `package.json` or `pyproject.toml` by hand. Edit `version
 ### Featured packages
 
 In a repo with many packages the list gets long. `feature` marks the packages that matter, at one of three levels (`--level`, default `regular`): **regular** lists the package first inside its own category group (`☆`), **promoted** lists it in the block right after the stack row (`★`), and **main** puts it on top of the list, above the stack row (`◆`). Any number of packages can be main; they are all listed on top, sorted by path, and featuring one never changes another. Everything else follows alphabetically. The level is stored as `"featured"` on each package in `versions.json`; a top-level `featured` array from CLI revision 9 or older is read as "promoted" and dropped the next time the file is written. Featuring changes no version: no `since`, no stack minor, no sync. Only feature packages when the user asks (or after setup, as a suggestion when there are more than about 8 packages); never choose them for the user. `list --json` has `featured: true|false` and `level: "regular"|"promoted"|"main"|null` on each package, a top-level `main` (the first main package's path or null) and `mains` (every main package's path, `[]` for none). Needs CLI revision 10 or newer (`mains` and several mains: revision 12).
+
+### Tags
+
+`tag <target> <text>` puts a short label (at most 40 characters, for example `stable` or `on staging`) on the version the stack or a package has now; `untag` removes it. It is the `"tag"` key of that entry in `versions.json` and changes no version. A bump of that entry drops the tag, because the label described the old version. `list` shows a TAG column once any tag exists and `list --json` has `tag` (text or `null`) on the stack and each package. Only tag when the user asks. Needs CLI revision 13 or newer.
 
 ### Categories
 

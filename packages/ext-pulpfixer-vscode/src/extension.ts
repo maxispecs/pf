@@ -24,6 +24,7 @@ import { diffFeatured } from './actions.ts';
 import { CardCache } from './cardCache.ts';
 import { VersionsService } from './versionsService.ts';
 import { manageCategories } from './categoriesUi.ts';
+import { pickTag, pickTagTarget } from './tagsUi.ts';
 import { loggablePath, logFocus, pfHome } from './windowLog.ts';
 import { watchCloseRequests } from './closeRequests.ts';
 
@@ -143,6 +144,16 @@ export function activate(context: vscode.ExtensionContext): void {
 		vscode.commands.registerCommand('bgTone.randomize', () => randomize(context)),
 		vscode.commands.registerCommand('bgTone.clear', () => clear(context)),
 		vscode.commands.registerCommand('bgTone.editActions', () => editActions(actions)),
+		vscode.commands.registerCommand('bgTone.tagVersion', async () => {
+			const target = await pickTagTarget(versions);
+			if (target === undefined) {
+				return;
+			}
+			await pickTag(versions, target);
+			card.refresh();
+			scmCard.refresh();
+			versionsView.refresh();
+		}),
 		vscode.commands.registerCommand('bgTone.manageCategories', async () => {
 			await manageCategories(versions);
 			card.refresh();

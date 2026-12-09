@@ -1,15 +1,16 @@
+import { DETECTOR_LABELS, isDetectorLabel, type DetectorLabel } from '@pulpfixer/kit/text-detector';
 import { anon, type AnonRule } from '../anon/rules.js';
 import { anonymization, type AnonPolicy, type TablePolicy } from '../anon/policy.js';
 import { didYouMean } from '../suggest.js';
-import { checkHeader, checkKeys, errorText, has, isObject, join, needString, optNumber, optString, SpecError, type Obj, type SpecOptions } from './common.js';
+import { checkHeader, checkKeys, errorText, has, isObject, join, needString, optBool, optNumber, optString, SpecError, type Obj, type SpecOptions } from './common.js';
 
-export type Kind = 'string' | 'number' | 'whole' | 'any';
+export type Kind = 'string' | 'number' | 'whole' | 'boolean' | 'any';
 
 interface RuleSpec {
   /** Options by name and what they must be. */
   options: Record<string, Kind>;
   required: readonly string[];
-  build(o: Obj, options: SpecOptions): AnonRule;
+  build(o: Obj, options: SpecOptions, path: string): AnonRule;
 }
 
 const num = (o: Obj, k: string): number => o[k] as number;
@@ -51,6 +52,32 @@ const RULES: Record<string, RuleSpec> = {
   },
   'number.round': { options: { step: 'number' }, required: ['step'], build: (o) => anon.number.round(num(o, 'step')) },
   expr: { options: { expr: 'string' }, required: ['expr'], build: (o, options) => anon.expr(str(o, 'expr')!, options) },
+  scrub: {
+    options: { detector: 'string', language: 'any', known: 'boolean', labels: 'any' },
+    required: [],
+    build(o, options, path) {
+      const language = o.language;
+      if (has(o, 'language') && !(typeof language === 'string' && language !== '') && !(Array.isArray(language) && language.length > 0 && language.every((l) => typeof l === 'string' && l !== ''))) {
+        throw new SpecError(join(path, 'language'), 'must be a language code or a non-empty list of them');
+      }
+      const labels: Partial<Record<DetectorLabel, AnonRule>> = {};
+      if (has(o, 'labels')) {
+        const given = o.labels;
+        if (!isObject(given)) throw new SpecError(join(path, 'labels'), `must be an object of label to rule (labels: ${DETECTOR_LABELS.join(', ')})`);
+        for (const [label, v] of Object.entries(given)) {
+          const at = join(join(path, 'labels'), label);
+          if (!isDetectorLabel(label)) throw new SpecError(at, `unknown label "${label}"${didYouMean(label, DETECTOR_LABELS)}`, `labels: ${DETECTOR_LABELS.join(', ')}`);
+          labels[label] = buildRule(v, at, options).rule;
+        }
+      }
+      return anon.scrub({
+        ...(str(o, 'detector') !== undefined ? { detector: str(o, 'detector')! } : {}),
+        ...(has(o, 'language') ? { language: language as string | string[] } : {}),
+        ...(o.known === true ? { known: true } : {}),
+        labels,
+      });
+    },
+  },
 };
 
 /** The rule names an mxspec policy accepts, sorted. The JSON Schema file lists the same. */
@@ -94,14 +121,16 @@ function buildRule(v: unknown, path: string, options: SpecOptions): { rule: Anon
   for (const [key, kind] of Object.entries(spec.options)) {
     if (!has(o, key)) continue;
     if (kind === 'string') optString(o, key, path);
+    else if (kind === 'boolean') optBool(o, key, path);
     else if (kind === 'number') {
       optNumber(o, key, path);
     } else if (kind === 'whole') optNumber(o, key, path, { whole: true, min: key === 'days' ? 1 : 0 });
   }
   let rule: AnonRule;
   try {
-    rule = spec.build(o, options);
+    rule = spec.build(o, options, path);
   } catch (e) {
+    if (e instanceof SpecError) throw e;
     throw new SpecError(path, errorText(e));
   }
   if (name === 'expr') return { rule, text: `expr ${str(o, 'expr')}` };

@@ -15,36 +15,39 @@ import { repoCommand } from './repo.js';
 /**
  * `pf new`: start something new, from a menu.
  *
- *   pf new                    menu: query package, pipe package, scratch, empty
+ *   pf new                    menu: query package, pipe package, anonymization project, scratch, empty
  *   pf new query [<name>]     a query package repo (`pf template apply query-package`)
  *   pf new pipe [<name>]      a pipe package repo (`pf template apply pipe-package`)
+ *   pf new anon [<name>]      an anonymization project (`pf template apply anonymization`)
  *   pf new scratch [<name>]   a scratch repo with a small sample (`pf template apply scratch`)
  *   pf new empty [<name>]     an empty repo in the suite's repos folder
  *
- * The first three hand every other argument to `pf template apply`; an empty repo is a folder, `git init`
+ * All but the empty one hand every other argument to `pf template apply`; an empty repo is a folder, `git init`
  * and `pf repo --no-deploy`, nothing else.
  */
 
 const USAGE = `Usage:
-  pf new                                     menu: a new query package, pipe package, scratch or empty repo
+  pf new                                     menu: a new query package, pipe package, anonymization project, scratch or empty repo
   pf new query   [<name>] [<template flags>]   a query package repo (pf template apply query-package)
   pf new pipe    [<name>] [<template flags>]   a pipe package repo (pf template apply pipe-package)
+  pf new anon    [<name>] [<template flags>]   an anonymization project: connections, mxspec jobs, parallel runs (pf template apply anonymization)
   pf new scratch [<name>] [<template flags>]   a repo with a small sample to try things in (pf template apply scratch)
   pf new empty   [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]
                                              an empty repo, in the repos folder
                                              (pf suite config, ~/dev by default) or in --dir`;
 
-export type NewKind = 'query' | 'pipe' | 'scratch' | 'empty';
+export type NewKind = 'query' | 'pipe' | 'anon' | 'scratch' | 'empty';
 
 /** What `pf new` can make, as the menu shows it. */
 export const NEW_KINDS: { kind: NewKind; label: string; hint: string }[] = [
   { kind: 'query', label: 'Query package', hint: 'a repo of named database queries (@pulpfixer/query-<name>)' },
   { kind: 'pipe', label: 'Pipe package', hint: 'a repo of scripted IO, like db to csv (@pulpfixer/pipe-<name>)' },
+  { kind: 'anon', label: 'Anonymization project', hint: 'connections to databases and S3 buckets, mxspec policies, jobs that run in parallel processes' },
   { kind: 'scratch', label: 'Scratch repo', hint: 'a repo to try things in, with a small sample CLI, tests and a pf command' },
   { kind: 'empty', label: 'Empty repo', hint: 'an empty folder with git and pf, nothing else' },
 ];
 
-const KIND_TEMPLATES: Partial<Record<NewKind, string>> = { query: 'query-package', pipe: 'pipe-package', scratch: 'scratch' };
+const KIND_TEMPLATES: Partial<Record<NewKind, string>> = { query: 'query-package', pipe: 'pipe-package', anon: 'anonymization', scratch: 'scratch' };
 
 /** The template a kind is made from, or null for an empty repo. */
 export const templateOfKind = (kind: NewKind): string | null => KIND_TEMPLATES[kind] ?? null;
@@ -159,9 +162,9 @@ async function menu(cwd: string): Promise<number> {
 
 export const newCommand: Command = {
   name: 'new',
-  summary: 'Start a new query package, pipe package, scratch or empty repo',
+  summary: 'Start a new query package, pipe package, anonymization project, scratch or empty repo',
   group: 'Tools',
-  usage: 'pf new [query|pipe|scratch|empty] [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]',
+  usage: 'pf new [query|pipe|anon|scratch|empty] [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]',
   async run(ctx, args) {
     const [sub, ...rest] = args;
     if (!sub) {

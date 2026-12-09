@@ -59,6 +59,18 @@ A big repo gets a long list, so `pf ver feature` marks the packages that matter,
 
 `pf ver unfeature <package>...` takes packages out of every level. `list --json` has `featured` (true for any level) and `level` on each package, a top-level `main` (the first main's path) and `mains` (all of them). The main packages' versions are also what the [pulpfixer extension](/plugins/pulpfixer-vscode#versions)'s Repo Identity card leads with (with several, each version carries its package name), with the stack version in a badge beside them. A top-level `featured` array from an older CLI (revision 9 or older) is read as promoted and dropped the next time the file is written. Needs CLI revision 10 or newer (several mains and `mains`: revision 12).
 
+## Tags
+
+A **tag** is a short label on the version the stack or a package has now, for example `stable` or `on staging`. It is the `tag` key of the entry in `versions.json` (trimmed text, 1 to 40 characters, no control characters) and it changes no version.
+
+```bash
+pf ver tag packages/kit stable        # label kit's current version
+pf ver tag stack "on staging"
+pf ver untag packages/kit stack       # remove tags
+```
+
+**A bump of that entry drops its tag**, because the label described the old version. `pf ver` adds a TAG column once any tag exists, and `list --json` has `tag` (text or `null`) on the stack and each package. The [pulpfixer extension](/plugins/pulpfixer-vscode#versions)'s Versions view shows the tag next to the version and sets it with a button. Needs CLI revision 13 or newer.
+
 ## Rules of thumb
 
 - Bump a package's **minor** version when you change that package. Use **major** only for breaking changes.

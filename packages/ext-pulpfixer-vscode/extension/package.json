@@ -231,6 +231,12 @@
         "icon": "$(tag)"
       },
       {
+        "command": "bgTone.tagVersion",
+        "category": "pulpfixer",
+        "title": "Tag a Version...",
+        "icon": "$(bookmark)"
+      },
+      {
         "command": "bgTone.pickLogo",
         "category": "pulpfixer",
         "title": "Choose Repo Logo..."

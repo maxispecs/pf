@@ -1,6 +1,6 @@
 {
   "name": "@pulpfixer/plugin-io",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "pf IO plugin: IO adapters, pipes and the chain helpers (pf io, definePipes, from)",
   "license": "MIT",
   "type": "module",

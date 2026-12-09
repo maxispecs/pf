@@ -1,0 +1,31 @@
+{
+  "name": "@pulpfixer/template-anonymization",
+  "version": "1.0.0",
+  "description": "pf template: a new anonymization project (@pulpfixer/pipe-<name>), created by pf template apply anonymization <name> (pf new anon <name>)",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./template.json": "./template.json"
+  },
+  "files": [
+    "template.json",
+    "files"
+  ],
+  "devDependencies": {
+    "@pulpfixer/kit": "workspace:*",
+    "@pulpfixer/plugin-csv": "workspace:*",
+    "@pulpfixer/plugin-db": "workspace:*",
+    "@pulpfixer/plugin-io": "workspace:*",
+    "@pulpfixer/plugin-json": "workspace:*",
+    "@pulpfixer/plugin-s3": "workspace:*"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  },
+  "keywords": [
+    "cellars:category=sdk"
+  ]
+}

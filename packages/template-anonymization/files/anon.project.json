@@ -1,0 +1,42 @@
+{
+  "kind": "anonymization-project",
+  "version": 1,
+  "description": "{{summary}}",
+  "connections": {
+    "source": { "type": "db", "connection": "{{name}}-source" },
+    "target": { "type": "db", "connection": "{{name}}-target" },
+    "archive": { "type": "s3", "bucket": "{{name}}-anon-exports", "prefix": "exports/" }
+  },
+  "jobs": {
+    "users": {
+      "summary": "Anonymized copy of the users table",
+      "spec": "specs/anonymize.mxspec.json",
+      "tables": ["users"],
+      "from": { "connection": "source" },
+      "to": { "connection": "target" }
+    },
+    "orders": {
+      "summary": "Anonymized copy of the orders table",
+      "spec": "specs/anonymize.mxspec.json",
+      "tables": ["orders"],
+      "from": { "connection": "source" },
+      "to": { "connection": "target" }
+    },
+    "orders-archive": {
+      "summary": "The anonymized orders as a CSV file in the bucket",
+      "spec": "specs/orders-export.mxspec.json",
+      "from": { "connection": "target", "table": "orders" },
+      "to": { "connection": "archive", "key": "orders.csv" }
+    }
+  },
+  "sets": {
+    "refresh": {
+      "summary": "Copy the tables, anonymized (the two jobs run in parallel)",
+      "stages": [["users", "orders"]]
+    },
+    "archive": {
+      "summary": "Export the anonymized orders to the bucket",
+      "stages": [["orders-archive"]]
+    }
+  }
+}

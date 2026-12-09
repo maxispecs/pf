@@ -17,7 +17,9 @@
     "packages/template-scratch/files/src",
     "packages/template-scratch/files/tests",
     "packages/template-plugin/files/src",
-    "packages/template-plugin/files/tests"
+    "packages/template-plugin/files/tests",
+    "packages/template-anonymization/files/src",
+    "packages/template-anonymization/files/tests"
   ],
   "exclude": [
     "packages/ext-pulpfixer-vscode",

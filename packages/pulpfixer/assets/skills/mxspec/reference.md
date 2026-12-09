@@ -65,6 +65,7 @@ A rule is its name or `{ "rule": name, ...options }`.
 | `date.shift` | `days` (required), `by`, `as` |
 | `number.round` | `step` (required) |
 | `expr` | `expr` (required): a formula over `value` and the row's columns; not keyed |
+| `scrub` | `detector`, `language`, `known`, `labels`: free text; a detector finds the personal data (names, emails, phones, IBANs, ...) and each finding becomes a keyed fake (`labels` maps a label to a rule; labels: person, organization, email, phone, address, place, date, iban, account, card, id, ip, url, other). Best effort, use `null` for a column that must not leak |
 
 ## Formulas
 

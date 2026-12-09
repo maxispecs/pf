@@ -1,6 +1,6 @@
 ---
 name: mxspec
-description: Write, review or fix mxspec specs (*.mxspec.json), pf's JSON language for row conversions and anonymization policies with safe formulas, and design other declarative formats the mxspec way. Use when the user wants a conversion or anonymization policy as a file, mentions mxspec, a .mxspec.json file, pf io check or pf io convert, or asks for a new declarative JSON format.
+description: Write, review or fix mxspec specs (*.mxspec.json), pf's JSON language for row conversions and anonymization policies with safe formulas, and design other declarative formats the mxspec way. Use when the user wants a conversion or anonymization policy as a file, mentions mxspec, a .mxspec.json file, pf io check or pf io convert, asks for a new declarative JSON format, or works in an anonymization project (anon.project.json, pf new anon).
 ---
 
 # mxspec
@@ -46,6 +46,17 @@ Go through every column of every table with the user and ask: is it personal, al
 - `expr` is **not keyed**: `left(value, 1)` is the same for everybody with that initial under any key. Never use it to hide a value, only to coarsen one.
 - Free text (`notes`, `comment`) is `null` or `redact`: it can hold anything.
 - The key's name goes in the file, never the key. The user creates it with `pf io key create <name>`.
+
+## Anonymization projects
+
+`pf new anon <name>` makes a repo (`pf template apply anonymization`) that runs mxspec specs against real connections, many in parallel. The agent edits declarations; the user runs them.
+
+- `anon.project.json` (kind `anonymization-project`) holds `connections` (`db`: a `pf db` connection name; `s3`: bucket, optional key prefix, region, AWS profile; `file`: a folder in the project), `jobs` (one spec from one end to another: `spec`, `tables` for a policy, `from`, `to`) and `sets` (`stages`: lists of job ids; the jobs of a stage run in parallel processes, stages run in order). `{table}` in a key stands for the table. **Never put a password, token, access key or key material in it.**
+- Start every change with `pf <name> check` (reads no data and no key), then `pf <name> plan --set <set>`, then `pf <name> run --set <set> --dry-run`. Run without `--dry-run` only when the user asks: it writes to the outputs.
+- A job never writes where it reads, and two jobs of a stage never write the same place (`check` enforces both). Give one policy job per table, or one job with several `tables` when a `scrub` rule with `known` must learn names from earlier tables (the learned values live in one process).
+- Create the key once with `pf io key create <name>`; every process reads it itself, so fakes agree across tables and runs. Never print, copy or pass the key.
+- Specs live in `specs/<name>.mxspec.json` and follow the workflow above; the review rules for policies apply to every table the project touches.
+- Test with local `file` connections (see `tests/job.test.ts` in the repo), never with real data.
 
 ## Common mistakes
 

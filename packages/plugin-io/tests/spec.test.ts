@@ -6,9 +6,10 @@ import { test } from 'node:test';
 import type { IoAdapter, Row } from '@pulpfixer/kit/io';
 import { ANON_RULE_NAMES, anonymizationFromJson } from '../src/spec/anonymization.js';
 import { CONVERSION_FIELD_KEYS, CONVERSION_TYPES, conversionFromJson } from '../src/spec/conversion.js';
-import { anon, anonymization, convert, field, expr, FORMULA_FUNCTIONS, loadAnonymization, loadConversion, loadSpec, parseSpec, SpecError } from '../src/api.js';
+import { anon, anonymization, builtinDetector, convert, field, expr, FORMULA_FUNCTIONS, loadAnonymization, loadConversion, loadSpec, parseSpec, SpecError } from '../src/api.js';
 import { ANON_RULE_INFO } from '../src/spec/anonymization.js';
 import { keyEnvName } from '../src/anon/keys.js';
+import { clearTextDetectors, DETECTOR_LABELS, registerTextDetectors } from '@pulpfixer/kit/text-detector';
 import { ConvertError } from '../src/convert.js';
 import { IoError } from '../src/errors.js';
 import { capture, ctx, freshAdapters } from './helpers.js';
@@ -316,6 +317,36 @@ test('expr rules: the columns a formula reads must have a rule, and an error nev
   assert.ok(r.needs === undefined || r.needs.includes('value') === false);
 });
 
+test('scrub rules: options are checked with their JSON path, and a spec scrubs like the code does', async () => {
+  const pol = (c: unknown) => () => anonymizationFromJson({ kind: 'anonymization', version: 1, key: 't', tables: { u: { c } } });
+  assert.match(problem(pol({ rule: 'scrub', language: [] })).message, /^tables\.u\.c\.language: must be a language code or a non-empty list/);
+  assert.match(problem(pol({ rule: 'scrub', language: 5 })).message, /^tables\.u\.c\.language:/);
+  assert.match(problem(pol({ rule: 'scrub', known: 'yes' })).message, /^tables\.u\.c\.known: must be true or false/);
+  assert.match(problem(pol({ rule: 'scrub', labels: [] })).message, /^tables\.u\.c\.labels: must be an object of label to rule/);
+  assert.match(problem(pol({ rule: 'scrub', labels: { persn: 'name' } })).message, /^tables\.u\.c\.labels\.persn: unknown label "persn" \(did you mean person\?\)/);
+  assert.match(problem(pol({ rule: 'scrub', labels: { person: 'nme' } })).message, /^tables\.u\.c\.labels\.person: unknown rule "nme" \(did you mean name\?\)/);
+  assert.match(problem(pol({ rule: 'scrub', labels: { person: 'scrub' } })).message, /cannot replace a finding/);
+  assert.match(problem(pol({ rule: 'scrub', detecter: 'x' })).message, /^tables\.u\.c\.detecter: unknown key \(did you mean detector\?\)/);
+
+  clearTextDetectors();
+  registerTextDetectors([builtinDetector], 'built in');
+  const spec = anonymizationFromJson({
+    kind: 'anonymization',
+    version: 1,
+    key: 't',
+    tables: { u: { id: 'keep', notes: { rule: 'scrub', language: ['en'], labels: { email: 'keep', phone: { rule: 'redact', text: '[tel]' } } } } },
+  });
+  assert.match(spec.outline.find(([w]) => w === 'u.notes')![1], /^scrub \(language/);
+  await spec.policy.prepare();
+  const out = spec.policy.table('u')({ id: 1, notes: 'mail ada@x.io or call +1 415 555 0132 from 203.0.113.9' });
+  assert.match(String(out.notes), /^mail ada@x\.io or call \[tel\] from 192\.0\.2\.|^mail ada@x\.io or call \[tel\] from (198\.51\.100|203\.0\.113)\./);
+  await spec.policy.close();
+  const plain = anonymizationFromJson({ kind: 'anonymization', version: 1, key: 't', tables: { u: { c: 'scrub' } } });
+  await plain.policy.prepare();
+  assert.equal(plain.policy.table('u')({ c: 'nothing here' }).c, 'nothing here');
+  await plain.policy.close();
+});
+
 // ---- loading ----
 
 test('loadSpec reads a file, dispatches on kind, and names the file in errors', () => {
@@ -374,6 +405,7 @@ test('anonymization.schema.json lists the same rules, options and functions as t
   }
   assert.deepEqual([...simple].sort(), Object.entries(ANON_RULE_INFO).filter(([, i]) => i.required.length === 0).map(([n]) => n).sort());
   assert.deepEqual(s.$defs.formula['x-functions'], [...FORMULA_FUNCTIONS]);
+  assert.deepEqual(s.$defs.label.enum, [...DETECTOR_LABELS]);
 });
 
 test('the example spec documents in the schema folder are accepted by the code', () => {

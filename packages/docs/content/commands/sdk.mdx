@@ -4,7 +4,7 @@ title: SDK
 
 # pf sdk
 
-`pf sdk` is one menu for **making the things pf can be extended with**: a scratch action of your own, or a new repo for a query package, a pipe package, an IO adapter, a plugin, a skill, a scratch repo or an empty one. It scaffolds nothing itself: each kind hands the work to the command that already owns it, so the flags, `--dry-run` and the behaviour without a terminal are those commands'.
+`pf sdk` is one menu for **making the things pf can be extended with**: a scratch action of your own, or a new repo for a query package, a pipe package, an anonymization project, an IO adapter, a plugin, a skill, a scratch repo or an empty one. It scaffolds nothing itself: each kind hands the work to the command that already owns it, so the flags, `--dry-run` and the behaviour without a terminal are those commands'.
 
 ```bash
 pf sdk                       # the menu: Scratch action, or New repo, then the kind
@@ -50,10 +50,11 @@ pf sdk repo query revrec --driver mysql
 | `io` | an [IO adapter](/plugins/writing-an-io-adapter) add-on, `@pulpfixer/io-<name>` | `<repos folder>/io-<name>` | `io-adapter` skill |
 | `plugin` | a [plugin](/plugins/writing-a-plugin), `@pf-plugins/<name>` | `<repos folder>/plugin-<name>` | `plugin` skill |
 | `skill` | an agent [skill](/concepts/skills), `@pf-skills/<name>` | `<repos folder>/skill-<name>` | `skill` skill |
+| `anon` | an [anonymization project](/plugins/anonymization-project): connections, mxspec jobs, parallel runs (`pf <name>`) | `<repos folder>/<name>` | `mxspec` skill |
 | `scratch` | a private repo with a small sample to try things in | `<repos folder>/<name>` | none |
 | `empty` | an empty folder with git and pf | `<repos folder>/<name>` | none |
 
-`query`, `pipe`, `scratch` and `empty` are [`pf new`](/templates#pf-new); `io`, `plugin` and `skill` are [`pf template apply`](/templates) with the `io-adapter`, `plugin` and `skill` templates. The repos folder is `~/dev` unless `pf suite config set reposDir <folder>` says otherwise, or `--dir <path>` (relative to where you run pf). Each repo gets `AGENTS.md` with its rules, pf's repo setup (`pf repo --no-deploy`), and a `Next:` list that starts with `cd <the new folder>`; `pf a` there follows the bundled skill named in the last column.
+`query`, `pipe`, `anon`, `scratch` and `empty` are [`pf new`](/templates#pf-new); `io`, `plugin` and `skill` are [`pf template apply`](/templates) with the `io-adapter`, `plugin` and `skill` templates. The repos folder is `~/dev` unless `pf suite config set reposDir <folder>` says otherwise, or `--dir <path>` (relative to where you run pf). Each repo gets `AGENTS.md` with its rules, pf's repo setup (`pf repo --no-deploy`), and a `Next:` list that starts with `cd <the new folder>`; `pf a` there follows the bundled skill named in the last column.
 
 ## Create and library (for tools)
 

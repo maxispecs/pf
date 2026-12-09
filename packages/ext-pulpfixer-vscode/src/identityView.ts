@@ -11,6 +11,7 @@ import { isPfRepo } from './store.ts';
 import { VERSIONS_FILE, parseStackVersion } from './stackVersion.ts';
 import { manageCategories, pickCategory } from './categoriesUi.ts';
 import { pickFeatureLevel } from './featuredUi.ts';
+import { pickTag } from './tagsUi.ts';
 import { MainPackage, NO_VERSIONS, VersionsState, mainPackages, parseVersionsFile } from './versions.ts';
 import { VersionsService, hasVersionsFile } from './versionsService.ts';
 import * as fs from 'node:fs';
@@ -337,6 +338,9 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 			} else if (m?.type === 'categorize') {
 				// Only a package path comes from the page; the picker and the categories are the extension's own.
 				void pickCategory(this.versions, m.target).then(() => this.refresh());
+			} else if (m?.type === 'tag') {
+				// Only a target comes from the page; the input box, the rules and the write are the extension's own.
+				void pickTag(this.versions, m.target).then(() => this.refresh());
 			} else if (m?.type === 'manageCategories') {
 				void manageCategories(this.versions).then(() => this.refresh());
 			} else if (m?.type === 'commitVersions') {
@@ -625,6 +629,9 @@ export class VersionsViewProvider implements vscode.WebviewViewProvider, vscode.
 				void pickFeatureLevel(this.versions, m.target).then(() => this.refresh());
 			} else if (m?.type === 'categorize') {
 				void pickCategory(this.versions, m.target).then(() => this.refresh());
+			} else if (m?.type === 'tag') {
+				// Only a target comes from the page; the input box, the rules and the write are the extension's own.
+				void pickTag(this.versions, m.target).then(() => this.refresh());
 			} else if (m?.type === 'manageCategories') {
 				void manageCategories(this.versions).then(() => this.refresh());
 			} else if (m?.type === 'commitVersions') {

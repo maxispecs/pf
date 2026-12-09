@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import { buildContext } from '@pulpfixer/kit/context';
 import { clearDbDrivers } from '@pulpfixer/kit/db';
 import { clearIoAdapters } from '@pulpfixer/kit/io';
+import { clearTextDetectors } from '@pulpfixer/kit/text-detector';
 import { csvSink, csvSource } from '@pulpfixer/plugin-csv/api';
 import { jsonSink, jsonSource } from '@pulpfixer/plugin-json/api';
 import { definePipes, loadAnonymization, loadConversion } from '@pulpfixer/plugin-io/api';
@@ -25,6 +26,7 @@ before(() => {
   process.env.PF_ANON_KEY_SPECS = 'c'.repeat(64);
   clearDbDrivers();
   clearIoAdapters();
+  clearTextDetectors();
   registerPluginContributions(BUILTIN_PLUGINS, true);
 });
 
@@ -33,6 +35,7 @@ after(() => {
   delete process.env.PF_ANON_KEY_SPECS;
   clearDbDrivers();
   clearIoAdapters();
+  clearTextDetectors();
 });
 
 const file = (name: string, text: string): string => {
@@ -128,4 +131,62 @@ test('pf io check on a real spec file', async () => {
   const r = await run('check', file('check.json', policy));
   assert.equal(r.code, 0);
   assert.match(r.stdout, /an mxspec anonymization policy: key "specs", 1 table, 1 skipped/);
+});
+
+const notesPolicy = JSON.stringify({
+  kind: 'anonymization',
+  version: 1,
+  key: 'specs',
+  tables: {
+    users: { id: 'keep', name: 'name', email: 'email' },
+    notes: { id: 'keep', user_id: 'keep', body: { rule: 'scrub', known: true, labels: { phone: { rule: 'redact', text: '[tel]' } } } },
+  },
+});
+
+test('pf io convert scrubs free text in a real CSV file: the built-in detector finds shapes, not names (one table alone has no known values)', async () => {
+  const spec = file('notes.policy.json', notesPolicy);
+  const notes = file('notes.csv', 'id,user_id,body\n1,1,"Ada Lovelace asked for a call on +1 415 555 0132 or ada@real.com from 203.0.113.9"\n2,2,"nothing personal here"\n');
+  const r = await run('convert', spec, notes, '--table', 'notes');
+  assert.equal(r.code, 0, r.stderr);
+  const rows = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].body, /for a call on \[tel\] or [a-z.]+\.[0-9a-f]{8}@example\.invalid from (192\.0\.2|198\.51\.100|203\.0\.113)\./);
+  // a name is only found through a dictionary (io-stella) or the values another table showed (see the pipe test below)
+  assert.ok(rows[0].body.startsWith('Ada Lovelace asked for a call'));
+  assert.equal(rows[1].body, 'nothing personal here');
+  assert.ok(!r.stdout.includes('ada@real.com') && !r.stdout.includes('555 0132'));
+});
+
+test('a policy pipe from JSON copies users then notes and the note carries the same fake name as the users table', async () => {
+  const spec = loadAnonymization(file('notes.policy2.json', notesPolicy)).policy;
+  const users = file('users.jsonl', '{"id":1,"name":"Ada Lovelace","email":"ada@real.com"}\n{"id":2,"name":"Bo Peep","email":"bo@real.com"}\n');
+  const notes = file('notes.jsonl', '{"id":1,"user_id":1,"body":"Ada Lovelace called, Bo Peep did not"}\n');
+  const outUsers = path.join(work, 'users-out.jsonl');
+  const outNotes = path.join(work, 'notes-out.jsonl');
+  const plugin = definePipes({
+    name: 'scrub-pipes',
+    summary: 'scrub',
+    pipes: {
+      copy: spec.pipe({
+        summary: 'copy',
+        from: (table) => jsonSource({ path: table === 'users' ? users : notes }),
+        to: (table) => jsonSink({ path: table === 'users' ? outUsers : outNotes, mode: 'overwrite' }),
+      }),
+    },
+  });
+  assert.equal(await plugin.commands[0]!.run(ctx, ['copy', '--yes']), 0);
+  const u = fs.readFileSync(outUsers, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const n = JSON.parse(fs.readFileSync(outNotes, 'utf8').trim());
+  assert.equal(n.body, `${u[0].name} called, ${u[1].name} did not`);
+  assert.ok(!n.body.includes('Lovelace') && !n.body.includes('Peep'));
+});
+
+test('a scrub rule that names a detector that is not installed stops before the file is read, and says what to install', async () => {
+  const spec = file('stella.policy.json', JSON.stringify({ kind: 'anonymization', version: 1, key: 'specs', tables: { notes: { id: 'keep', body: { rule: 'scrub', detector: 'stella', language: 'en' } } } }));
+  const csv = file('stella.csv', 'id,body\n1,hello\n');
+  const r = await run('convert', spec, csv, '--table', 'notes');
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /no text detector "stella" is installed, have: builtin/);
+  assert.match(r.stderr, /pf plugin install io-stella/);
+  assert.equal(r.stdout, '');
 });

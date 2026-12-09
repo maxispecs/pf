@@ -1,7 +1,7 @@
 {
   "stack": {
-    "version": "5.10",
-    "since": "2026-12-08"
+    "version": "5.11",
+    "since": "2026-12-09"
   },
   "categories": {
     "sdk": {
@@ -53,8 +53,8 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "2.79",
-      "since": "2026-12-08",
+      "version": "2.80",
+      "since": "2026-12-09",
       "type": "node",
       "featured": "regular",
       "category": "sdk"
@@ -73,15 +73,21 @@
       "featured": "regular"
     },
     "packages/ext-pulpfixer-vscode": {
-      "version": "2.36",
-      "since": "2026-12-08",
+      "version": "2.37",
+      "since": "2026-12-09",
       "type": "node",
       "category": "integrations",
       "featured": "regular"
     },
+    "packages/io-stella": {
+      "version": "1.0",
+      "since": "2026-12-09",
+      "type": "node",
+      "category": "io"
+    },
     "packages/kit": {
-      "version": "6.25",
-      "since": "2026-12-04",
+      "version": "6.26",
+      "since": "2026-12-09",
       "type": "node",
       "category": "sdk"
     },
@@ -123,8 +129,8 @@
       "category": "io"
     },
     "packages/plugin-io": {
-      "version": "2.2",
-      "since": "2026-12-08",
+      "version": "2.3",
+      "since": "2026-12-09",
       "type": "node",
       "category": "io",
       "featured": "regular"
@@ -138,6 +144,12 @@
     "packages/plugin-pdf": {
       "version": "1.1",
       "since": "2026-12-01",
+      "type": "node",
+      "category": "io"
+    },
+    "packages/plugin-s3": {
+      "version": "1.0",
+      "since": "2026-12-09",
       "type": "node",
       "category": "io"
     },
@@ -167,8 +179,8 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "8.28",
-      "since": "2026-12-08",
+      "version": "8.29",
+      "since": "2026-12-09",
       "type": "node",
       "featured": "main"
     },
@@ -179,8 +191,8 @@
       "category": "skills"
     },
     "packages/skill-version": {
-      "version": "1.4",
-      "since": "2026-12-02",
+      "version": "1.5",
+      "since": "2026-12-09",
       "type": "node",
       "category": "skills"
     },
@@ -190,6 +202,12 @@
       "type": "node",
       "category": "system",
       "featured": "promoted"
+    },
+    "packages/template-anonymization": {
+      "version": "1.0",
+      "since": "2026-12-09",
+      "type": "node",
+      "category": "sdk"
     },
     "packages/template-io-adapter": {
       "version": "1.2",

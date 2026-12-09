@@ -23,7 +23,11 @@ export { conversionFromJson, CONVERSION_FIELD_KEYS, CONVERSION_TYPES, type Conve
 export { ANON_RULE_INFO, anonymizationFromJson, ANON_RULE_NAMES, type AnonymizationSpec } from './spec/anonymization.js';
 export { loadSpec, loadConversion, loadAnonymization, parseSpec, type LoadedSpec } from './spec/load.js';
 export { MXSPEC_NAME, SpecError, type SpecOptions } from './spec/common.js';
-export { anon, isRule, type AnonRule, type CustomHelpers, type HashOptions, type KeyedOptions, type MaskOptions, type RuleContext, type ShiftOptions } from './anon/rules.js';
+// The checks mxspec documents are read with, for other declarative documents that follow the mxspec principles (strict keys with a did-you-mean, errors with the JSON path).
+export { checkHeader, checkKeys, isObject, needString, optBool, optNumber, optString, SPEC_VERSION, type Obj } from './spec/common.js';
+export { anon, isRule, SCRUB_DEFAULTS, type AnonRule, type CustomHelpers, type HashOptions, type KeyedOptions, type MaskOptions, type RuleContext, type ScrubOptions, type ShiftOptions } from './anon/rules.js';
+export { builtinDetector, mergeSpans, replaceSpans } from './anon/scrub.js';
+export { KnownValues } from './anon/known.js';
 export { anonymization, type AnonPolicy, type AnonymizationOptions, type PolicyPipe, type TablePolicy } from './anon/policy.js';
 export { createKey, importKey, listKeys, readKey, removeKey, fingerprint, keyEnvName, keysDir, type KeyInfo } from './anon/keys.js';
 export { runPipe, type Handles, type PipeSpec, type RunOptions, type RunReport } from './run.js';
@@ -33,3 +37,5 @@ export { IoError } from './errors.js';
 export { parseParams, type ParamDef, type Params } from '@pulpfixer/kit/params';
 export { ioRef, IO_API } from '@pulpfixer/kit/io';
 export type { IoAdapter, IoContext, IoRef, IoSink, IoSource, Row, RowBatches } from '@pulpfixer/kit/io';
+export { checkSpans, DETECTOR_LABELS, registerTextDetectors, textDetector, textDetectors, TEXT_DETECTOR_API } from '@pulpfixer/kit/text-detector';
+export type { DetectorLabel, PreparedDetector, TextDetector, TextSpan } from '@pulpfixer/kit/text-detector';

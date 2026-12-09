@@ -95,3 +95,7 @@ test('orders: cents become an exact amount', () => {
 Here the spec has `"id": { "type": "int" }` and `"total": { "type": "decimal", "from": "cents", "shift": -2 }`.
 
 For a policy, set `PF_ANON_KEY_<NAME>` (the key name in upper case, `-` as `_`) to at least 64 hex characters in the test, so no key file is needed, and check that no input value reaches the output.
+
+## In an anonymization project
+
+To run specs against real databases and buckets, many at once, use an [anonymization project](/plugins/anonymization-project) (`pf new anon <name>`): `anon.project.json` names the connections and the jobs (one spec from one end to another) and groups them into sets whose stages run in parallel processes. `pf <name> check` validates the project and every spec it uses without reading data or a key.

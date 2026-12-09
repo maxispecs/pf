@@ -19,13 +19,13 @@ import { applyTemplate, type CreatedReport } from './template.js';
  *
  *   pf sdk                                   menu: scratch actions, or a new repo of some kind
  *   pf sdk scratch [script|pipes|queries|bundle] [<name>] [pf action new flags]
- *   pf sdk repo <query|pipe|io|plugin|skill|scratch|empty> [<name>] [template flags]
+ *   pf sdk repo <query|pipe|anon|io|plugin|skill|scratch|empty> [<name>] [template flags]
  *   pf sdk list [--json]                     every kind, what it makes and where it lands
  *   pf sdk create <name> --what scratch|pipe|query --where local|repo [--summary <text>] [--driver <db>] [--json]
  *                                            make one without a menu or a question (the desktop app's Create screen)
  *   pf sdk library [--json]                  the scratch actions made here and the packages imported from the registry
  *
- * It scaffolds nothing itself: a scratch action is `pf action new`, a query / pipe / scratch / empty repo is
+ * It scaffolds nothing itself: a scratch action is `pf action new`, a query / pipe / anonymization / scratch / empty repo is
  * `pf new`, an IO adapter / plugin / skill repo is `pf template apply`. Every flag, `--dry-run` and the
  * no-terminal behaviour are those commands'. A new kind is one row of `SDK_KINDS`.
  */
@@ -35,7 +35,7 @@ const USAGE = `Usage:
   pf sdk scratch [script|pipes|queries|bundle] [<name>] [--repo|--global] [--summary <text>] [--dry-run]
                                              a scratch action (pf action new); without a kind it asks
   pf sdk repo <kind> [<name>] [<template flags>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]
-                                             a new repo; kind is one of: query, pipe, io, plugin, skill, scratch, empty
+                                             a new repo; kind is one of: query, pipe, anon, io, plugin, skill, scratch, empty
   pf sdk list [--json]                       every kind, what it makes and where it lands
   pf sdk create <name> --what <scratch|pipe|query> --where <local|repo> [--summary <text>] [--driver <db>] [--dry-run] [--no-git] [--json]
                                              one thing, no questions: locally is a scratch action in ~/.pf/actions,
@@ -70,6 +70,7 @@ export const SDK_KINDS: SdkKind[] = [
   { group: 'scratch', id: 'bundle', label: 'Pipes and queries', hint: 'both in one action', where: ACTION_WHERE, via: 'action', flag: '--bundle' },
   { group: 'repo', id: 'query', label: 'Query package', hint: 'a repo of named database queries (@pulpfixer/query-<name>)', where: '<repos folder>/query-<name>', via: 'new', kind: 'query', skill: 'query-package' },
   { group: 'repo', id: 'pipe', label: 'Pipe package', hint: 'a repo of scripted IO, like db to csv (@pulpfixer/pipe-<name>)', where: '<repos folder>/pipe-<name>', via: 'new', kind: 'pipe', skill: 'pipe-package' },
+  { group: 'repo', id: 'anon', label: 'Anonymization project', hint: 'connections to databases and S3 buckets, mxspec policies and jobs that run in parallel processes (pf <name>)', where: '<repos folder>/<name>', via: 'new', kind: 'anon', skill: 'mxspec' },
   { group: 'repo', id: 'io', label: 'IO adapter', hint: 'a new kind of input and output for pipes (@pulpfixer/io-<name>)', where: '<repos folder>/io-<name>', via: 'template', template: 'io-adapter', skill: 'io-adapter' },
   { group: 'repo', id: 'plugin', label: 'Plugin', hint: 'new pf commands, menu entries and tools (@pf-plugins/<name>)', where: '<repos folder>/plugin-<name>', via: 'template', template: 'plugin', skill: 'plugin' },
   { group: 'repo', id: 'skill', label: 'Skill', hint: 'instructions an agent can run (@pf-skills/<name>)', where: '<repos folder>/skill-<name>', via: 'template', template: 'skill', skill: 'skill' },
@@ -338,7 +339,7 @@ export const sdkCommand: Command = {
   name: 'sdk',
   summary: 'Make scratch actions, plugins, skills, packages and repos from one menu',
   group: 'Tools',
-  usage: 'pf sdk [scratch [script|pipes|queries|bundle] | repo <query|pipe|io|plugin|skill|scratch|empty> | create <name> --what <..> --where <..> | library | list] [<name>] [--dry-run]',
+  usage: 'pf sdk [scratch [script|pipes|queries|bundle] | repo <query|pipe|anon|io|plugin|skill|scratch|empty> | create <name> --what <..> --where <..> | library | list] [<name>] [--dry-run]',
   async run(ctx, args) {
     const [sub, ...rest] = args;
     if (!sub) {

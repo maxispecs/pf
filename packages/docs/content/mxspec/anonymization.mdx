@@ -56,6 +56,7 @@ A rule is its name, or an object `{ "rule": name, ...options }`. A rule that nee
 | `date.shift` | `days` (required), `by`, `as` | moved by up to `days` either way; `by` names a column so one person's dates move together |
 | `number.round` | `step` (required) | rounded to a multiple of `step` |
 | `expr` | `expr` (required) | a [formula](/mxspec/formulas) over `value` and the row |
+| `scrub` | `detector`, `language`, `known`, `labels` | free text: a detector finds the personal data, each finding becomes a keyed fake |
 
 `as` gives a column its own fakes: two columns with the same `as` (or none) map the same value to the same fake.
 
@@ -72,13 +73,25 @@ A rule is its name, or an object `{ "rule": name, ...options }`. A rule that nee
 
 A formula is not keyed: `left(value, 1)` gives the same initial for everybody with that initial, under any key. Use the keyed rules when the result must not be guessable.
 
+## The scrub rule
+
+`"scrub"` alone, or `{ "rule": "scrub", "detector": "stella", "language": ["cs", "en"], "known": true, "labels": { "organization": "keep", "phone": { "rule": "redact", "text": "[tel]" } } }`, is for a column of prose.
+
+- `detector`: the name of a text detector, `builtin` by default. `pf io detectors` lists them; `stella` comes from `pf plugin install io-stella`.
+- `language`: a language code or a non-empty list of them, passed to the detector.
+- `known`: `true` also looks for the names, emails and other values that earlier tables showed (put those tables first).
+- `labels`: what to do with each kind of finding. The keys are `person`, `organization`, `email`, `phone`, `address`, `place`, `date`, `iban`, `account`, `card`, `id`, `ip`, `url`, `other`; each value is a rule written like any other, except one that reads other columns (`expr`, `date.shift` with `by`) or searches text (`scrub`). A label not listed gets its default, and no default keeps the text.
+
+A finding is replaced by the same keyed fake the plain rule would give the same value, so `Ada Lovelace` in a note matches `Ada Lovelace` in a `name` column. The detector only finds; it does not decide the replacement. See [Free text](/plugins/anonymization#free-text) for the defaults and the limits: it is best effort, so a column that must not leak is `"null"`.
+
 ## Fails closed
 
 The policy is checked when it loads (rule names, options, the columns `by` and `expr` read). When it runs:
 
 - a column with no rule stops the pipe: `table users: row 5: column ssn has no anonymization rule (add anon.keep() for a column that is not personal, anon.null() to drop it)`;
 - a rule for a column the data does not have stops it too;
-- the key is read before anything is opened, and a missing key says `pf io key create <name>`.
+- the key is read before anything is opened, and a missing key says `pf io key create <name>`;
+- a `scrub` detector that is not installed stops the pipe before the input is opened, and says `pf plugin install io-<name>`.
 
 ## The same in code
 

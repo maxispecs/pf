@@ -21,6 +21,8 @@ importers:
         specifier: ^7.0.0
         version: 7.0.2
 
+  packages/app-pulpfixer: {}
+
   packages/db-dynamodb:
     dependencies:
       '@pulpfixer/kit':
@@ -124,6 +126,15 @@ importers:
         specifier: ^7.0.0
         version: 7.0.2
 
+  packages/io-stella:
+    dependencies:
+      '@pulpfixer/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@stll/anonymize':
+        specifier: ^4.0.0
+        version: 4.0.0
+
   packages/kit: {}
 
   packages/plugin-aws:
@@ -183,6 +194,12 @@ importers:
         specifier: workspace:*
         version: link:../kit
 
+  packages/plugin-s3:
+    dependencies:
+      '@pulpfixer/kit':
+        specifier: workspace:*
+        version: link:../kit
+
   packages/plugin-system:
     dependencies:
       '@pulpfixer/kit':
@@ -231,6 +248,9 @@ importers:
       '@pulpfixer/plugin-pdf':
         specifier: workspace:*
         version: link:../plugin-pdf
+      '@pulpfixer/plugin-s3':
+        specifier: workspace:*
+        version: link:../plugin-s3
       '@pulpfixer/plugin-system':
         specifier: workspace:*
         version: link:../plugin-system
@@ -249,6 +269,27 @@ importers:
   packages/skill-version: {}
 
   packages/suite: {}
+
+  packages/template-anonymization:
+    devDependencies:
+      '@pulpfixer/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@pulpfixer/plugin-csv':
+        specifier: workspace:*
+        version: link:../plugin-csv
+      '@pulpfixer/plugin-db':
+        specifier: workspace:*
+        version: link:../plugin-db
+      '@pulpfixer/plugin-io':
+        specifier: workspace:*
+        version: link:../plugin-io
+      '@pulpfixer/plugin-json':
+        specifier: workspace:*
+        version: link:../plugin-json
+      '@pulpfixer/plugin-s3':
+        specifier: workspace:*
+        version: link:../plugin-s3
 
   packages/template-io-adapter:
     devDependencies:
@@ -1192,6 +1233,41 @@ packages:
   '@sindresorhus/merge-streams@2.3.0':
     resolution: {integrity: sha512-LtoMMhxAlorcGhmFYI+LhPgbPZCkgP6ra1YL604EeF6U98pLlQ3iWIGMdWSC+vWmPBWBNgmDBAhnAobLROJmwg==}
     engines: {node: '>=18'}
+
+  '@stll/anonymize-darwin-arm64@4.0.0':
+    resolution: {integrity: sha512-pBvkVGqxCqzIkrDTcswZ72FEt3hioVFLcFtzub4mQo2UuexROIR+i/4zi9wTS16fTCrnF46mJAvteKkUBHHkmw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@stll/anonymize-darwin-x64@4.0.0':
+    resolution: {integrity: sha512-j/qO/NISmHMNL5hwhrA8QKKWZTtsp1G7xVtyoI2mgt7U5HM/0hNGWIWvekqLhSXZn1pyuAkRJmEcD66ncK365w==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@stll/anonymize-data@0.0.10':
+    resolution: {integrity: sha512-Z6wxTw0dxpSV3htzWu2ROpy5mqdCBVMyyqVm07myA37w+KTk3AVfGaBlfwDDxj0DpSDyqukFxbc5psgroxZm+Q==}
+
+  '@stll/anonymize-linux-arm64-gnu@4.0.0':
+    resolution: {integrity: sha512-EOwvRTa2Bu/NQFYooe2C4yezgkMgM2+6X6rdpv3LpDTkRVw2aIeNz7MwrGs/Zc1umm+HuEjvfydMZkrIkycl+A==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@stll/anonymize-linux-x64-gnu@4.0.0':
+    resolution: {integrity: sha512-byjI9cjJBZsMFQjQr/MNvoHb1oDyEhTIEFQXw+ASI0wLR8bK139gfyI0DXdY/CNFAY8GbNZrMaVsCzZQjClIGg==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@stll/anonymize-win32-x64-msvc@4.0.0':
+    resolution: {integrity: sha512-3KHUGhpVvhjV6q0wiynthaMeUCM3H+E7eJGqlqPpnVTq2fv6dlfayB/wU+92SsqrD6XFqb2oXfjgbSR5MWMNBA==}
+    cpu: [x64]
+    os: [win32]
+
+  '@stll/anonymize@4.0.0':
+    resolution: {integrity: sha512-jjyxMbm89X9rqnJ7DEwSop79d6ku9xL1hT8k7D8OvjDZDy9C0AdPcnZZESBP8X6evkxh5S37aAK5/LcJ8iWsOQ==}
+    engines: {bun: '>=1.4.1', node: '>=20'}
+    hasBin: true
 
   '@swc/helpers@0.5.23':
     resolution: {integrity: sha512-5lSsMOTXURePglDfvuAQUqkGek9Hg2kksOYay2m0+XR++b2NWYL/4sWyuvVBIs8oKnJaxkdi9whaL/sqN13afw==}
@@ -4372,6 +4448,33 @@ snapshots:
   '@shikijs/vscode-textmate@10.1.0': {}
 
   '@sindresorhus/merge-streams@2.3.0': {}
+
+  '@stll/anonymize-darwin-arm64@4.0.0':
+    optional: true
+
+  '@stll/anonymize-darwin-x64@4.0.0':
+    optional: true
+
+  '@stll/anonymize-data@0.0.10': {}
+
+  '@stll/anonymize-linux-arm64-gnu@4.0.0':
+    optional: true
+
+  '@stll/anonymize-linux-x64-gnu@4.0.0':
+    optional: true
+
+  '@stll/anonymize-win32-x64-msvc@4.0.0':
+    optional: true
+
+  '@stll/anonymize@4.0.0':
+    dependencies:
+      '@stll/anonymize-data': 0.0.10
+    optionalDependencies:
+      '@stll/anonymize-darwin-arm64': 4.0.0
+      '@stll/anonymize-darwin-x64': 4.0.0
+      '@stll/anonymize-linux-arm64-gnu': 4.0.0
+      '@stll/anonymize-linux-x64-gnu': 4.0.0
+      '@stll/anonymize-win32-x64-msvc': 4.0.0
 
   '@swc/helpers@0.5.23':
     dependencies:
