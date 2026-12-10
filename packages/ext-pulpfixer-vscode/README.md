@@ -132,7 +132,8 @@ A wide logo gets small in the square box. On the **Logo** tab of the Repo Settin
   last 3 Cursor agent chats for this repo: each one's agent tab title and how long ago it was active ("running" while it works). Chats are found in
   `~/.cursor/projects/<repo>/agent-transcripts` and titles are read (read-only) from Cursor's global state database
   with the system `sqlite3` command; if that is unavailable the chat's first request is shown instead. Local
-  windows only, turn off with `bgTone.showLastAgent`),
+  windows only, turn off with `bgTone.showLastAgent`). Click a chat (or press Enter on it) to open it in the agent
+  pane, through Cursor's `composer.openComposer` command (Cursor only; only a chat the card lists can be opened),
 - the same card in the **Source Control** view (`scmCard`), so the repo and its action buttons stay in view while you commit;
   there the list shows the last 3 commits (message and how long ago, from `git log`) instead of agent chats, turn off with
   `bgTone.showLastCommits`,

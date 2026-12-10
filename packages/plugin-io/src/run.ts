@@ -1,5 +1,6 @@
 import type { Context } from '@pulpfixer/kit/context';
 import { ioAdapter, ioAdapters, type AnyIoAdapter, type IoContext, type IoRef, type IoSink, type IoSource, type Row } from '@pulpfixer/kit/io';
+import { throwIfCancelled, type RunEvent, type RunMonitor } from '@pulpfixer/kit/run-monitor';
 import { err } from '@pulpfixer/kit/ui/palette';
 import { confirm } from '@pulpfixer/kit/ui/prompt';
 import { IoError } from './errors.js';
@@ -29,8 +30,14 @@ export interface RunOptions {
   /** Skip the confirmation before writing. */
   yes?: boolean;
   batchSize?: number;
-  /** Where progress goes (default: stderr). */
+  /** Where progress goes (default: stderr, or the monitor's log). */
   say?: (line: string) => void;
+  /**
+   * Whoever watches the run: it is told the phases, the row counts and every line, may pause it between
+   * batches and cancel it (the run then fails with `RunCancelled` and the outputs roll back), and asks the
+   * confirmation. Without one the run prints lines to stderr and asks on the terminal, as it always did.
+   */
+  monitor?: RunMonitor;
 }
 
 export interface RunReport {
@@ -67,15 +74,37 @@ function describe(a: AnyIoAdapter, ref: IoRef, role: string, name: string): stri
   }
 }
 
-function countedSource(source: IoSource, counter: { n: number }): IoSource {
+/** What the counters tell the watcher: rows so far, and what the source knows about how many there will be. */
+interface Tally {
+  n: number;
+  total: number | null;
+}
+
+function countedSource(source: IoSource, tally: Tally, name: string, monitor: RunMonitor | undefined): IoSource {
+  const report = (): void => {
+    const p = source.progress?.() ?? null;
+    monitor?.emit({
+      type: 'counter',
+      name,
+      role: 'input',
+      rows: tally.n,
+      total: tally.total,
+      ...(p ? { bytes: p.bytes, bytesTotal: p.bytesTotal } : {}),
+    });
+  };
   return {
     batches() {
       const batches = source.batches();
       return (async function* () {
         for await (const batch of batches) {
-          counter.n += batch.length;
+          // Pause waits here, between batches; cancel stops here and the run fails the usual way.
+          await monitor?.gate();
+          throwIfCancelled(monitor);
+          tally.n += batch.length;
+          report();
           yield batch;
         }
+        report();
       })();
     },
     // pf closes sources when the pipe is over
@@ -83,11 +112,13 @@ function countedSource(source: IoSource, counter: { n: number }): IoSource {
   };
 }
 
-function countedSink(sink: IoSink, counter: { n: number }): IoSink {
+function countedSink(sink: IoSink, tally: Tally, name: string, monitor: RunMonitor | undefined): IoSink {
   return {
     async write(batch: Row[]) {
+      throwIfCancelled(monitor);
       await sink.write(batch);
-      counter.n += batch.length;
+      tally.n += batch.length;
+      monitor?.emit({ type: 'counter', name, role: 'output', rows: tally.n });
     },
     // pf closes sinks when the pipe is over, saying whether it worked
     close: async () => undefined,
@@ -117,11 +148,14 @@ export async function runPipe(spec: PipeSpec, opts: RunOptions): Promise<RunRepo
 }
 
 async function runPrepared(spec: PipeSpec, opts: RunOptions): Promise<RunReport> {
-  const say = opts.say ?? stderrSay;
+  const monitor = opts.monitor;
+  const say = opts.say ?? (monitor ? (line: string) => monitor.log(line) : stderrSay);
   const dryRun = opts.dryRun === true;
   const c = err();
   const report: RunReport = { read: {}, written: {}, ran: false };
+  const phase = (p: Extract<RunEvent, { type: 'phase' }>): void => monitor?.emit(p);
 
+  phase({ type: 'phase', phase: 'checking' });
   const inputs = Object.entries(spec.inputs).map(([name, ref]) => {
     const adapter = adapterFor(ref, 'input', name);
     if (!adapter.source) throw new IoError(`the "${adapter.id}" adapter cannot be read from (input "${name}")`);
@@ -135,18 +169,31 @@ async function runPrepared(spec: PipeSpec, opts: RunOptions): Promise<RunReport>
 
   for (const i of inputs) say(`${c.dim('reads')} ${i.name}: ${i.line}`);
   for (const o of outputs) say(`${c.dim(dryRun ? 'would write' : 'writes')} ${o.name}: ${o.line}`);
+  for (const i of inputs) monitor?.emit({ type: 'counter', name: i.name, role: 'input', rows: 0 });
+  for (const o of outputs) monitor?.emit({ type: 'counter', name: o.name, role: 'output', rows: 0 });
 
   const asks = outputs.filter((o) => !o.adapter.harmless);
   if (asks.length && !dryRun && !opts.yes) {
     const where = asks.map((o) => o.line).join(', ');
-    if (!(await confirm(`"${spec.label}" writes to ${where}. Run it?`, false, { flag: '--yes' }))) {
+    phase({ type: 'phase', phase: 'confirming' });
+    const question = `"${spec.label}" writes to ${where}. Run it?`;
+    const yes = monitor ? await monitor.ask(question, { flag: '--yes' }) : await confirm(question, false, { flag: '--yes' });
+    if (!yes) {
       say(c.dim('nothing was run'));
+      phase({ type: 'phase', phase: 'cancelled', detail: 'nothing was run' });
       return report;
     }
   }
   report.ran = true;
 
-  const io: IoContext = { ctx: opts.ctx, dryRun, log: (line) => say(c.dim(line)), batchSize: opts.batchSize ?? DEFAULT_BATCH_SIZE };
+  const io: IoContext = {
+    ctx: opts.ctx,
+    dryRun,
+    log: (line) => say(c.dim(line)),
+    batchSize: opts.batchSize ?? DEFAULT_BATCH_SIZE,
+    ...(monitor ? { signal: monitor.signal } : {}),
+    ...(monitor?.stdout ? { stdout: (text: string) => monitor.stdout!(text) } : {}),
+  };
   const openSources: { name: string; source: IoSource }[] = [];
   const openSinks: { name: string; sink: IoSink }[] = [];
   let failure: unknown;
@@ -159,14 +206,26 @@ async function runPrepared(spec: PipeSpec, opts: RunOptions): Promise<RunReport>
   };
 
   try {
+    phase({ type: 'phase', phase: 'opening' });
+    throwIfCancelled(monitor);
     for (const i of inputs) openSources.push({ name: i.name, source: await i.adapter.source!(i.ref.config, io) });
     for (const o of outputs) openSinks.push({ name: o.name, sink: await o.adapter.sink!(o.ref.config, io) });
-    const readCounters = Object.fromEntries(openSources.map((s) => [s.name, { n: 0 }]));
-    const writeCounters = Object.fromEntries(openSinks.map((s) => [s.name, { n: 0 }]));
+    const readCounters: Record<string, Tally> = Object.fromEntries(openSources.map((s) => [s.name, { n: 0, total: null }]));
+    const writeCounters: Record<string, Tally> = Object.fromEntries(openSinks.map((s) => [s.name, { n: 0, total: null }]));
+    // How many rows to expect, when a source can say cheaply. A failing guess is no reason to stop.
+    for (const s of openSources) {
+      try {
+        readCounters[s.name]!.total = (await s.source.total?.()) ?? null;
+      } catch {
+        readCounters[s.name]!.total = null;
+      }
+      monitor?.emit({ type: 'counter', name: s.name, role: 'input', rows: 0, total: readCounters[s.name]!.total });
+    }
     const handles: Handles = {
-      inputs: Object.fromEntries(openSources.map((s) => [s.name, countedSource(s.source, readCounters[s.name]!)])),
-      outputs: Object.fromEntries(openSinks.map((s) => [s.name, countedSink(s.sink, writeCounters[s.name]!)])),
+      inputs: Object.fromEntries(openSources.map((s) => [s.name, countedSource(s.source, readCounters[s.name]!, s.name, monitor)])),
+      outputs: Object.fromEntries(openSinks.map((s) => [s.name, countedSink(s.sink, writeCounters[s.name]!, s.name, monitor)])),
     };
+    phase({ type: 'phase', phase: 'running' });
     try {
       await spec.body(handles, io);
     } finally {
@@ -178,6 +237,7 @@ async function runPrepared(spec: PipeSpec, opts: RunOptions): Promise<RunReport>
   }
 
   // Outputs first: if one cannot be committed, the ones after it are told to discard.
+  phase({ type: 'phase', phase: 'committing' });
   for (const { name, sink } of openSinks) {
     try {
       await sink.close(!failed);

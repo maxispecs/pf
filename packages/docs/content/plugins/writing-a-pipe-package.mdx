@@ -51,7 +51,11 @@ pf orders                                   # lists the pipes and their flags
 pf orders export --month 2026-10 --out orders.csv --dry-run   # reads, shows what it would write
 pf orders export --month 2026-10 --out orders.csv             # asks, then writes
 pf orders export --month 2026-10 --out orders.csv --yes       # no question (needed without a terminal)
+pf orders export --month 2026-10 --out orders.csv --plain     # no progress screen
+pf orders list --json                                         # the pipes, their params and whether they write (what the browser reads)
 ```
+
+On a terminal a run shows the [progress screen](/plugins/io#the-progress-screen): a bar per input and output, the log, Pause / Cancel (cancel rolls the outputs back) and Run again. Your pipe needs nothing for it: `definePipes` does it. `pf io` in the checkout is the [browser](/plugins/io#the-browser), which lists this package's pipes first, with toggles for the flags above.
 
 ## Running pf in the package repo
 

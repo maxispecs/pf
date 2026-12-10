@@ -27,12 +27,28 @@ export interface IoContext {
   log(line: string): void;
   /** How many rows a source puts in a batch, and a sink is happy to write at once. */
   batchSize: number;
+  /** Aborted when whoever watches the run cancels it (a long call may pass it on). pf stops the run at the next batch either way. */
+  signal?: AbortSignal;
+  /** Where a sink that prints rows (the `stdout` adapter) writes them. Default is standard output; the run view holds them until it closes. */
+  stdout?(text: string): void;
+}
+
+/** How far a source has read, for the progress bar. */
+export interface IoProgress {
+  /** Bytes read so far. */
+  bytes: number;
+  /** Bytes there are to read. */
+  bytesTotal: number;
 }
 
 export interface IoSource {
   /** The rows, once. A source that cannot be read twice may throw on the second call. */
   batches(): RowBatches;
   close(): Promise<void>;
+  /** Optional: how many rows there will be, when that is cheap to know. Null or absent: unknown. */
+  total?(): Promise<number | null>;
+  /** Optional: how far the read has got, in bytes (a file source). Null or absent: unknown. */
+  progress?(): IoProgress | null;
 }
 
 export interface IoSink {

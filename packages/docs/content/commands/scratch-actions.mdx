@@ -36,7 +36,7 @@ A folder with an `action.json` and a starter file is written. Nothing is overwri
 { "schema": 1, "summary": "Back up my notes", "run": "./run.sh", "shortcuts": ["bk"] }
 ```
 
-`run` is a command line that runs **in the action's folder**. Arguments after the name come through (`pf backup now` runs `./run.sh now`). `--dry-run` / `-n` are pf's: the command is printed and not run. The script's environment has `PF_ACTION`, `PF_ACTION_DIR`, `PF_CWD` (where you ran pf) and `PF_REPO_ROOT` (when in a repo).
+`run` is a command line that runs **in the action's folder**. Arguments after the name come through (`pf backup now` runs `./run.sh now`). `--dry-run` / `-n` are pf's: the command is printed and not run. On a terminal the script runs in the [progress screen](/plugins/io#the-progress-screen) as a log view (its output goes to the log, its standard input is closed, Cancel stops it and its children); `--plain` / `--no-ui`, or `"interactive": true` in the manifest, keep the plain terminal for a script that reads the keyboard. The script's environment has `PF_ACTION`, `PF_ACTION_DIR`, `PF_CWD` (where you ran pf) and `PF_REPO_ROOT` (when in a repo).
 
 ### A bundle of pipes and queries
 
@@ -78,7 +78,7 @@ pf action shortcut <name> bk b     # short names that run it (--remove takes the
 pf action rm <name> [--yes] [--dry-run]
 ```
 
-A folder pf cannot read (bad JSON, an unknown key, a bad name) is reported by `pf action` and skipped; the others still work. The manifest is strict: unknown keys are errors. Fields: `summary` (required), exactly one of `run` or `package`, and optionally `shortcuts`, `icon` (a codicon), `featured`, `when` (`changes`, `unpushed`, `pfBehind`), `group`, `contains`.
+A folder pf cannot read (bad JSON, an unknown key, a bad name) is reported by `pf action` and skipped; the others still work. The manifest is strict: unknown keys are errors. Fields: `summary` (required), exactly one of `run` or `package`, and optionally `shortcuts`, `icon` (a codicon), `featured`, `when` (`changes`, `unpushed`, `pfBehind`), `group`, `contains`, and `interactive` (a boolean, only with `run`: the script reads the keyboard, so pf does not capture its output).
 
 ## Your own shortcuts
 
@@ -106,3 +106,5 @@ pf shortcut remove vv
 ## An unknown command
 
 `pf dve` (a typo, or something you wish existed) prints the usual error, and Travolta first. Then, in a terminal, pf asks whether to make `pf dve` something: a **shortcut** for a command you name, a **scratch action**, or no (the default). Say no and the exit code stays 2; make one and it is 0. Without a terminal pf prints the two commands instead (`pf shortcut add dve <command>`, `pf action new dve`) and creates nothing.
+
+The [`pf io` browser](/plugins/io#the-browser) lists every scratch action with its run options, and runs it from there.

@@ -122,12 +122,14 @@ async function openSource(config: unknown, io: IoContext): Promise<IoSource> {
   const c = checkCommon(config, 'source') as JsonSourceConfig;
   const stdin = c.path === STDIO;
   const file = path.resolve(c.path);
+  let size = 0;
   if (!stdin) {
     const st = await statOrNull(file).catch((e: unknown) => {
       throw new JsonError(`cannot read ${c.path}: ${message(e)}`);
     });
     if (!st) throw new JsonError(`the JSON file ${c.path} does not exist`);
     if (!st.isFile()) throw new JsonError(`${c.path} is not a file`);
+    size = st.size;
   }
 
   // The format: given, or from the name, or from what the file starts with.
@@ -241,6 +243,8 @@ async function openSource(config: unknown, io: IoContext): Promise<IoSource> {
       used = true;
       return format === 'array' ? arrayBatches() : linesBatches();
     },
+    // How far the file has been read, for the run view's progress bar.
+    progress: () => (stdin || !held.stream || size <= 0 ? null : { bytes: Math.min(size, (held.stream as fs.ReadStream).bytesRead ?? 0), bytesTotal: size }),
     close: async () => {
       if (held.stream && !stdin) held.stream.destroy();
     },
@@ -330,13 +334,13 @@ async function openSink(config: unknown, io: IoContext): Promise<IoSink> {
         if (batch.length === 0) return;
         const text = encoder.encode(batch);
         rows += batch.length;
-        if (!io.dryRun) process.stdout.write(text);
+        if (!io.dryRun) (io.stdout ?? ((t: string) => void process.stdout.write(t)))(text);
       },
       async close(ok) {
         if (io.dryRun) return io.log(`would print ${rows} rows as JSON`);
         if (ok) {
           const rest = encoder.finish();
-          if (rest) process.stdout.write(rest);
+          if (rest) (io.stdout ?? ((t: string) => void process.stdout.write(t)))(rest);
         }
       },
     };

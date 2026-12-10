@@ -60,6 +60,10 @@ export const sink = (config: Config): IoRef<Config> => ioRef('acme-api', config)
 | `source(config, io)` | opens a read. `batches()` yields arrays of rows (plain objects) of at most `io.batchSize`; never read everything at once when the backend can page |
 | `sink(config, io)` | opens a write. `write(batch)` arrives in order; `close(ok)` ends it: `true` commit, `false` roll back or delete the temporary file |
 | `io.dryRun` | when true a sink changes nothing and says what it would do with `io.log(line)`. Reads are fine |
+| `source.total()` | optional: how many rows there will be, when that is cheap to know (a percentage and ETA in the [progress screen](/plugins/io#the-progress-screen)). Absent or null: unknown |
+| `source.progress()` | optional: `{ bytes, bytesTotal }` read so far (a file source); the `csv` and `json` adapters give it |
+| `io.signal` | aborted when the run is cancelled from the progress screen; a long call may pass it on. pf also stops at the next batch, and calls `close(false)` on every sink |
+| `io.stdout(text)` | where a sink that prints rows writes them (default standard output); the progress screen holds the text until it closes, so never write to `process.stdout` directly |
 | `io.ctx` | the pf context (the repo, the working directory) |
 | `harmless` | `true` only when writing changes nothing outside this process (memory, the terminal): pf then does not ask before a pipe writes to it. Leave it off otherwise |
 

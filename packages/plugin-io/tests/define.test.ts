@@ -194,3 +194,47 @@ test('a missing required flag is asked for in a terminal and refused without one
   assert.equal(missing.code, 2);
   assert.match(missing.stderr, /--env is required/);
 });
+
+test('list --json describes every pipe: flags, ends and whether it writes', async () => {
+  freshAdapters();
+  const { run } = pkg({
+    copy: {
+      summary: 'Copy rows',
+      params: { limit: { type: 'number', help: 'at most', default: 5 }, tag: { required: true, choices: ['a', 'b'] } },
+      inputs: { src: memorySource([]) },
+      outputs: { report: memorySink([]) },
+    },
+    computed: { summary: 'Ends depend on params', outputs: () => ({ out: memorySink([]) }) },
+    nothing: { summary: 'No outputs' },
+  });
+  const r = await run('list', '--json');
+  assert.equal(r.code, 0);
+  const doc = JSON.parse(r.stdout);
+  assert.equal(doc.schema, 1);
+  assert.equal(doc.name, 'etl');
+  assert.equal(doc.kind, 'pipes');
+  const byName = Object.fromEntries(doc.pipes.map((p: { name: string }) => [p.name, p]));
+  assert.deepEqual(byName.copy.params.map((p: { name: string; flag: string; required: boolean; type: string }) => [p.name, p.flag, p.required, p.type]), [
+    ['limit', '--limit', false, 'number'],
+    ['tag', '--tag', true, 'string'],
+  ]);
+  assert.deepEqual(byName.copy.params[1].choices, ['a', 'b']);
+  assert.equal(byName.copy.params[0].default, 5);
+  assert.equal(byName.copy.writes, false, 'memory is harmless');
+  assert.deepEqual(byName.copy.inputs, ['src']);
+  assert.deepEqual(byName.copy.outputs, ['report']);
+  assert.equal(byName.computed.writes, null);
+  assert.equal(byName.nothing.writes, false);
+  assert.match(byName.copy.usage, /^pf etl copy /);
+  // the same through the shorter spellings
+  assert.equal(JSON.parse((await run('--json')).stdout).pipes.length, 3);
+});
+
+test('--plain and --no-ui are accepted and are not parameters', async () => {
+  freshAdapters();
+  const out: Row[] = [];
+  const { run } = pkg({ copy: { summary: 'c', inputs: { src: memorySource(rows(2)) }, outputs: { dest: memorySink(out) } } });
+  const r = await run('copy', '--plain', '--no-ui', '--yes');
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(out.length, 2);
+});

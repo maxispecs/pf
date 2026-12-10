@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { LogoService, droppedLogoPath } from './logoService.ts';
 import * as path from 'node:path';
-import { AgentRun, readChatTitles, readRecentAgentRuns } from './agentRuns.ts';
+import { AgentRun, isChatId, readChatTitles, readRecentAgentRuns } from './agentRuns.ts';
 import type { ActionsService } from './actionsService.ts';
 import { CardActions, CardAgent, CardCache, CardCommit, CardSnapshot, composeSnapshot, escapeAttribute, NO_ACTIONS } from './cardCache.ts';
 import { primaryFolder, readConfig, repoName, updateBgTone } from './settings.ts';
@@ -263,6 +263,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 	private generation = 0;
 	private soonTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly titleCache = new Map<string, { title: string; at: number }>();
+	private shownChatIds = new Set<string>();
 
 	constructor(
 		private readonly context: vscode.ExtensionContext,
@@ -322,6 +323,9 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 			} else if (m?.type === 'run' && typeof m.id === 'string') {
 				// Only an id comes from the page; what runs is looked up in pf's own list.
 				this.actions.runAction(m.id);
+			} else if (m?.type === 'openChat') {
+				// Only a chat id comes from the page, and only one of the chats this card lists is opened.
+				void this.openChat(m.id);
 			} else if (m?.type === 'commit') {
 				// No payload is trusted: the count, the message prompt and the git calls are all the extension's own.
 				void commitAll().then(changed => changed && this.refresh());
@@ -365,6 +369,18 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 		void this.render();
 	}
 
+	/** Opens a chat of the card in Cursor's agent pane (`composer.openComposer`, the command Cursor's own notifications use). */
+	private async openChat(id: unknown): Promise<void> {
+		if (!isChatId(id) || !this.shownChatIds.has(id)) {
+			return;
+		}
+		try {
+			await vscode.commands.executeCommand('composer.openComposer', id);
+		} catch {
+			void vscode.window.showWarningMessage('pulpfixer: could not open this chat in the agent pane (it needs Cursor).');
+		}
+	}
+
 	/** A burst of saves or file changes becomes one refresh. */
 	private refreshSoon(): void {
 		clearTimeout(this.soonTimer);
@@ -397,7 +413,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 			return; // a newer refresh superseded this one, or the view went away
 		}
 		const changes = uncommitted ? uncommitted.files : null;
-		const snapshot = this.snapshot(runs?.map(({ title, status, updatedAt }) => ({ title, status, updatedAt })), commits, changes, uncommitted?.lines ?? null, versions, { changes, unpushed });
+		const snapshot = this.snapshot(runs?.map(({ id, title, status, updatedAt }) => ({ id, title, status, updatedAt })), commits, changes, uncommitted?.lines ?? null, versions, { changes, unpushed });
 		if (this.logos.loaded && this.actions.status.type !== 'loading') {
 			this.cache.set(snapshot);
 		}
@@ -437,6 +453,8 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 
 	/** The snapshot as this card draws it: the list of the other kind is dropped. */
 	private shown(snapshot: CardSnapshot): CardSnapshot {
+		// What a click may open: only a chat this card is drawing right now.
+		this.shownChatIds = new Set(this.list === 'chats' ? snapshot.agents.map(a => a.id).filter(isChatId) : []);
 		return this.list === 'chats'
 			? { ...snapshot, commits: [], versions: NO_VERSIONS }
 			: { ...snapshot, agents: [], versions: this.showsVersions() ? snapshot.versions : NO_VERSIONS };

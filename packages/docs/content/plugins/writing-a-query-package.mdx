@@ -80,8 +80,10 @@ Rows print as a table, or as `--json` / `--csv` for a pipe. Money columns arrive
 
 A query that changes data must say `writes: true`. Without it, `db.exec`, `db.insert`, `db.update` and `db.deleteFrom` throw, so a read-only query cannot change anything by accident (the check follows the method, not the SQL text). A writing query:
 
-- asks for confirmation before it runs (`--yes` skips it; without a terminal it needs `--yes`);
+- asks for confirmation before it runs (`--yes` skips it; without a terminal it needs `--yes`; on a terminal the question is asked inside the [progress screen](/plugins/io#the-progress-screen), and the result is printed when you leave it. `--plain` turns the screen off; Cancel closes the connection, so the server drops the statement and rolls back);
 - under `--dry-run` runs its reads but only prints its writes (`would run ...`), so you see the statements first.
+
+`pf <package> list --json` lists the queries with their params and `writes`; `pf io` in the checkout is the [browser](/plugins/io#the-browser) that runs them.
 
 ## Publishing with clearance
 

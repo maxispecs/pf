@@ -33,9 +33,10 @@ export { createKey, importKey, listKeys, readKey, removeKey, fingerprint, keyEnv
 export { runPipe, type Handles, type PipeSpec, type RunOptions, type RunReport } from './run.js';
 export { memoryAdapter, memorySource, memorySink, type MemoryConfig } from './adapters/memory.js';
 export { stdoutAdapter, stdoutSink, STDOUT_FORMATS, type StdoutConfig, type StdoutFormat } from './adapters/stdout.js';
-export { IoError } from './errors.js';
+export { IoError, RunCancelled } from './errors.js';
 export { parseParams, type ParamDef, type Params } from '@pulpfixer/kit/params';
 export { ioRef, IO_API } from '@pulpfixer/kit/io';
-export type { IoAdapter, IoContext, IoRef, IoSink, IoSource, Row, RowBatches } from '@pulpfixer/kit/io';
+export type { IoAdapter, IoContext, IoProgress, IoRef, IoSink, IoSource, Row, RowBatches } from '@pulpfixer/kit/io';
+export type { RunEvent, RunMonitor, RunPhase } from '@pulpfixer/kit/run-monitor';
 export { checkSpans, DETECTOR_LABELS, registerTextDetectors, textDetector, textDetectors, TEXT_DETECTOR_API } from '@pulpfixer/kit/text-detector';
 export type { DetectorLabel, PreparedDetector, TextDetector, TextSpan } from '@pulpfixer/kit/text-detector';

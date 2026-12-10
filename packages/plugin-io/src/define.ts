@@ -1,5 +1,7 @@
 import type { Context } from '@pulpfixer/kit/context';
-import type { IoRef, IoSink, IoSource, Row } from '@pulpfixer/kit/io';
+import { ioAdapter, type IoRef, type IoSink, type IoSource, type Row } from '@pulpfixer/kit/io';
+import { catalogDocument, catalogParams, type CatalogItem } from '@pulpfixer/kit/run-catalog';
+import { runSession, sessionExit } from '@pulpfixer/kit/run-monitor';
 import { flagName, type ParamDef, type Params } from '@pulpfixer/kit/params';
 import { parseParamsInteractive } from '@pulpfixer/kit/params-prompt';
 import type { Plugin } from '@pulpfixer/kit/plugin';
@@ -118,10 +120,38 @@ export function pipeSpec(pkg: string, name: string, def: PipeDef, params: Params
   };
 }
 
-function listPipes(pkg: PipePackage): number {
+/** The ends a pipe declares, when they do not depend on its parameters. */
+function staticRefs(def: PipeDef['inputs']): Record<string, IoRef> | null {
+  return def && typeof def === 'object' ? def : null;
+}
+
+/** `pf <pkg> list --json`: what the `pf io` browser reads (see `kit/src/run-catalog.ts`). */
+export function pipeCatalog(pkg: PipePackage): ReturnType<typeof catalogDocument> {
+  const items: CatalogItem[] = Object.entries(pkg.pipes).map(([name, def]) => {
+    const ins = staticRefs(def.inputs);
+    const outs = staticRefs(def.outputs);
+    return {
+      name,
+      summary: def.summary,
+      usage: pipeUsage(pkg.name, name, def),
+      params: catalogParams(def.params),
+      // A pipe writes when one of its outputs is not harmless (the terminal, memory). Unknown while the outputs depend on the parameters.
+      writes: outs ? Object.values(outs).some((r) => !ioAdapter(r.adapter)?.harmless) : def.outputs === undefined ? false : null,
+      inputs: ins ? Object.keys(ins) : null,
+      outputs: outs ? Object.keys(outs) : null,
+    };
+  });
+  return catalogDocument('pipes', pkg.name, pkg.summary, items);
+}
+
+function listPipes(pkg: PipePackage, json = false): number {
+  if (json) {
+    process.stdout.write(JSON.stringify(pipeCatalog(pkg), null, 2) + '\n');
+    return 0;
+  }
   const rows = Object.entries(pkg.pipes).map(([name, def]) => ({ usage: pipeUsage(pkg.name, name, def), summary: def.summary }));
   process.stdout.write(`${pkg.summary}\n${usageTable(rows, err())}\n`);
-  say(err().dim('Asks before it writes (--yes skips it). --dry-run shows what each output would do. --batch-size <n> sets the rows per batch.'));
+  say(err().dim('Asks before it writes (--yes skips it). --dry-run shows what each output would do. --batch-size <n> sets the rows per batch. --plain turns off the progress screen.'));
   return 0;
 }
 
@@ -156,11 +186,11 @@ export function definePipes(pkg: PipePackage): Plugin {
     name: pkg.name,
     summary: pkg.summary,
     group: pkg.group ?? 'Tools',
-    usage: `pf ${pkg.name} [pipe] [--param value ...] [--dry-run] [--yes] [--batch-size <n>]`,
+    usage: `pf ${pkg.name} [pipe] [--param value ...] [--dry-run] [--yes] [--batch-size <n>] [--plain]`,
     async run(ctx, args) {
       const rest = [...args];
       const name = rest[0];
-      if (!name || name === 'list' || name === 'help') return listPipes(pkg);
+      if (!name || name === 'list' || name === 'help' || name === '--json') return listPipes(pkg, rest.includes('--json'));
       const def = Object.hasOwn(pkg.pipes, name) ? pkg.pipes[name] : undefined;
       if (!def) return usageError(`no pipe "${name}" in ${pkg.name}. Have: ${Object.keys(pkg.pipes).join(', ')}`);
       rest.shift();
@@ -168,6 +198,7 @@ export function definePipes(pkg: PipePackage): Plugin {
       const usage = pipeUsage(pkg.name, name, def);
       const yes = takeFlag(rest, '--yes', '-y');
       const dryRun = takeFlag(rest, '--dry-run', '-n');
+      const plain = takeFlag(rest, '--plain', '--no-ui');
       const sizeRaw = takeOption(rest, '--batch-size');
       const batchSize = sizeRaw === undefined ? DEFAULT_BATCH_SIZE : Number(sizeRaw);
       if (!Number.isInteger(batchSize) || batchSize < 1) return usageError(`--batch-size must be a whole number of at least 1 (got "${String(sizeRaw)}")`, usage);
@@ -175,15 +206,28 @@ export function definePipes(pkg: PipePackage): Plugin {
       if ('error' in parsed) return usageError(parsed.error, usage);
       if (rest.length) return usageError(`unexpected ${rest.join(' ')}`, usage);
 
-      try {
-        const report = await runPipe(pipeSpec(pkg.name, name, def, parsed.values, batchSize), { ctx, dryRun, yes, batchSize });
-        return report.ran ? 0 : 1;
-      } catch (e) {
-        // IoError and the errors of adapters (a missing connection says which command adds it) carry a hint.
+      const hintOf = (e: unknown): string | undefined => {
         const hint = (e as { hint?: unknown } | null)?.hint;
-        if (e instanceof IoError || (e instanceof Error && typeof hint === 'string')) return fail(e.message, typeof hint === 'string' ? hint : undefined);
-        return fail(`${pkg.name} ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
+        return typeof hint === 'string' ? hint : undefined;
+      };
+      // On a terminal the run shows its progress, log and buttons (pause, cancel, run again); otherwise it prints lines.
+      const session = await runSession({
+        title: `${pkg.name} ${name}`,
+        dryRun,
+        plain,
+        start: ({ monitor, dryRun: dry }) => runPipe(pipeSpec(pkg.name, name, def, parsed.values, batchSize), { ctx, dryRun: dry, yes, batchSize, monitor }),
+        describeError: (e) => (e instanceof Error ? e.message : String(e)),
+      });
+      if (session.ok) return session.value?.ran ? 0 : 1;
+      if (session.cancelled) {
+        say(err().dim(`${pkg.name} ${name} was cancelled`));
+        return sessionExit(session);
       }
+      const e = session.error;
+      // IoError and the errors of adapters (a missing connection says which command adds it) carry a hint.
+      const hint = hintOf(e);
+      if (e instanceof IoError || (e instanceof Error && hint !== undefined)) return fail((e as Error).message, hint);
+      return fail(`${pkg.name} ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
     },
   };
   const own = (ctx: Context): Entry[] => {

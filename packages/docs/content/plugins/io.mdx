@@ -20,7 +20,9 @@ The built-in `io` plugin (`@pulpfixer/plugin-io`) is the base of pf's data plumb
 | `<name>` | `@pulpfixer/io-<name>` | whatever the add-on brings, see [Writing an IO adapter](/plugins/writing-an-io-adapter) | | |
 
 ```bash
-pf io                  # the adapters, what each can do and where it came from
+pf io                  # in a terminal: the browser (below); anywhere else: the adapters
+pf io browse           # the browser, or its list as text; --json for scripts
+pf io adapters         # the adapters, what each can do and where it came from
 pf io adapters --json  # the same, for scripts
 pf io detectors        # the text detectors the scrub anonymization rule can use
 pf io check orders.mxspec.json  # validate an mxspec conversion or anonymization policy
@@ -53,8 +55,29 @@ Every pipe takes the same flags next to its own params:
 | `--dry-run` | read the inputs, write nothing: each output says what it would do (`would insert 4210 rows into archive`) |
 | `--yes` | do not ask before writing (needed without a terminal) |
 | `--batch-size <n>` | rows per batch |
+| `--plain` (`--no-ui`) | no progress screen: the plain lines, as in a script |
 
 pf shows where the pipe reads and writes, and **asks before it writes** to anything that is not harmless (the terminal and memory are). Without a terminal and without `--yes` it refuses. Exit codes: 0 done, 1 failed or declined, 2 usage.
+
+### The progress screen
+
+On a terminal a pipe (and a [query](/plugins/db), and a [scratch script](/commands/scratch-actions)) runs in a **progress screen** instead of a stream of lines: the phase (checking, asking, opening, running, committing), a **progress bar per input and output** (rows, rows per second, and a percentage and ETA when the source knows how much there is: a CSV or JSON file by bytes read; an adapter can also give a row total with the optional `total()` of its source, see [Writing an IO adapter](/plugins/writing-an-io-adapter); a database read has no size, so it shows a moving bar), the **log**, and buttons you can click or press:
+
+| Button | Key | |
+|--------|-----|--|
+| Pause / Resume | `p`, space | holds the pipe between two batches (pipes only) |
+| Cancel | `c`, `q`, Ctrl-C | stops at the next batch and **rolls back**: outputs are told the pipe failed, so a database output rolls back and a file output is never moved into place. A second Ctrl-C leaves at once (exit 130) |
+| Log | `l` | split view or the whole log (scroll with the wheel, PgUp / PgDn, `f` follows) |
+| Yes / No | `y`, `n` | the "Run it?" question before a write |
+| Run again / Run as dry run / Run for real | `r`, `d` | the screen stays open when the run ends; a dry run still asks nothing and writes nothing |
+| Save log | `s` | writes the log to `~/.pf/io/runs/<time>-<name>.log` (mode 0600, the newest 50 are kept) |
+| Quit | `q` | leaves the screen and prints the last lines and a summary |
+
+Rows a pipe prints itself (the `stdout` output, `-` as a CSV or JSON path) are held and printed when you leave the screen. The screen is not used without a terminal, with `--plain` / `--no-ui`, `PF_UI=plain`, `TERM=dumb` or `CI` set; then the output is exactly the plain lines above, and `--yes` is needed to write. A terminal that cannot be restored never stays raw: the screen is given back on exit, SIGTERM and SIGHUP.
+
+A script scratch runs in the same screen as a **log view**: its output goes to the log, its standard input is closed (it gets end of file), Cancel stops the command and its children. A script that has to read the keyboard sets `"interactive": true` in its `action.json` (or run it with `--plain`), and keeps the plain terminal.
+
+`pf <package> list --json` (pipe and query packages, and bundles) is what the browser reads: the pipes or queries with their summary, parameters (`flag`, `type`, `required`, `default`, `choices`) and whether they change data.
 
 ### All or nothing
 
@@ -65,6 +88,21 @@ The outputs are closed after the body ran, and each is told whether the pipe wor
 - an **Excel** output is written the same way (a temporary file next to the target, moved into place at the end);
 - an **EventBridge** output holds its events until the pipe has worked and sends them then, so a failed pipe sends nothing (EventBridge cannot take an event back, so a call that fails part-way leaves the earlier events sent, and the error says how many);
 - if one output fails to commit, the outputs after it are told to discard.
+
+## The browser
+
+`pf io` in a terminal (also `pf io browse`) lists **everything pf can run** in one screen, grouped:
+
+- **This repo**: when you are in a pipe or query package checkout, its pipes or queries, and the custom commands of its `pulpfixer.json`;
+- **Scratch (this repo)** and **Scratch (global)**: your [scratch actions](/commands/scratch-actions): scripts, and the pipes and queries of a bundle;
+- **Scratch repos**: the repos in your repos folder (`pf suite config reposDir`) that are pipe or query packages or have custom commands;
+- **Imported**: pipe and query packages installed with `pf plugin install`.
+
+Type to filter (every word must match the name, summary, source or group). Move with the arrows, click a row to select it. The strip below shows what the item is, the exact command (`$ pf billing copy --from ...`) and its parameters. Clickable toggles set `--dry-run`, `--yes` ("skip the question"), `--plain` and `--batch-size`; only the ones the item's command accepts can be switched. Buttons: **Run** (Enter), **Dry run** (Ctrl-D), **Params** (Ctrl-P: asks for each parameter), **Editor** (Ctrl-O, `cursor <folder>`), **Reveal** (Ctrl-R, the file manager), **Copy** (Ctrl-Y, the command on the clipboard), **Quit** (Esc). Tab flips the dry-run toggle.
+
+Run leaves the screen, runs `pf <command>` as a child on your terminal (the progress screen above, with *Back to browser* in place of *Quit*), waits for a key and comes back to the same row; the last item you ran is selected next time. An item that cannot load (a package that fails to import, a checkout that is not trusted yet) is listed dimmed with the reason and cannot be run. A bundle that is not trusted yet is listed as one row: running it asks, then its pipes are listed.
+
+The browser reads `pf sdk library --json` and `pf <package> list --json` through `pf` subprocesses; it runs nothing but the item you choose. Without a terminal `pf io browse` prints the same list (`--json` for scripts: `schema` 1, `items` with `command`, `argv`, `cwd`, `dir`, `writes`, `params`, `broken`).
 
 ## Writing pipes in code
 

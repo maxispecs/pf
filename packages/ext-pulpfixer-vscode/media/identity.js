@@ -312,6 +312,22 @@
 			for (const run of agents) {
 				const row = h('div', 'agent');
 				row.title = run.title;
+				if (typeof run.id === 'string' && run.id) {
+					// Clickable: the extension opens this chat in the agent pane (it checks the id against the chats it listed).
+					const chatId = run.id;
+					const open = () => vscode.postMessage({ type: 'openChat', id: chatId });
+					row.classList.add('agent-link');
+					row.title = run.title + ' (open in the agent pane)';
+					row.tabIndex = 0;
+					row.setAttribute('role', 'button');
+					row.addEventListener('click', open);
+					row.addEventListener('keydown', e => {
+						if (e.key === 'Enter' || e.key === ' ') {
+							e.preventDefault();
+							open();
+						}
+					});
+				}
 				const time = h('span', 'agent-time');
 				const dot = h('span', 'agent-dot');
 				row.append(dot, h('span', 'agent-title', run.title), time);

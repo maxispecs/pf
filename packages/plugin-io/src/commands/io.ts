@@ -4,6 +4,8 @@ import type { Command } from '@pulpfixer/kit/types';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badge, table, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag } from '@pulpfixer/kit/util';
+import { canUseScreen } from '@pulpfixer/kit/ui/screen';
+import { browseCommand } from '../browse/index.js';
 import { keyCommand } from './key.js';
 import { checkCommand, convertCommand } from './spec.js';
 
@@ -66,12 +68,15 @@ function detectors(args: string[]): number {
 
 export const ioCommand: Command = {
   name: 'io',
-  summary: 'IO adapters that pipes read from and write to',
+  summary: 'Browse and run pipes, queries and scratches; IO adapters',
   group: 'Tools',
-  usage: 'pf io [adapters [--json] | detectors [--json] | key ... | check <spec> | convert <spec> <input>]',
+  usage: 'pf io [browse [--json] [--plain] | adapters [--json] | detectors [--json] | key ... | check <spec> | convert <spec> <input>]',
   async run(ctx, args) {
     const rest = [...args];
     const sub = rest[0];
+    // In a terminal `pf io` is the browser (everything pf can run); anywhere else it is the adapter list.
+    if (!sub && canUseScreen(process.env, [])) return browseCommand(ctx, []);
+    if (sub === 'browse') return browseCommand(ctx, rest.slice(1));
     if (!sub || sub === 'adapters' || sub === 'list') {
       if (sub) rest.shift();
       return adapters(rest);

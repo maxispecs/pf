@@ -28,6 +28,21 @@ test('a script manifest parses with its defaults', () => {
   assert.equal(kindOf(r.manifest), 'script');
 });
 
+test('interactive is a boolean for a script only, and is written back', () => {
+  const r = parseActionManifest({ ...script, interactive: true });
+  assert.ok(r.ok);
+  assert.equal(r.manifest.interactive, true);
+  const plain = parseActionManifest(script);
+  assert.ok(plain.ok);
+  assert.equal(plain.manifest.interactive, undefined);
+  const bad = parseActionManifest({ ...script, interactive: 'yes' });
+  assert.ok(!bad.ok);
+  assert.match(bad.error, /interactive/);
+  const pkg = parseActionManifest({ summary: 's', package: { entry: 'a.mjs' }, interactive: true });
+  assert.ok(!pkg.ok);
+  assert.match(pkg.error, /only goes with "run"/);
+});
+
 test('a bundle holds pipes and queries unless it says less', () => {
   const both = parseActionManifest({ summary: 's', package: { entry: 'index.mjs' } });
   assert.ok(both.ok);

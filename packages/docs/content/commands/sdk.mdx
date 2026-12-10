@@ -76,7 +76,7 @@ pf sdk create try-it --what scratch --where repo --summary "A place to try thing
 
 `pf sdk list --json` has an additive `create` section (`whats`, `wheres`, `drivers` and the six `choices`, each with where it `lands` and the extra `options` it takes, read at run time because the repos folder is a setting), so a screen draws its choices from pf.
 
-`pf sdk library [--json]` lists what exists: the **scratch actions** (those of the repo pf runs in, then the global ones; name, scope, kind, summary, shortcuts, folder, entry file) with the folders that could not be read (`problems`), and the packages **imported** from the registry (`pf plugin install`: name, package, version, kind `pipes` / `queries` / `io` / `database` / `plugin`, folder, whether it loaded and why not). It reads folders and `~/.pf/plugins/package.json`; nothing is imported or run.
+`pf sdk library [--json]` lists what exists: the **scratch actions** (those of the repo pf runs in, then the global ones; name, scope, kind, summary, shortcuts, folder, entry file) with the folders that could not be read (`problems`), and the packages **imported** from the registry (`pf plugin install`: name, package, version, kind `pipes` / `queries` / `io` / `database` / `plugin`, folder, whether it loaded and why not). It also lists the **repos** in the repos folder that have something to run (`repos`, additive: name, folder, `current`, `kind` `pipes` / `queries` / `commands`, the pf `package` command and the custom `commands`), one folder level deep, no symlinks. It reads folders, `package.json` / `pulpfixer.json` files and `~/.pf/plugins/package.json`; nothing is imported or run. The [`pf io` browser](/plugins/io#the-browser) is built on it.
 
 ## The workbench
 

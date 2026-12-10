@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadRepoConfig } from '@pulpfixer/kit/config';
 import type { Context } from '@pulpfixer/kit/context';
+import { detectPackageRepo } from '@pulpfixer/kit/detect/package-repo';
 import { actionsDir, scanScratchActions } from '@pulpfixer/kit/scratch-actions';
 import { reposDir, shortHome } from '@pulpfixer/kit/suite-settings';
 import type { Command } from '@pulpfixer/kit/types';
@@ -257,8 +259,63 @@ export interface LibraryImported {
   error: string | null;
 }
 
-/** The scratch actions of this machine (and of the repo pf runs in) and the registry packages pf imported (`pf plugin install`). */
-export function libraryDocument(ctx: Context): { schema: number; scratches: LibraryScratch[]; problems: { dir: string; error: string }[]; imported: LibraryImported[] } {
+/** A repo in the repos folder that has something to run: pf commands of its own, or a pipe / query package. */
+export interface LibraryRepo {
+  name: string;
+  dir: string;
+  /** This is the repo pf runs in. */
+  current: boolean;
+  /** `pipes` / `queries` when the repo is a pipe or query package (its command is `package`), else `commands`. */
+  kind: 'commands' | 'pipes' | 'queries';
+  /** The pf command of a pipe or query package (`pf <package> list --json` lists what it holds). */
+  package: string | null;
+  /** The custom commands of its `pulpfixer.json`, run as `pf <name>` in the repo. */
+  commands: { name: string; summary: string }[];
+}
+
+const MAX_REPOS = 200;
+
+/**
+ * The repos in the repos folder (`pf suite config reposDir`) that pf can run something in. One folder level, no
+ * symlinks, dot folders skipped, at most `MAX_REPOS`. Nothing is imported or run: only `package.json` and
+ * `pulpfixer.json` are read.
+ */
+export function libraryRepos(ctx: Context): LibraryRepo[] {
+  const base = reposDir();
+  let names: string[];
+  try {
+    names = fs.readdirSync(base).sort();
+  } catch {
+    return [];
+  }
+  const found: LibraryRepo[] = [];
+  const here = ctx.repo ? fs.realpathSync(ctx.repo.root) : null;
+  for (const name of names) {
+    if (found.length >= MAX_REPOS) break;
+    if (name.startsWith('.')) continue;
+    const dir = path.join(base, name);
+    try {
+      if (!fs.lstatSync(dir).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    const pkg = detectPackageRepo(dir);
+    const commands = Object.entries(loadRepoConfig(dir).commands).map(([cmd, def]) => ({ name: cmd, summary: def.description ?? def.run }));
+    if (!pkg && !commands.length) continue;
+    found.push({
+      name,
+      dir,
+      current: here !== null && fs.realpathSync(dir) === here,
+      kind: pkg ? (pkg.kind === 'pipe' ? 'pipes' : 'queries') : 'commands',
+      package: pkg?.name ?? null,
+      commands,
+    });
+  }
+  return found;
+}
+
+/** The scratch actions of this machine (and of the repo pf runs in), the scratch repos, and the registry packages pf imported (`pf plugin install`). */
+export function libraryDocument(ctx: Context): { schema: number; scratches: LibraryScratch[]; problems: { dir: string; error: string }[]; imported: LibraryImported[]; repos: LibraryRepo[] } {
   const { actions, problems } = scanScratchActions(ctx.repo?.root);
   const failed = new Map(loadFailures().map((f) => [f.package, f.error]));
   return {
@@ -274,6 +331,8 @@ export function libraryDocument(ctx: Context): { schema: number; scratches: Libr
     })),
     problems,
     imported: installedPlugins().map((p) => ({ name: p.name, package: p.package, version: p.version, kind: importedKind(p.package), dir: p.dir, loaded: !failed.has(p.package), error: failed.get(p.package) ?? null })),
+    // additive (schema stays 1): the `pf io` browser lists these
+    repos: libraryRepos(ctx),
   };
 }
 
@@ -289,6 +348,10 @@ function library(ctx: Context, json: boolean): number {
   if (!doc.scratches.length) w(`  ${c.dim('none yet')}`);
   for (const a of doc.scratches) w(`  ${c.bold(a.name.padEnd(Math.max(...doc.scratches.map((x) => x.name.length))))}  ${c.dim(`${a.scope} · ${a.kind}`)}  ${a.summary}`);
   for (const p of doc.problems) w(`  ${c.yellow('!')} ${c.dim(`${shortHome(p.dir)}: ${p.error}`)}`);
+  w('');
+  w(c.bold('Repos') + c.dim('  in the repos folder, with something pf can run'));
+  if (!doc.repos.length) w(`  ${c.dim('none yet')}`);
+  for (const r of doc.repos) w(`  ${c.bold(r.name.padEnd(Math.max(...doc.repos.map((x) => x.name.length))))}  ${c.dim(r.package ? `${r.kind} · pf ${r.package}` : `${r.commands.length} command${r.commands.length === 1 ? '' : 's'}`)}${r.current ? c.dim('  (this repo)') : ''}`);
   w('');
   w(c.bold('Imported') + c.dim('  packages installed from the registry (pf plugin install)'));
   if (!doc.imported.length) w(`  ${c.dim('none yet')}`);

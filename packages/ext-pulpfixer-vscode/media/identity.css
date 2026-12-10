@@ -99,6 +99,9 @@ body.logo-drop .logo { outline: 2px dashed var(--vscode-focusBorder); outline-of
 	font-size: 1.05em;
 	color: var(--vscode-descriptionForeground);
 }
+.agent-link { cursor: pointer; border-radius: 3px; }
+.agent-link:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
+.agent-link:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 /* Status circle. The slot is always reserved so titles line up; it is only filled for live or just-finished chats. */
 .agent-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: transparent; }
 .agent-dot-running {

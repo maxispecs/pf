@@ -2,7 +2,8 @@ import type { Context } from '@pulpfixer/kit/context';
 import type { Plugin } from '@pulpfixer/kit/plugin';
 import type { Command, Entry, Group } from '@pulpfixer/kit/types';
 import { err, out } from '@pulpfixer/kit/ui/palette';
-import { confirm } from '@pulpfixer/kit/ui/prompt';
+import { catalogDocument, catalogParams, type CatalogItem } from '@pulpfixer/kit/run-catalog';
+import { RunCancelled, runSession, sessionExit, throwIfCancelled, type RunMonitor } from '@pulpfixer/kit/run-monitor';
 import { badge, termLine, usageTable } from '@pulpfixer/kit/ui/text';
 import { takeFlag, takeOption } from '@pulpfixer/kit/util';
 import { flagName, type ParamDef, type Params } from '@pulpfixer/kit/params';
@@ -56,7 +57,23 @@ const fail = (msg: string, hint?: string): number => {
   return 1;
 };
 
-function listQueries(pkg: QueryPackage, connection: string): number {
+/** `pf <pkg> list --json`: what the `pf io` browser reads (see `kit/src/run-catalog.ts`). */
+export function queryCatalog(pkg: QueryPackage): ReturnType<typeof catalogDocument> {
+  const items: CatalogItem[] = Object.entries(pkg.queries).map(([name, def]) => ({
+    name,
+    summary: def.summary,
+    usage: queryUsage(pkg.name, name, def),
+    params: catalogParams(def.params),
+    writes: def.writes === true,
+  }));
+  return catalogDocument('queries', pkg.name, pkg.summary, items);
+}
+
+function listQueries(pkg: QueryPackage, connection: string, json = false): number {
+  if (json) {
+    process.stdout.write(JSON.stringify(queryCatalog(pkg), null, 2) + '\n');
+    return 0;
+  }
   const c = out();
   const rows = Object.entries(pkg.queries).map(([name, def]) => ({
     usage: queryUsage(pkg.name, name, def),
@@ -64,7 +81,7 @@ function listQueries(pkg: QueryPackage, connection: string): number {
   }));
   process.stdout.write(`${c.bold(pkg.summary)}\n${usageTable(rows, c)}\n`);
   process.stderr.write(
-    `${err().dim(`Uses the "${connection}" connection (--db <name> for another). Output: --json, --csv. Changes data only after a confirmation (--yes skips it, --dry-run shows).`)}\n`,
+    `${err().dim(`Uses the "${connection}" connection (--db <name> for another). Output: --json, --csv. Changes data only after a confirmation (--yes skips it, --dry-run shows). --plain turns off the progress screen.`)}\n`,
   );
   return 0;
 }
@@ -75,6 +92,75 @@ function formatOf(args: string[]): Format | string {
   const tbl = takeFlag(args, '--table');
   if ([json, csv, tbl].filter(Boolean).length > 1) return 'use one of --json, --csv, --table';
   return json ? 'json' : csv ? 'csv' : 'table';
+}
+
+/** What one run of a query needs. */
+export interface QueryRunOptions {
+  ctx: Context;
+  /** The connection name. */
+  connection: string;
+  format: Format;
+  params: Params;
+  yes: boolean;
+  dryRun: boolean;
+  monitor: RunMonitor;
+}
+
+/**
+ * One run of a query under a monitor: confirm if it writes, connect, run, and render the result to text.
+ * Cancel closes the connection (the server drops the statement and rolls back an open transaction) and the
+ * run fails with `RunCancelled`. The text is returned, not printed: the caller prints it after the view closes.
+ */
+export async function runQuery(pkg: QueryPackage, name: string, def: QueryDef, o: QueryRunOptions): Promise<{ ran: boolean; text: string }> {
+  const { monitor, connection, yes, dryRun: dry } = o;
+  const c = err();
+  monitor.emit({ type: 'phase', phase: 'checking' });
+  if (def.writes && !dry && !yes) {
+    monitor.emit({ type: 'phase', phase: 'confirming' });
+    if (!(await monitor.ask(`"${pkg.name} ${name}" changes data in the "${connection}" connection. Run it?`, { flag: '--yes' }))) {
+      monitor.log(c.dim('nothing was run'));
+      monitor.emit({ type: 'phase', phase: 'cancelled', detail: 'nothing was run' });
+      return { ran: false, text: '' };
+    }
+  }
+  const onDryWrite = (q: CompiledQuery) => {
+    monitor.log(`${c.dim('would run')} ${q.text}${q.values.length ? c.dim(`   ${JSON.stringify(q.values, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))}`) : ''}`);
+  };
+  throwIfCancelled(monitor);
+  monitor.emit({ type: 'phase', phase: 'opening', detail: `connecting to "${connection}"` });
+  monitor.log(c.dim(`${dry ? 'dry run of' : 'running'} ${pkg.name} ${name} on "${connection}"`));
+  const result = await withDb(
+    connection,
+    async (db) => {
+      throwIfCancelled(monitor);
+      monitor.emit({ type: 'phase', phase: 'running' });
+      const running = Promise.resolve(def.run(db, o.params, { ctx: o.ctx, dryRun: dry }));
+      running.catch(() => undefined);
+      // Cancel closes the connection: the server drops the statement and rolls back an open transaction.
+      let onAbort: () => void = () => undefined;
+      const cancelled = new Promise<never>((_, reject) => {
+        onAbort = () => {
+          void db.close().catch(() => undefined);
+          reject(new RunCancelled());
+        };
+        if (monitor.signal.aborted) onAbort();
+        else monitor.signal.addEventListener('abort', onAbort, { once: true });
+      });
+      cancelled.catch(() => undefined);
+      try {
+        return await Promise.race([running, cancelled]);
+      } finally {
+        monitor.signal.removeEventListener('abort', onAbort);
+      }
+    },
+    { writes: def.writes ? (dry ? 'dry' : 'allow') : 'deny', onDryWrite, ...(pkg.driver ? { driver: pkg.driver } : {}) },
+  );
+  const n = Array.isArray(result) ? result.length : Array.isArray((result as { rows?: unknown } | null)?.rows) ? (result as { rows: unknown[] }).rows.length : undefined;
+  if (n !== undefined) {
+    monitor.emit({ type: 'counter', name: 'result', role: 'work', rows: n });
+    monitor.log(c.dim(`${n} row${n === 1 ? '' : 's'}`));
+  }
+  return { ran: true, text: render(result, o.format, out()) };
 }
 
 /**
@@ -100,13 +186,13 @@ export function defineQueries(pkg: QueryPackage): Plugin {
     name: pkg.name,
     summary: pkg.summary,
     group: pkg.group ?? 'Tools',
-    usage: `pf ${pkg.name} [query] [--param value ...] [--json|--csv] [--db <connection>]`,
+    usage: `pf ${pkg.name} [query] [--param value ...] [--json|--csv] [--db <connection>] [--plain]`,
     async run(ctx, args) {
       const rest = [...args];
       const dbOpt = takeOption(rest, '--db');
       const connection = dbOpt ?? pkg.connection;
       const name = rest[0];
-      if (!name || name === 'list' || name === 'help') return listQueries(pkg, connection);
+      if (!name || name === 'list' || name === 'help') return listQueries(pkg, connection, rest.includes('--json'));
       const def = Object.hasOwn(pkg.queries, name) ? pkg.queries[name] : undefined;
       if (!def) {
         process.stderr.write(`${badge.error(`no query "${name}" in ${pkg.name}. Have: ${Object.keys(pkg.queries).join(', ')}`, err())}\n`);
@@ -118,34 +204,33 @@ export function defineQueries(pkg: QueryPackage): Plugin {
       if (format !== 'table' && format !== 'json' && format !== 'csv') return (process.stderr.write(`${badge.error(format, err())}\n`), 2);
       const yes = takeFlag(rest, '--yes', '-y');
       const dryRun = takeFlag(rest, '--dry-run', '-n');
+      const plain = takeFlag(rest, '--plain', '--no-ui');
       const parsed = await parseParamsInteractive(def.params, rest);
       if ('error' in parsed) return (process.stderr.write(`${badge.error(parsed.error, err())}\n  ${err().dim('usage')} ${termLine(queryUsage(pkg.name, name, def), err())}\n`), 2);
       if (rest.length) return (process.stderr.write(`${badge.error(`unexpected ${rest.join(' ')}`, err())}\n  ${err().dim('usage')} ${termLine(queryUsage(pkg.name, name, def), err())}\n`), 2);
 
-      if (def.writes && !dryRun && !yes) {
-        if (!(await confirm(`"${pkg.name} ${name}" changes data in the "${connection}" connection. Run it?`, false, { flag: '--yes' }))) {
-          process.stderr.write(`${err().dim('nothing was run')}\n`);
-          return 1;
-        }
-      }
-
-      const onDryWrite = (q: CompiledQuery) => {
-        const c = err();
-        process.stderr.write(`${c.dim('would run')} ${q.text}${q.values.length ? c.dim(`   ${JSON.stringify(q.values, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))}`) : ''}\n`);
-      };
-      try {
-        const result = await withDb(
-          connection,
-          async (db) => def.run(db, parsed.values, { ctx, dryRun }),
-          { writes: def.writes ? (dryRun ? 'dry' : 'allow') : 'deny', onDryWrite, ...(pkg.driver ? { driver: pkg.driver } : {}) },
-        );
-        const text = render(result, format, out());
-        if (text) process.stdout.write(text + '\n');
+      // On a terminal the run shows its phases, a log and a Cancel button; otherwise it prints lines. The result is
+      // printed after the screen is closed, so it never mixes with the view.
+      const session = await runSession({
+        title: `${pkg.name} ${name}`,
+        dryRun,
+        plain,
+        canPause: false,
+        start: ({ monitor, dryRun: dry }) => runQuery(pkg, name, def, { ctx, connection, format, params: parsed.values, yes, dryRun: dry, monitor }),
+      });
+      if (session.ok) {
+        const done = session.value!;
+        if (!done.ran) return 1;
+        if (done.text) process.stdout.write(done.text + '\n');
         return 0;
-      } catch (e) {
-        if (e instanceof DbError) return fail(e.message, e.hint);
-        return fail(`${pkg.name} ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
       }
+      if (session.cancelled) {
+        process.stderr.write(`${err().dim(`${pkg.name} ${name} was cancelled`)}\n`);
+        return sessionExit(session);
+      }
+      const e = session.error;
+      if (e instanceof DbError) return fail(e.message, e.hint);
+      return fail(`${pkg.name} ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
     },
   };
   const own = (ctx: Context): Entry[] => {

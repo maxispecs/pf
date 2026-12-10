@@ -337,6 +337,31 @@ test('pf sdk library lists scratch actions and imported packages', async () => {
   });
 });
 
+test('pf sdk library lists the repos folder: repos with commands of their own and pipe / query packages', async () => {
+  const repos = mkRepo({
+    'tool/pulpfixer.json': JSON.stringify({ commands: { hello: { run: 'echo hi', description: 'Say hi' }, build: 'make' } }),
+    'tool/package.json': JSON.stringify({ name: 'tool' }),
+    'pipe-billing/package.json': JSON.stringify({ name: '@pulpfixer/pipe-billing', exports: { '.': './dist/index.js' } }),
+    'query-rev/package.json': JSON.stringify({ name: '@pulpfixer/query-rev' }),
+    'nothing/package.json': JSON.stringify({ name: 'nothing' }),
+    '.hidden/pulpfixer.json': JSON.stringify({ commands: { x: 'y' } }),
+    'a-file.txt': 'x',
+  });
+  await withEnv({ PF_REPOS_DIR: repos, PF_HOME: mkRepo() }, async () => {
+    const doc = JSON.parse((await run(mkRepo(), 'library', '--json')).stdout) as {
+      repos: { name: string; kind: string; package: string | null; current: boolean; commands: { name: string; summary: string }[] }[];
+    };
+    assert.deepEqual(doc.repos.map((r) => [r.name, r.kind, r.package]), [
+      ['pipe-billing', 'pipes', 'billing'],
+      ['query-rev', 'queries', 'rev'],
+      ['tool', 'commands', null],
+    ]);
+    assert.deepEqual(doc.repos[2]!.commands, [{ name: 'hello', summary: 'Say hi' }, { name: 'build', summary: 'make' }]);
+    assert.ok(doc.repos.every((r) => r.current === false));
+    assert.match((await run(mkRepo(), 'library')).stdout, /Repos[\s\S]*tool/);
+  });
+});
+
 test('importedKind names what a package holds from its name', () => {
   assert.equal(importedKind('@pulpfixer/pipe-x'), 'pipes');
   assert.equal(importedKind('@pulpfixer/query-x'), 'queries');

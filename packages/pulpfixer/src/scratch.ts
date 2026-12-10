@@ -1,5 +1,7 @@
 import type { Context } from '@pulpfixer/kit/context';
-import { runCmd, shellCmd, withArgs } from '@pulpfixer/kit/exec';
+import { formatCmd, runCmd, shellCmd, withArgs } from '@pulpfixer/kit/exec';
+import { CommandFailed, runCmdMonitored } from '@pulpfixer/kit/run-command';
+import { runSession, sessionExit, wantsView } from '@pulpfixer/kit/run-monitor';
 import { actionLabel, listScratchActions, type ScratchAction } from '@pulpfixer/kit/scratch-actions';
 import type { Command, Entry } from '@pulpfixer/kit/types';
 import { err } from '@pulpfixer/kit/ui/palette';
@@ -33,8 +35,11 @@ function pickCommand(action: ScratchAction, commands: Command[], args: string[])
 
 /**
  * Run a scratch action. A script runs in its folder (`PF_CWD`, `PF_REPO_ROOT`, `PF_ACTION_DIR` in its
- * environment); `--dry-run` / `-n` are pf's and only print the command. A bundle is imported once its
- * folder is trusted and its command gets the arguments (so `--dry-run` reaches the pipe).
+ * environment); `--dry-run` / `-n` are pf's and only print the command. On a terminal a script runs inside
+ * the run view (its output goes to the log, its standard input is closed, Cancel stops it); a script that
+ * has to read the keyboard says `"interactive": true` in its manifest, and `--plain` turns the view off for
+ * any: both keep the plain terminal passthrough. A bundle is imported once its folder is trusted and its
+ * command gets the arguments (so `--dry-run` reaches the pipe).
  */
 export async function runScratchAction(ctx: Context, action: ScratchAction, args: string[]): Promise<number> {
   const c = err();
@@ -42,7 +47,35 @@ export async function runScratchAction(ctx: Context, action: ScratchAction, args
   if (m.run) {
     const rest = [...args];
     const dryRun = takeFlag(rest, '--dry-run', '-n');
-    return runCmd(withArgs(shellCmd(m.run, action.dir), rest), { base: action.dir, dryRun, env: scriptEnv(ctx, action) });
+    const plain = takeFlag(rest, '--plain', '--no-ui');
+    const cmd = withArgs(shellCmd(m.run, action.dir), rest);
+    const env = scriptEnv(ctx, action);
+    if (dryRun || plain || m.interactive || !wantsView({})) return runCmd(cmd, { base: action.dir, dryRun, env });
+    const session = await runSession({
+      title: action.name,
+      canPause: false,
+      isCommand: true,
+      start: async ({ monitor, dryRun: dry }) => {
+        // "Run as dry run" in the view only shows the command, as --dry-run does.
+        if (dry) {
+          monitor.log(`${c.dim('would run')} ${formatCmd(cmd, action.dir)}`);
+          return;
+        }
+        await runCmdMonitored(cmd, { monitor, env, base: action.dir });
+      },
+    });
+    if (session.ok) return 0;
+    if (session.cancelled) {
+      process.stderr.write(`${c.dim(`${action.name} was cancelled`)}\n`);
+      return sessionExit(session);
+    }
+    const e = session.error;
+    if (e instanceof CommandFailed) {
+      process.stderr.write(`${badgeLabel('error', c)} ${e.message}\n`);
+      return e.code;
+    }
+    process.stderr.write(`${badgeLabel('error', c)} ${e instanceof Error ? e.message : String(e)}\n`);
+    return 1;
   }
   const plugin = await loadActionPackage(action);
   if (!plugin) return 1;

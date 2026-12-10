@@ -60,6 +60,11 @@ export function titleFromUserText(text: string): string {
 
 const CHAT_ID = /^[0-9a-f-]{8,64}$/i;
 
+/** True for a chat id as Cursor writes it (a UUID-like hex string): the only shape ever put in an SQL key or a command. */
+export function isChatId(value: unknown): value is string {
+	return typeof value === 'string' && CHAT_ID.test(value);
+}
+
 /** Parses `id<TAB>name` lines from the sqlite3 CLI into a map, skipping chats without a name. */
 export function parseTitleRows(output: string): Map<string, string> {
 	const titles = new Map<string, string>();

@@ -16,6 +16,8 @@ export interface CardLogo {
 }
 
 export interface CardAgent {
+	/** The chat id (Cursor's composer id) a click opens. A snapshot cached before this existed has none: the row is not clickable until the first refresh. */
+	id?: string;
 	title: string;
 	status: string;
 	updatedAt: number;

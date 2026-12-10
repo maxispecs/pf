@@ -22,7 +22,7 @@ It creates `<repos folder>/query-<name>/` with the source, tests, `AGENTS.md` an
 1. Read `AGENTS.md` in the repo: it has the rules (bound parameters through `sql`, `writes: true` for anything that changes data, no connection details or secrets in the code). Call `pf_commands` for the repo's commands.
 2. Ask the user for the schema: DDL, a migrations folder or a description of the tables and columns. You have no database tools; never try to connect, and do not guess column names.
 3. Ask what each query should answer and which inputs it takes. Turn the inputs into `params` (types, `required`, `default`, `choices`, `help`).
-4. Write each query in `src/` with the `sql` tagged template. Keep read queries read-only; mark a writing one `writes: true` and say so to the user.
+4. Write each query in `src/` with the `sql` tagged template. Keep read queries read-only; mark a writing one `writes: true` and say so to the user. Tell the user `pf io` inside the checkout lists the queries to run from a screen; a query runs in a progress screen, so never `console.log` from a query (return the rows).
 5. Add a test per query in `tests/`: the fake driver answers with rows shaped like the real table; check the SQL text and values sent and the output.
 6. Run `install` (first time), `typecheck`, `test` and `build` with `pf_run`. Fix failures before going on.
 7. Remove the `ping` example once real queries exist (and its test).

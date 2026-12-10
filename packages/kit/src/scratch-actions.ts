@@ -35,6 +35,11 @@ export interface ActionManifest {
   group?: string;
   /** A script: a shell line run in the action's folder. */
   run?: string;
+  /**
+   * A script that reads the keyboard: it keeps the terminal to itself (no progress view, output not captured).
+   * Without this a script runs inside the run view with its standard input closed.
+   */
+  interactive?: boolean;
   /** A bundle: the module (relative to the folder) that default-exports a Plugin. */
   package?: { entry: string };
   /** What a bundle holds; both when not said. */
@@ -56,7 +61,7 @@ export interface ActionProblem {
   error: string;
 }
 
-const KEYS = new Set(['schema', 'summary', 'shortcuts', 'icon', 'featured', 'when', 'group', 'run', 'package', 'contains']);
+const KEYS = new Set(['schema', 'summary', 'shortcuts', 'icon', 'featured', 'when', 'group', 'run', 'package', 'contains', 'interactive']);
 
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
@@ -111,6 +116,8 @@ export function parseActionManifest(raw: unknown): { ok: true; manifest: ActionM
   }
   if (raw.icon !== undefined && (typeof raw.icon !== 'string' || !ICON_NAME.test(raw.icon))) return { ok: false, error: '"icon" must be a codicon name (lowercase letters, digits and dashes)' };
   if (raw.featured !== undefined && typeof raw.featured !== 'boolean') return { ok: false, error: '"featured" must be true or false' };
+  if (raw.interactive !== undefined && typeof raw.interactive !== 'boolean') return { ok: false, error: '"interactive" must be true or false' };
+  if (raw.interactive !== undefined && !run) return { ok: false, error: '"interactive" only goes with "run" (a script)' };
   if (raw.group !== undefined && (typeof raw.group !== 'string' || !raw.group.trim())) return { ok: false, error: '"group" must be a non-empty string' };
   let when: string[] | undefined;
   if (raw.when !== undefined) {
@@ -127,6 +134,7 @@ export function parseActionManifest(raw: unknown): { ok: true; manifest: ActionM
       shortcuts,
       ...(typeof raw.icon === 'string' ? { icon: raw.icon } : {}),
       ...(typeof raw.featured === 'boolean' ? { featured: raw.featured } : {}),
+      ...(typeof raw.interactive === 'boolean' ? { interactive: raw.interactive } : {}),
       ...(when ? { when } : {}),
       ...(typeof raw.group === 'string' ? { group: raw.group.trim() } : {}),
       ...(run ? { run } : {}),

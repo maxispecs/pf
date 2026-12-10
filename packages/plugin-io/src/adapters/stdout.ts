@@ -13,8 +13,6 @@ export interface StdoutConfig {
 
 const json = (row: Row): string => JSON.stringify(row, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
 
-const write = (s: string): void => void process.stdout.write(s);
-
 /** Rows to the terminal (stdout), so a pipe's result can be piped on. Progress goes to stderr. */
 export const stdoutAdapter: IoAdapter<StdoutConfig> = {
   id: 'stdout',
@@ -26,6 +24,7 @@ export const stdoutAdapter: IoAdapter<StdoutConfig> = {
     return `standard output (${format})`;
   },
   async sink(config, io) {
+    const write = (s: string): void => (io.stdout ? io.stdout(s) : void process.stdout.write(s));
     const format = config?.format ?? 'ndjson';
     if (!STDOUT_FORMATS.includes(format)) throw new Error(`format must be one of ${STDOUT_FORMATS.join(', ')} (got "${String(format)}")`);
     if (io.dryRun) {

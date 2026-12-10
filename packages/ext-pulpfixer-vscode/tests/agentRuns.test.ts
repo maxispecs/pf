@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { projectSlug, parseTitleRows, readChatTitles, readRecentAgentRuns, statusFromTail, titleFromUserText } from '../src/agentRuns.ts';
+import { isChatId, projectSlug, parseTitleRows, readChatTitles, readRecentAgentRuns, statusFromTail, titleFromUserText } from '../src/agentRuns.ts';
 
 const userLine = (text: string) =>
 	JSON.stringify({ role: 'user', message: { content: [{ type: 'text', text }] } });
@@ -14,6 +14,15 @@ test('projectSlug matches Cursor project folder names', () => {
 	assert.equal(projectSlug('/Users/Shared/dev/repos/bg-tone-extension'), 'Users-Shared-dev-repos-bg-tone-extension');
 	assert.equal(projectSlug('/Users/me/My Repo.v2'), 'Users-me-My-Repo-v2');
 	assert.equal(projectSlug('/Users/me/My Repo.v2', false), 'Users-me-My-Repo-v2');
+});
+
+test('isChatId accepts only the id shape Cursor writes', () => {
+	assert.ok(isChatId('0e59875a-579f-4caa-977d-91201c747952'));
+	assert.ok(!isChatId(''));
+	assert.ok(!isChatId(42));
+	assert.ok(!isChatId(undefined));
+	assert.ok(!isChatId("x'; drop table"));
+	assert.ok(!isChatId('../etc/passwd'));
 });
 
 test('titleFromUserText extracts the query and drops wrapper tags', () => {

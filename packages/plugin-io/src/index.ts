@@ -25,6 +25,6 @@ export const ioPlugin: Plugin = {
   textDetectors: [builtinDetector],
   entries(ctx): Entry[] {
     const n = ioAdapters().length;
-    return [{ name: 'io', summary: 'IO adapters for pipes: list', group: 'Tools', detail: `${n} adapter${n === 1 ? '' : 's'}`, run: () => ioCommand.run(ctx, []) }];
+    return [{ name: 'io', summary: 'Browse and run pipes, queries and scratches', group: 'Tools', detail: `${n} adapter${n === 1 ? '' : 's'}`, run: () => ioCommand.run(ctx, []) }];
   },
 };

@@ -4,7 +4,8 @@ import { makeSession, type DbSession } from '@pulpfixer/kit/db';
 import { out } from '@pulpfixer/kit/ui/palette';
 import { connect, makeDb } from '../src/client.js';
 import { useParamAsker } from '@pulpfixer/kit/params-prompt';
-import { defineQueries, parseParams, queryUsage } from '../src/define.js';
+import { defineQueries, parseParams, queryCatalog, queryUsage, runQuery } from '../src/define.js';
+import { RunCancelled, type RunEvent, type RunMonitor } from '@pulpfixer/kit/run-monitor';
 import { render, toCsv } from '../src/output.js';
 import { sql } from '../src/sql.js';
 import { putConnection } from '../src/store.js';
@@ -241,4 +242,78 @@ test('Db.insert on a DynamoDB connection writes PartiQL VALUE {}', async () => {
   await db.insert('users', { id: 'a', n: 1 });
   assert.deepEqual(d.log.at(-1), { text: `INSERT INTO "users" VALUE {'id': ?, 'n': ?}`, values: ['a', 1] });
   assert.throws(() => db.insert('users', [{ id: 'a' }, { id: 'b' }]), /one item per statement/);
+});
+
+function fakeMonitor(answers: boolean[] = [true]) {
+  const controller = new AbortController();
+  const events: RunEvent[] = [];
+  const monitor: RunMonitor = {
+    screen: true,
+    signal: controller.signal,
+    emit: (e) => void events.push(e),
+    log: (line) => void events.push({ type: 'log', line }),
+    gate: () => Promise.resolve(),
+    ask: async () => answers.shift() ?? false,
+  };
+  return { monitor, events, cancel: () => controller.abort() };
+}
+
+const phasesOf = (events: RunEvent[]) => events.filter((e): e is Extract<RunEvent, { type: 'phase' }> => e.type === 'phase').map((e) => e.phase);
+
+test('list --json describes the queries: flags and whether each changes data', async () => {
+  freshHome();
+  installFake();
+  const p = packageWith();
+  const r = await run(p, 'list', '--json');
+  assert.equal(r.code, 0);
+  const doc = JSON.parse(r.stdout);
+  assert.equal(doc.kind, 'queries');
+  assert.equal(doc.name, 'revrec');
+  assert.deepEqual(doc.queries.map((q: { name: string; writes: boolean }) => [q.name, q.writes]), [['monthly', false], ['fix', true], ['sneaky', false]]);
+  assert.deepEqual(doc.queries[0].params[0], { name: 'month', flag: '--month', type: 'string', required: true, help: null, default: null, choices: null });
+  assert.match(doc.queries[1].usage, /^pf revrec fix --id <id>/);
+  assert.equal(queryCatalog({ name: 'x', summary: 's', connection: 'c', queries: {} }).queries!.length, 0);
+});
+
+test('runQuery tells a monitor the phases and the row count, and returns the text instead of printing it', async () => {
+  freshHome();
+  const d = installFake();
+  putConnection('billing', { driver: 'fake', form: 'params', params: { host: 'h' }, secrets: {} });
+  d.respond = () => ({ rows: [{ product: 'widget', total: '12.50' }] });
+  const def = { summary: 's', params: { month: {} }, run: (db: Awaited<ReturnType<typeof connect>>) => db.all(sql`SELECT 1 FROM t`) };
+  const m = fakeMonitor();
+  const r = await runQuery({ name: 'revrec', summary: '', connection: 'billing', driver: 'fake', queries: { q: def } }, 'q', def, { ctx: ctx(), connection: 'billing', format: 'csv', params: {}, yes: false, dryRun: false, monitor: m.monitor });
+  assert.deepEqual(r, { ran: true, text: 'product,total\nwidget,12.50' });
+  assert.deepEqual(phasesOf(m.events), ['checking', 'opening', 'running']);
+  assert.ok(m.events.some((e) => e.type === 'counter' && e.name === 'result' && e.rows === 1));
+});
+
+test('runQuery asks through the monitor before it writes; no opens nothing', async () => {
+  freshHome();
+  const d = installFake();
+  putConnection('billing', { driver: 'fake', form: 'params', params: { host: 'h' }, secrets: {} });
+  const def = { summary: 's', writes: true, run: (db: Awaited<ReturnType<typeof connect>>) => db.exec(sql`DELETE FROM t`) };
+  const pkg = { name: 'revrec', summary: '', connection: 'billing', driver: 'fake', queries: { q: def } };
+  const base = { ctx: ctx(), connection: 'billing', format: 'table' as const, params: {}, yes: false, dryRun: false };
+  const no = fakeMonitor([false]);
+  assert.deepEqual(await runQuery(pkg, 'q', def, { ...base, monitor: no.monitor }), { ran: false, text: '' });
+  assert.deepEqual(phasesOf(no.events), ['checking', 'confirming', 'cancelled']);
+  assert.equal(d.connects.length, 0);
+  const yes = fakeMonitor([true]);
+  assert.equal((await runQuery(pkg, 'q', def, { ...base, monitor: yes.monitor })).ran, true);
+  assert.equal(d.log.length, 1);
+});
+
+test('cancelling a running query closes the connection and fails with RunCancelled', async () => {
+  freshHome();
+  const d = installFake();
+  putConnection('billing', { driver: 'fake', form: 'params', params: { host: 'h' }, secrets: {} });
+  const def = { summary: 's', run: () => new Promise((resolve) => setTimeout(() => resolve([]), 3000)) };
+  const pkg = { name: 'revrec', summary: '', connection: 'billing', driver: 'fake', queries: { slow: def } };
+  const m = fakeMonitor();
+  const pending = runQuery(pkg, 'slow', def, { ctx: ctx(), connection: 'billing', format: 'table', params: {}, yes: true, dryRun: false, monitor: m.monitor });
+  await new Promise((r) => setTimeout(r, 50));
+  m.cancel();
+  await assert.rejects(pending, (e: unknown) => e instanceof RunCancelled);
+  assert.ok(d.closed >= 1, 'the connection was closed');
 });
