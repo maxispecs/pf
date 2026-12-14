@@ -94,6 +94,8 @@ The list is `~/.pf/chrome/custom.json` (`{ "schema": 1, "extensions": [{ "name",
 
 A custom extension named **`likey`** takes over the built-in `likey` feature's folder (`~/.pf/chrome/likey/extension`, the one Chrome already loads), so moving Likey to its own repo needs only a reload of the extension. While it is registered the built-in feature steps aside: `pf suite` shows it as replaced, `pf update` leaves its registry copy alone and `pf suite enable likey` is refused. `pf suite ext remove likey` gives the folder back to the built-in feature.
 
+**The automatic hand-over.** `@pulpfixer/ext-chrome-likey` says Likey moved: its `package.json` has `"pf": { "chromeExtension": { "replacedBy": "@pf-ext/ext-chrome-likey" } }`. When the built-in `likey` feature is on and `pf update` fetches a registry copy with that marker, pf fetches the named package and, only if that worked, stages it into the same folder and registers it as the custom extension `likey` (`pf update` after that keeps it current, in the same run and every later one). Only a `@pf-ext/<name>` package is accepted as a target. Nothing is switched when a `likey` entry exists, when `PF_LIKEY_SOURCE` is set, when the target cannot be fetched or checked (a warning, and the registry copy is staged as before) or when `custom.json` is malformed (never replaced). `pf update --check` and `--dry-run` only report. Press the reload arrow on the Likey card afterwards; `pf suite ext remove likey` undoes it. An older pf only stages the package's build; the switch happens when the new pf takes over in the same `pf update`.
+
 `pf sys apply suite` and `pf sys diff suite` still work as aliases of `pf suite enable` (and `--dry-run`).
 
 ## Suite settings

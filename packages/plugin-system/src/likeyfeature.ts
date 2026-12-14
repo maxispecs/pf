@@ -32,7 +32,7 @@ import {
   type LoadedState,
 } from './chromeext.js';
 import { chromeInstalled } from './chromefeature.js';
-import { LIKEY_NAME, customStatus, readCustom, replacesLikey } from './customext.js';
+import { LIKEY_NAME, customStatus, handOverLikey, readCustom, replacesLikey } from './customext.js';
 import { featureRecorded, recordEnabled, suiteStatePath } from './suitestate.js';
 import type { SuiteFeature } from './suitefile.js';
 
@@ -235,6 +235,11 @@ export async function updateLikey(opts: { check?: boolean; dryRun?: boolean; off
     return 0; // an optional addon: not reachable is a warning, not a failed update
   }
   if (got.note) r.warn(`${got.note}: using the cached Likey`);
+  // the registry's package says Likey moved to its own package: switch to the custom extension (a local build never does)
+  if (got.source !== 'local' && got.replacedBy !== undefined) {
+    const moved = handOverLikey(got.replacedBy, opts);
+    if (moved === 'done' || moved === 'reported') return 0;
+  }
   if (have && compareVersions(got.version, have) <= 0) {
     r.ok(`Likey is current (v${have})`);
     if (!opts.check && !opts.dryRun) {

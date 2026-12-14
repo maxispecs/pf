@@ -739,6 +739,13 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     var category: Category = .active
     var loading = false
     var loadingNotes = false
+    /// A list pf answered with while the panel was already showing windows. It is kept, not drawn: rows that move under the
+    /// eyes a second after the panel opened are worse than a list one use behind. It becomes `all` when the panel is hidden
+    /// (or opened again), so the next open starts from it.
+    var pendingWindows: [WindowItem]?
+    /// asks pf for the order again, quietly, a moment after Cursor was left or entered or a pick was recorded
+    var quietWork: DispatchWorkItem?
+    var appObservers: [NSObjectProtocol] = []
     var openedFromCursor = false
     /// pinned Chrome tabs shown above the windows in Active (pinned notes only show in Notes)
     let maxPinnedOnTop: Int
@@ -783,6 +790,40 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
             styleMask: [.borderless], backing: .buffered, defer: false)
         super.init()
         build()
+        // Keep the cache fresh while the panel is closed, so that opening it shows the right order at once and the
+        // refresh that follows has nothing to change. The extension logs a window's focus a moment after it happens.
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didDeactivateApplicationNotification] {
+            appObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                if app?.localizedName == "Cursor" { self?.refreshQuietly(after: 1.0) }
+            })
+        }
+    }
+
+    deinit {
+        for o in appObservers { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        quietWork?.cancel()
+    }
+
+    /// Refresh the window list in the background. While the panel is hidden the result is applied at once (nothing to
+    /// see); while it is open `refresh` keeps it back.
+    func refreshQuietly(after delay: TimeInterval) {
+        quietWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, !self.panel.isVisible else { return }
+            self.refresh(windowsOnly: true)
+        }
+        quietWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Take the list that was held back while the panel was open.
+    func adoptPendingWindows() {
+        if let p = pendingWindows {
+            all = p
+            pendingWindows = nil
+        }
     }
 
     func build() {
@@ -907,6 +948,8 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         findWork?.cancel()
         foundNotes = []
         foundQuery = ""
+        quietWork?.cancel()
+        adoptPendingWindows()
         applyFilter()
         position()
         NSApp.activate(ignoringOtherApps: true)
@@ -919,6 +962,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         guard panel.isVisible else { return }
         panel.orderOut(nil)
         if restoreFocus { NSApp.hide(nil) }
+        adoptPendingWindows()
     }
 
     func position() {
@@ -941,7 +985,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
 
     // MARK: data
 
-    func refresh() {
+    func refresh(windowsOnly: Bool = false) {
         guard !loading else { return }
         loading = true
         let argv = config.pf + ["switcher", "list", "--json"]
@@ -951,8 +995,14 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
             let list = data.flatMap { try? JSONDecoder().decode(WindowList.self, from: $0) }
             DispatchQueue.main.async {
                 self.loading = false
+                if let list = list, list.schema == supportedListSchema, self.panel.isVisible, !self.all.isEmpty {
+                    // the panel already shows windows: remember the new order for the next time, draw nothing
+                    self.pendingWindows = list.windows
+                    return
+                }
                 if let list = list, list.schema == supportedListSchema {
                     self.all = list.windows
+                    self.pendingWindows = nil
                     self.message = list.windows.isEmpty ? "No Cursor windows are open" : ""
                 } else if list == nil && !self.all.isEmpty {
                     // a failed read (Cursor rewriting its state, pf busy) keeps the last good list, logos included, instead of
@@ -964,6 +1014,7 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
                 self.applyFilter()
             }
         }
+        if windowsOnly { return }
         refreshNotes()
         refreshChrome()
     }
@@ -1402,6 +1453,9 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         used.open = true
         all.removeAll { $0.path == item.path }
         all.insert(used, at: 0)
+        // a list held back from before this pick would undo it
+        pendingWindows = nil
+        refreshQuietly(after: 2.0)
         let record = config.pf + ["switcher", "record", item.path]
         let path = config.path
         DispatchQueue.global(qos: .userInitiated).async { _ = run(argv, path: path) }

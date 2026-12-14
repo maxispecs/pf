@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "6.2",
+    "version": "6.3",
     "since": "2026-12-14"
   },
   "categories": {
@@ -66,8 +66,8 @@
       "category": "integrations"
     },
     "packages/ext-chrome-likey": {
-      "version": "1.6",
-      "since": "2026-12-03",
+      "version": "1.7",
+      "since": "2026-12-14",
       "type": "node",
       "category": "integrations",
       "featured": "regular"
@@ -160,7 +160,7 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.39",
+      "version": "1.40",
       "since": "2026-12-14",
       "type": "node",
       "category": "system",

@@ -187,6 +187,17 @@ test('the Insert key pins or unpins the selected note, and only a note', () => {
   assert.match(swift, /case \.note\(let item\) = shown\[table\.selectedRow\] else \{ return false \}/);
 });
 
+test('a list that arrives while the panel shows windows is held back, so rows never move after the panel opened', () => {
+  const swift = fs.readFileSync(path.join(serviceSourceDir(), 'switcher.swift'), 'utf8');
+  // held while visible and already showing windows, taken on hide / next show, dropped by a pick
+  assert.match(swift, /self\.panel\.isVisible, !self\.all\.isEmpty \{\s*\/\/[^\n]*\n\s*self\.pendingWindows = list\.windows\s*return/);
+  assert.match(swift, /panel\.orderOut\(nil\)\s*if restoreFocus \{ NSApp\.hide\(nil\) \}\s*adoptPendingWindows\(\)/);
+  assert.match(swift, /quietWork\?\.cancel\(\)\s*adoptPendingWindows\(\)\s*applyFilter\(\)/);
+  assert.match(swift, /pendingWindows = nil\s*refreshQuietly\(after: 2\.0\)/);
+  // the cache is refreshed in the background when Cursor is entered or left
+  assert.match(swift, /didActivateApplicationNotification, NSWorkspace\.didDeactivateApplicationNotification/);
+});
+
 test('the panel links to the Automation pane when Chrome refuses, and Enter follows the link', () => {
   const swift = fs.readFileSync(path.join(serviceSourceDir(), 'switcher.swift'), 'utf8');
   assert.match(swift, /automationStatus/);

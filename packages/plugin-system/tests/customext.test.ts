@@ -23,7 +23,7 @@ import {
   writeCustom,
   type CustomExtension,
 } from '../src/customext.js';
-import { enableLikey, likeyFeatureStatus, likeyPaths, stagedVersion, updateLikey } from '../src/likeyfeature.js';
+import { enableLikey, likeyFeatureStatus, likeyPaths, stageBuild, stagedVersion, updateLikey } from '../src/likeyfeature.js';
 import { BUILTIN_FEATURES } from '../src/suitefile.js';
 import { featureRecorded, recordEnabled } from '../src/suitestate.js';
 
@@ -300,5 +300,113 @@ test('pf suite ext: list, add, update and remove through the command, with usage
     assert.equal(await run('remove', 'mine', '--yes'), 0);
     assert.deepEqual(readCustom(), { extensions: [] });
     assert.equal(recordEnabled('likey', null, '1.0.0'), null);
+  });
+});
+
+// ---- the hand-over from @pulpfixer/ext-chrome-likey to @pf-ext/ext-chrome-likey ---------------------------------
+
+const OLD_PKG = '@pulpfixer/ext-chrome-likey';
+const NEW_PKG = '@pf-ext/ext-chrome-likey';
+
+/** A package as `npm install` leaves it in the presets prefix (`<home>/sys/presets/node_modules/<name>`), with a valid build. */
+function cachePackage(home: string, name: string, version: string, pf: Record<string, unknown> = {}): void {
+  const root = path.join(home, 'sys', 'presets', 'node_modules', ...name.split('/'));
+  write(path.join(root, 'package.json'), JSON.stringify({ name, version, pf: { chromeExtension: { dir: 'dist/extension', ...pf } } }));
+  fs.cpSync(makeBuild(version), path.join(root, 'dist', 'extension'), { recursive: true });
+}
+
+const stagedBackground = (): string => fs.readFileSync(path.join(likeyPaths().extension, 'background.js'), 'utf8');
+
+/** The built-in feature is on with v1.6.0 staged; the registry's copy of the old package says it moved to the new one. */
+async function withMovedLikey(fn: (ctx: { home: string; chromeDir: string }) => Promise<void> | void, opts: { replacedBy?: string | null; cacheNew?: boolean } = {}): Promise<void> {
+  await withHome(async ({ home, chromeDir }) => {
+    assert.equal(stageBuildOf('1.6.0'), null);
+    assert.equal(recordEnabled('likey', null, '1.6.0'), null);
+    const replacedBy = opts.replacedBy === undefined ? NEW_PKG : opts.replacedBy;
+    cachePackage(home, OLD_PKG, '1.7.0', replacedBy ? { replacedBy } : {});
+    if (opts.cacheNew !== false) cachePackage(home, NEW_PKG, '2.0.0');
+    await fn({ home, chromeDir });
+  });
+}
+const stageBuildOf = (version: string): string | null => stageBuild(makeBuild(version));
+
+test('hand-over: updateLikey registers the custom extension from the package the old one names, in the same folder', async () => {
+  await withMovedLikey(async () => {
+    assert.equal(await updateLikey({ offline: true }), 0);
+    assert.deepEqual(readCustom(), { extensions: [{ name: 'likey', source: { package: NEW_PKG } }] });
+    assert.equal(stagedVersion(), '2.0.0');
+    assert.equal(customExtensionPath('likey'), likeyPaths().extension);
+    assert.equal(replacesLikey(), true);
+    assert.equal(featureRecorded('likey'), true, 'the built-in record is kept, so remove can hand the folder back');
+    // from now on the custom step keeps it current; the built-in one stays out of the way
+    assert.equal(await updateLikey({ offline: true }), 0);
+    assert.equal(await updateCustom({ offline: true }), 0);
+    assert.equal(stagedVersion(), '2.0.0');
+  });
+});
+
+test('hand-over: --check and --dry-run only report', async () => {
+  await withMovedLikey(async () => {
+    assert.equal(await updateLikey({ offline: true, check: true }), 0);
+    assert.equal(await updateLikey({ offline: true, dryRun: true }), 0);
+    assert.ok(!fs.existsSync(customFile()), 'no entry written');
+    assert.equal(stagedVersion(), '1.6.0');
+  });
+});
+
+test('hand-over: a target that cannot be fetched keeps the registry copy and registers nothing', async () => {
+  await withMovedLikey(
+    async () => {
+      assert.equal(await updateLikey({ offline: true }), 0);
+      assert.ok(!fs.existsSync(customFile()));
+      assert.equal(stagedVersion(), '1.7.0', 'the normal update went on');
+    },
+    { cacheNew: false },
+  );
+});
+
+test('hand-over: a marker that is not a @pf-ext package, or none, changes nothing', async () => {
+  for (const replacedBy of ['@pulpfixer/ext-chrome-bridge', 'evil-package', null]) {
+    await withMovedLikey(
+      async () => {
+        assert.equal(await updateLikey({ offline: true }), 0);
+        assert.ok(!fs.existsSync(customFile()), String(replacedBy));
+        assert.equal(stagedVersion(), '1.7.0');
+      },
+      { replacedBy },
+    );
+  }
+});
+
+test('hand-over: an existing likey entry is left to updateCustom, a local source build never hands over, and a malformed list is not replaced', async () => {
+  await withMovedLikey(async () => {
+    const entry = dirEntry('likey', makeRepo('1.9.0'));
+    assert.equal(writeCustom([entry]), null);
+    assert.equal(await updateLikey({ offline: true }), 0);
+    assert.deepEqual(readCustom(), { extensions: [entry] });
+    assert.equal(stagedVersion(), '1.6.0', 'the built-in step stays out of the way; updateCustom is the one that stages');
+  });
+  await withMovedLikey(async () => {
+    process.env.PF_LIKEY_SOURCE = makeBuild('1.8.0');
+    assert.equal(await updateLikey({ offline: true }), 0);
+    assert.ok(!fs.existsSync(customFile()));
+    assert.equal(stagedVersion(), '1.8.0');
+  });
+  await withMovedLikey(async () => {
+    write(customFile(), '{ not json');
+    assert.equal(await updateLikey({ offline: true }), 0);
+    assert.equal(fs.readFileSync(customFile(), 'utf8'), '{ not json');
+    assert.equal(stagedVersion(), '1.7.0');
+  });
+});
+
+test('hand-over: the staged folder is replaced, so Chrome keeps the folder it loaded', async () => {
+  await withMovedLikey(async ({ chromeDir }) => {
+    write(path.join(chromeDir, 'Default', 'Secure Preferences'), prefsWith(likeyPaths().extension));
+    assert.equal(await updateLikey({ offline: true }), 0);
+    assert.equal(stagedBackground(), '// 2.0.0');
+    const status = customStatus({ name: 'likey', source: { package: NEW_PKG } });
+    assert.equal(status.state, 'on');
+    assert.equal(status.loadedIn.length, 1);
   });
 });

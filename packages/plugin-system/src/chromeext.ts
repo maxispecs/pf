@@ -106,21 +106,24 @@ export interface FetchedBuild {
   /** `registry` for a fresh install, `cache` for the copy on disk, `local` for the spec's `sourceEnv` (a checkout's build). */
   source: 'registry' | 'cache' | 'local';
   note?: string;
+  /** The package says it moved: `pf.chromeExtension.replacedBy` (not checked here; `customext.ts` accepts only `@pf-ext/<name>`). */
+  replacedBy?: string;
 }
 
 /** Where the package sits in the presets prefix. */
 const packageDir = (spec: ExtensionSpec): string => path.join(presetsDir(), 'node_modules', ...spec.pkg.split('/'));
 
-function readPackageBuild(spec: ExtensionSpec): { dir: string; version: string } | string | null {
+function readPackageBuild(spec: ExtensionSpec): { dir: string; version: string; replacedBy?: string } | string | null {
   const root = packageDir(spec);
-  const pkg = readJson<{ version?: string; pf?: { chromeExtension?: { dir?: unknown } } }>(root, 'package.json');
+  const pkg = readJson<{ version?: string; pf?: { chromeExtension?: { dir?: unknown; replacedBy?: unknown } } }>(root, 'package.json');
   if (!pkg) return null;
   const declared = pkg.pf?.chromeExtension?.dir;
   if (declared !== BUILD_DIR) return `${spec.pkg} v${pkg.version ?? '?'} does not say where its build is ("pf.chromeExtension.dir": "${BUILD_DIR}")`;
   const dir = path.join(root, ...BUILD_DIR.split('/'));
   const checked = checkBuild(dir);
   if (typeof checked === 'string') return `${spec.pkg} v${pkg.version ?? '?'} is unusable: ${checked}`;
-  return { dir, version: checked.version };
+  const replacedBy = pkg.pf?.chromeExtension?.replacedBy;
+  return { dir, version: checked.version, ...(typeof replacedBy === 'string' ? { replacedBy } : {}) };
 }
 
 /**

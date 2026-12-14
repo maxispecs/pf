@@ -374,6 +374,54 @@ export async function removeCustom(name: string, opts: { yes?: boolean; dryRun?:
 }
 
 /**
+ * What `updateLikey` does when the registry's `@pulpfixer/ext-chrome-likey` says it moved (`pf.chromeExtension.replacedBy`):
+ * register the custom extension `likey` from the package it names and stage that build into the same folder, so the
+ * next update (and every one after) comes from there. `done` = switched, `reported` = `check` / `dryRun` said what
+ * would happen, `skipped` = nothing to do (no valid marker, or a `likey` entry already exists: `updateCustom` keeps
+ * it), `failed` = the move could not be made (a warning says why; the caller carries on with the registry copy, and
+ * no entry is written, so nothing is half switched). Only a `@pf-ext/<name>` package is accepted.
+ */
+export function handOverLikey(replacedBy: unknown, opts: { check?: boolean; dryRun?: boolean; offline?: boolean } = {}): 'done' | 'reported' | 'skipped' | 'failed' {
+  if (typeof replacedBy !== 'string' || packageProblem(replacedBy)) return 'skipped';
+  const r = reporter(out());
+  const list = readCustom();
+  if ('error' in list) {
+    r.warn(`Likey moved to ${replacedBy}, but ${list.error}`);
+    return 'failed';
+  }
+  if (list.extensions.some((x) => x.name === LIKEY_NAME)) return 'skipped';
+  const entry: CustomExtension = { name: LIKEY_NAME, source: { package: replacedBy } };
+  const got = fetchCustom(entry, { offline: opts.offline ?? false });
+  if ('error' in got) {
+    r.warn(`Likey moved to ${replacedBy}, but ${got.error}: keeping the current build`);
+    return 'failed';
+  }
+  if (got.note) r.warn(`${replacedBy}: ${got.note}`);
+  const have = stagedVersionOf(specOf(entry));
+  const change = `${replacedBy} v${got.version}${have ? ` (was v${have})` : ''}`;
+  if (opts.check) {
+    r.info(`Likey moved: pf update switches it to ${change}`);
+    return 'reported';
+  }
+  if (opts.dryRun) {
+    r.info(`would switch Likey to ${change} and register it as the custom extension likey`);
+    return 'reported';
+  }
+  const problem = stageExtension(specOf(entry), got.dir);
+  if (problem) {
+    r.warn(`Likey moved to ${replacedBy}, but ${problem}: keeping the current build`);
+    return 'failed';
+  }
+  const saved = writeCustom([...list.extensions, entry]);
+  if (saved) {
+    r.warn(`Likey moved to ${replacedBy}, but ${saved}: keeping the current build`);
+    return 'failed';
+  }
+  r.ok(`Likey now comes from ${change} (press the reload arrow on its card at chrome://extensions; pf suite ext remove likey undoes this)`);
+  return 'done';
+}
+
+/**
  * The custom extensions step of `pf update` (and `pf suite ext update`): stage a build that differs from the staged
  * one (a `dir` source is compared by content too, because it is rebuilt in place). Never registers anything new.
  * An unreachable registry or an unbuilt checkout is a warning, not a failed update. `check` only reports.
