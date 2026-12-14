@@ -206,7 +206,8 @@ test('a text detector plugin needs api 3, is validated, and is registered with w
 });
 
 test('plugin-io, plugin-csv, plugin-json, plugin-pdf, plugin-excel and plugin-s3 are built in: pf io, pf csv, pf pdf, pf excel, and the db, csv, json, pdf, excel, s3, memory and stdout adapters', () => {
-  assert.deepEqual(BUILTIN_PLUGINS.map((p) => p.name).slice(-6), ['io', 'csv', 'json', 'pdf', 'excel', 's3']);
+  assert.deepEqual(BUILTIN_PLUGINS.map((p) => p.name).slice(-7), ['io', 'csv', 'json', 'pdf', 'excel', 's3', 'mount']);
+  assert.ok(allCommands().some((c) => c.name === 'mount'));
   assert.ok(allCommands().some((c) => c.name === 'pdf'));
   assert.ok(allCommands().some((c) => c.name === 'io'));
   assert.ok(allCommands().some((c) => c.name === 'csv'));

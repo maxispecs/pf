@@ -577,7 +577,7 @@ export function shortLabels(paths: string[]): Map<string, string> {
 
 export function versionsState(
 	file: VersionsFile | undefined,
-	options: { stackDone: boolean; canBump: boolean; hint?: string; pending?: PendingCommit | null },
+	options: { stackDone: boolean; canBump: boolean; hint?: string; pending?: PendingCommit | null; repoName?: string },
 ): VersionsState {
 	if (!file) {
 		return NO_VERSIONS;
@@ -615,9 +615,12 @@ export function versionsState(
 		return [...group.filter(p => levelOf(p) === 'regular'), ...group.filter(p => levelOf(p) !== 'regular')];
 	});
 	const labels = shortLabels([...top, ...promoted, ...rest]);
+	// A repo with only a stack version (no packages) is that one version: name it after the repo, not "stack".
+	const repo = options.repoName?.trim();
+	const stackLabel = paths.length === 0 && repo ? repo : STACK_TARGET;
 	const packageRow = (p: string) => row(p, labels.get(p) ?? p, file.packages[p], levelOf(p));
 	return {
-		rows: [...top.map(packageRow), row(STACK_TARGET, STACK_TARGET, file.stack), ...promoted.map(packageRow), ...rest.map(packageRow)],
+		rows: [...top.map(packageRow), row(STACK_TARGET, stackLabel, file.stack), ...promoted.map(packageRow), ...rest.map(packageRow)],
 		pending: options.pending ?? null,
 		canBump: options.canBump,
 		stackDone: options.stackDone,

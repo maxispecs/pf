@@ -79,7 +79,7 @@
 	 */
 	function versionLabel(row, canEdit, post) {
 		const text = typeof row.tag === 'string' ? row.tag : '';
-		const what = row.target === 'stack' ? 'the stack' : row.label;
+		const what = row.target === 'stack' && row.label === 'stack' ? 'the stack' : row.label;
 		const label = text
 			? 'Tag of ' + what + ' ' + row.version + ': ' + text + ' (click to change or remove; the next bump removes it)'
 			: 'Tag ' + what + ' ' + row.version + ' (for example stable)';

@@ -1,7 +1,7 @@
 {
   "stack": {
-    "version": "6.1",
-    "since": "2026-12-09"
+    "version": "6.2",
+    "since": "2026-12-14"
   },
   "categories": {
     "sdk": {
@@ -53,8 +53,8 @@
       "category": "db"
     },
     "packages/docs": {
-      "version": "3.0",
-      "since": "2026-12-09",
+      "version": "3.1",
+      "since": "2026-12-14",
       "type": "node",
       "featured": "regular",
       "category": "sdk"
@@ -92,8 +92,8 @@
       "category": "sdk"
     },
     "packages/plugin-aws": {
-      "version": "6.2",
-      "since": "2026-12-01",
+      "version": "6.3",
+      "since": "2026-12-14",
       "type": "node",
       "category": "plugins"
     },
@@ -141,6 +141,12 @@
       "type": "node",
       "category": "io"
     },
+    "packages/plugin-mount": {
+      "version": "1.0",
+      "since": "2026-12-14",
+      "type": "node",
+      "category": "plugins"
+    },
     "packages/plugin-pdf": {
       "version": "1.1",
       "since": "2026-12-01",
@@ -154,8 +160,8 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.38",
-      "since": "2026-12-04",
+      "version": "1.39",
+      "since": "2026-12-14",
       "type": "node",
       "category": "system",
       "featured": "regular"

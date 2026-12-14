@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import type { ActionsService } from './actionsService.ts';
 import { runGit } from './git.ts';
 import { VERSIONS_FILE } from './stackVersion.ts';
+import { repoName } from './settings.ts';
 import { primaryFolder } from './store.ts';
 import { planCategorize, planCategoryEdit } from './categories.ts';
 import type { CategoryEdit, CategoryPlan } from './categories.ts';
@@ -154,6 +155,7 @@ export class VersionsService {
 			pending: pendingCommit(head, text),
 			canBump: trusted,
 			hint: trusted ? '' : 'Trust this workspace to bump versions.',
+			repoName: repoName(),
 		});
 	}
 

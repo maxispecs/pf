@@ -9,6 +9,7 @@ import { findApp, type AppAdapter } from './apps/index.js';
 import { cachedExtension } from './extensions.js';
 import { chromeFeatureStatus, enableChrome } from './chromefeature.js';
 import { updateBridge } from './chromebridge.js';
+import { updateCustom } from './customext.js';
 import { enableLikey, likeyFeatureStatus, updateLikey } from './likeyfeature.js';
 import { applyObsidian } from './obsidian/apply.js';
 import { detectObsidian, listVaults, obsidianConfigDir, resolveVault } from './obsidian/vaults.js';
@@ -346,12 +347,13 @@ export async function updateSuiteExtensions(opts: { check?: boolean; dryRun?: bo
 /**
  * The suite part of `pf update`: the Cursor extensions that are installed (`updateSuiteExtensions`) and the suite
  * features pf itself carries that are installed (the pulpfixer service: rebuilt when this pf ships different sources, and an old window switcher helper moved into it;
- * Likey and the Chrome bridge: their staged Chrome builds refreshed). None installs what is missing. Returns the exit code.
+ * Likey, the Chrome bridge and the custom Chrome extensions: their staged Chrome builds refreshed). None installs what is missing. Returns the exit code.
  */
 export async function updateSuiteFeatures(opts: { check?: boolean; dryRun?: boolean; offline?: boolean } = {}): Promise<number> {
   const extensions = await updateSuiteExtensions(opts);
   const service = await updateService(opts);
   const likey = await updateLikey(opts);
   const bridge = await updateBridge(opts);
-  return extensions || service || likey || bridge;
+  const custom = await updateCustom(opts);
+  return extensions || service || likey || bridge || custom;
 }

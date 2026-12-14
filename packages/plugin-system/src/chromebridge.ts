@@ -16,7 +16,7 @@ import {
   setupHelperFor,
   stageExtension,
   stagedVersionOf,
-  type ExtensionSpec,
+  type HostedSpec,
   type LoadedState,
 } from './chromeext.js';
 import { featureRecorded } from './suitestate.js';
@@ -34,7 +34,7 @@ export const BRIDGE_PACKAGE = '@pulpfixer/ext-chrome-bridge';
 /** The name the host is registered under; the extension asks for the same one (`HOST_NAME` in its `background.ts`). */
 export const BRIDGE_HOST_NAME = 'com.pulpfixer.chrome';
 
-const BRIDGE: ExtensionSpec = {
+const BRIDGE: HostedSpec = {
   label: 'the Chrome bridge',
   pkg: BRIDGE_PACKAGE,
   folder: 'bridge',

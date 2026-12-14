@@ -5,14 +5,18 @@ import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { interactive, takeFlag, takeOption } from '@pulpfixer/kit/util';
 import { reposDir, shortHome } from '@pulpfixer/kit/suite-settings';
 import { enableFeatures, featureStatuses, loadSuite, type FeatureState, type FeatureStatus } from '../suite.js';
+import { customStatuses } from '../customext.js';
 import { runSuiteConfig } from './suiteconfig.js';
+import { customLines, runSuiteExt } from './suiteext.js';
 
 const USAGE = `Usage:
   pf suite [list] [--json] [--offline]   the suite's features: what is on, what is optional
   pf suite enable [<feature>...] [--vault <path|name>] [--no-bridge] [--yes] [--dry-run] [--offline]
                                          turn features on (with no name: the default ones, not the optional ones)
   pf suite config [get|set|unset <key> [<value>]] [--json]
-                                         the suite's settings (where new repos go)`;
+                                         the suite's settings (where new repos go)
+  pf suite ext [list|add|remove|update] ...
+                                         custom Chrome extensions of your own (pf suite ext add <name> --dir <folder>)`;
 
 const STATE_LABEL: Record<FeatureState, string> = { on: 'on', partial: 'partial', off: 'off', unavailable: 'n/a' };
 
@@ -36,6 +40,7 @@ async function listSuite(o: { json: boolean; offline: boolean }): Promise<number
   const got = loadSuite(o.offline, o.json);
   if (!got) return 1;
   const rows = featureStatuses(got.suite);
+  const custom = customStatuses();
   if (o.json) {
     process.stdout.write(
       JSON.stringify(
@@ -43,6 +48,9 @@ async function listSuite(o: { json: boolean; offline: boolean }): Promise<number
           package: '@pulpfixer/suite',
           version: got.version,
           features: rows.map((r) => ({ ...r.feature, state: r.state, detail: r.detail })),
+          customExtensions: Array.isArray(custom)
+            ? custom.map((r) => ({ name: r.entry.name, source: r.entry.source, state: r.state, version: r.version, loadedIn: r.loadedIn, detail: r.detail }))
+            : [],
         },
         null,
         2,
@@ -52,6 +60,8 @@ async function listSuite(o: { json: boolean; offline: boolean }): Promise<number
   }
   const c = out();
   printList(rows, c);
+  if ('error' in custom) process.stderr.write(`${badgeLabel('warning', err())} custom extensions: ${custom.error}\n`);
+  else if (custom.length) process.stdout.write(`\n${customLines(custom).join('\n')}\n`);
   process.stdout.write(`\n${c.dim(`new repos go in ${shortHome(reposDir())}  (`)}${termLine('pf suite config', c)}${c.dim(')')}\n`);
   if (!interactive()) {
     process.stdout.write(`\n${c.dim('enable:')} ${termLine('pf suite enable <feature>', c)}\n`);
@@ -76,7 +86,7 @@ export const suiteCommand: Command = {
   name: 'suite',
   summary: 'List, enable and configure the pulpfixer suite: Cursor setup, optional Obsidian',
   group: 'Tools',
-  usage: 'pf suite [list [--json] [--offline] | enable [<feature>...] [--vault <path|name>] [--no-bridge] [--yes] [--dry-run] [--offline] | config [get|set|unset <key> [<value>]] [--json]]',
+  usage: 'pf suite [list [--json] [--offline] | enable [<feature>...] [--vault <path|name>] [--no-bridge] [--yes] [--dry-run] [--offline] | config [get|set|unset <key> [<value>]] [--json] | ext [list|add|remove|update] ...]',
   async run(_ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
@@ -92,6 +102,7 @@ export const suiteCommand: Command = {
     }
     const sub = rest.shift() ?? 'list';
     if (sub === 'config') return runSuiteConfig(rest, { json });
+    if (sub === 'ext') return runSuiteExt(rest, { json, yes, dryRun, offline });
     const unknownFlag = rest.find((a) => a.startsWith('-'));
     if (unknownFlag) {
       process.stderr.write(`${badgeLabel('error', err())} unknown option ${unknownFlag}\n${USAGE}\n`);

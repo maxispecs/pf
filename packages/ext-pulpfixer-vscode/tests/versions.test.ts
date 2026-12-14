@@ -197,6 +197,12 @@ test('feature levels order the rows: main, stack, promoted, then each category w
 	// Without categories the regular packages still come first among the rest.
 	const plain = parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"a":{"version":"1.0"},"b":{"version":"1.0","featured":"regular"}}}')!;
 	assert.deepEqual(versionsState(plain, { stackDone: false, canBump: true }).rows.map(r => r.label), ['stack', 'b', 'a']);
+	// Only a stack version: the row is named after the repo. With packages it stays "stack".
+	const only = parseVersionsFile('{"stack":{"version":"1.0"}}')!;
+	const named = versionsState(only, { stackDone: false, canBump: true, repoName: 'my-repo' }).rows;
+	assert.deepEqual(named.map(r => [r.target, r.label]), [['stack', 'my-repo']]);
+	assert.equal(versionsState(only, { stackDone: false, canBump: true }).rows[0].label, 'stack');
+	assert.equal(versionsState(plain, { stackDone: false, canBump: true, repoName: 'my-repo' }).rows[0].label, 'stack');
 });
 
 test('a legacy featured array is read as promoted and a write drops it; odd values are ignored', () => {

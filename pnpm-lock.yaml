@@ -188,6 +188,15 @@ importers:
         specifier: workspace:*
         version: link:../kit
 
+  packages/plugin-mount:
+    dependencies:
+      '@pulpfixer/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@pulpfixer/plugin-aws':
+        specifier: workspace:*
+        version: link:../plugin-aws
+
   packages/plugin-pdf:
     dependencies:
       '@pulpfixer/kit':
@@ -245,6 +254,9 @@ importers:
       '@pulpfixer/plugin-json':
         specifier: workspace:*
         version: link:../plugin-json
+      '@pulpfixer/plugin-mount':
+        specifier: workspace:*
+        version: link:../plugin-mount
       '@pulpfixer/plugin-pdf':
         specifier: workspace:*
         version: link:../plugin-pdf

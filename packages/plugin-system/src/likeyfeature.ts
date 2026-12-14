@@ -27,11 +27,12 @@ import {
   stagedVersionOf,
   wrapperText,
   type ExtensionBuild,
-  type ExtensionSpec,
   type FetchedBuild,
+  type HostedSpec,
   type LoadedState,
 } from './chromeext.js';
 import { chromeInstalled } from './chromefeature.js';
+import { LIKEY_NAME, customStatus, readCustom, replacesLikey } from './customext.js';
 import { featureRecorded, recordEnabled, suiteStatePath } from './suitestate.js';
 import type { SuiteFeature } from './suitefile.js';
 
@@ -57,7 +58,7 @@ export const LIKEY_BUILD_DIR = BUILD_DIR;
 /** The name the host is registered under; the extension asks for the same one (`HOST_NAME` in its `remote.ts`). */
 export const HOST_NAME = 'com.pulpfixer.likey';
 
-const LIKEY: ExtensionSpec = {
+const LIKEY: HostedSpec = {
   label: 'Likey',
   pkg: LIKEY_PACKAGE,
   folder: 'likey',
@@ -118,6 +119,8 @@ export const setupHelper = (buildDir: string): { registered: string[]; extension
 // ---- status, enable, update ------------------------------------------------------------------------------
 
 export function likeyFeatureStatus(feature: SuiteFeature): { feature: SuiteFeature; state: 'on' | 'partial' | 'off' | 'unavailable'; detail: string } {
+  const custom = replacedBy();
+  if (custom) return { feature, state: custom.state, detail: `replaced by the custom extension likey (pf suite ext): ${custom.detail}` };
   const { extension } = likeyPaths();
   const recorded = featureRecorded(LIKEY_FEATURE);
   const where = shortHome(extension);
@@ -133,6 +136,13 @@ export function likeyFeatureStatus(feature: SuiteFeature): { feature: SuiteFeatu
   if (loaded.loadedIn.length) return { feature, state: 'on', detail: `v${version} loaded in ${loaded.loadedIn.join(', ')}${helper}` };
   if (!loaded.checked) return { feature, state: 'on', detail: `v${version} ready in ${where} (no browser profile found to check)${helper}` };
   return { feature, state: 'partial', detail: `v${version} ready in ${where}, not loaded in a browser yet: chrome://extensions, Load unpacked${helper}` };
+}
+
+/** The custom extension named `likey` (`customext.ts`), which owns this feature's folder; null when there is none. */
+function replacedBy(): { state: 'on' | 'partial' | 'off'; detail: string } | null {
+  const got = readCustom();
+  const entry = 'extensions' in got ? got.extensions.find((x) => x.name === LIKEY_NAME) : undefined;
+  return entry ? customStatus(entry) : null;
 }
 
 /** The steps left once the folder is staged. */
@@ -163,6 +173,7 @@ export async function enableLikey(feature: SuiteFeature, opts: { yes?: boolean; 
     return 1;
   };
   const { extension } = likeyPaths();
+  if (replacesLikey()) return fail('Likey is replaced by a custom extension named likey', 'pf suite ext list shows it; pf suite ext remove likey gives this feature the folder back');
 
   say(c.bold('Likey (Chrome extension)'));
   say(`  does      saves a page or a selection from any site; its page lists them newest first`);
@@ -213,6 +224,10 @@ export async function enableLikey(feature: SuiteFeature, opts: { yes?: boolean; 
 export async function updateLikey(opts: { check?: boolean; dryRun?: boolean; offline?: boolean } = {}): Promise<number> {
   if (!featureRecorded(LIKEY_FEATURE)) return 0;
   const r = reporter(out());
+  if (replacesLikey()) {
+    r.info('Likey is replaced by the custom extension likey: its own update step keeps it current');
+    return 0;
+  }
   const have = stagedVersion();
   const got = fetchLikey({ offline: opts.offline ?? false });
   if ('error' in got) {

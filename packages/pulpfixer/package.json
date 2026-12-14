@@ -25,6 +25,7 @@
     "@pulpfixer/plugin-excel": "workspace:*",
     "@pulpfixer/plugin-io": "workspace:*",
     "@pulpfixer/plugin-json": "workspace:*",
+    "@pulpfixer/plugin-mount": "workspace:*",
     "@pulpfixer/plugin-pdf": "workspace:*",
     "@pulpfixer/plugin-s3": "workspace:*",
     "@pulpfixer/plugin-system": "workspace:*",

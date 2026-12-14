@@ -19,6 +19,7 @@ const meta: MetaRecord = {
   pdf: 'PDF plugin',
   excel: 'Excel plugin',
   s3: 'S3 plugin',
+  mount: 'Mount plugin (S3 in Finder)',
   'anonymization-project': 'Anonymization project',
   'writing-a-query-package': 'Writing a query package',
   'writing-a-pipe-package': 'Writing a pipe package',

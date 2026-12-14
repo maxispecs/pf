@@ -27,17 +27,28 @@ export interface ExtensionSpec {
   folder: string;
   /** An environment variable naming a local build folder instead of the registry (a checkout, tests). */
   sourceEnv: string;
+  /**
+   * The host fields below are all or none. An extension with none (a custom one, see `customext.ts`) brings its
+   * own host and pf stages and registers nothing for it.
+   */
   /** The native messaging host name the extension asks for. */
-  hostName: string;
+  hostName?: string;
   /** The built host script, inside the `host` folder next to the build (`dist/host`). */
-  hostFile: string;
+  hostFile?: string;
   /** The wrapper script's name. */
-  wrapperName: string;
+  wrapperName?: string;
   /** The `description` of the host manifest. */
-  hostDescription: string;
+  hostDescription?: string;
   /** The comment that tells a reader who wrote the wrapper. */
-  wrapperNote: string;
+  wrapperNote?: string;
 }
+
+/** An `ExtensionSpec` that has a pf-managed native messaging host. */
+export type HostedSpec = ExtensionSpec & Required<Pick<ExtensionSpec, 'hostName' | 'hostFile' | 'wrapperName' | 'hostDescription' | 'wrapperNote'>>;
+
+/** Does pf manage a host for this extension? (Narrows the spec.) */
+export const hasHost = (spec: ExtensionSpec): spec is HostedSpec =>
+  spec.hostName !== undefined && spec.hostFile !== undefined && spec.wrapperName !== undefined && spec.hostDescription !== undefined && spec.wrapperNote !== undefined;
 
 /** Where the build sits inside the package. A package says so in `pf.chromeExtension.dir`; only this value is accepted. */
 export const BUILD_DIR = 'dist/extension';
@@ -58,7 +69,8 @@ export interface ExtensionPaths {
 export const extensionPaths = (spec: ExtensionSpec): ExtensionPaths => {
   const root = path.join(pfHome(), 'chrome', spec.folder);
   const host = path.join(root, 'host');
-  return { root, extension: path.join(root, 'extension'), host, hostScript: path.join(host, spec.hostFile), hostWrapper: path.join(host, spec.wrapperName) };
+  // for an extension with no pf host, `hostScript` and `hostWrapper` name nothing real and are never used
+  return { root, extension: path.join(root, 'extension'), host, hostScript: path.join(host, spec.hostFile ?? 'host.mjs'), hostWrapper: path.join(host, spec.wrapperName ?? 'host') };
 };
 
 // ---- the build -------------------------------------------------------------------------------------------
@@ -144,7 +156,7 @@ export function fetchBuild(spec: ExtensionSpec, opts: { offline?: boolean } = {}
 // ---- staging ---------------------------------------------------------------------------------------------
 
 /** Every file of a build as relative paths. Refuses a symlink or anything that is not a plain file or folder: Chrome would follow it. */
-function listFiles(dir: string): string[] | string {
+export function listFiles(dir: string): string[] | string {
   const files: string[] = [];
   let bytes = 0;
   const walk = (rel: string): string | null => {
@@ -314,7 +326,7 @@ export function wrapperText(note: string, node: string, script: string, arg: str
 }
 
 /** The manifest a browser reads to find the host: only the extension's own id may start it. */
-export function manifestFor(spec: ExtensionSpec, extensionId: string, wrapper: string): Record<string, unknown> {
+export function manifestFor(spec: HostedSpec, extensionId: string, wrapper: string): Record<string, unknown> {
   return {
     name: spec.hostName,
     description: spec.hostDescription,
@@ -325,7 +337,7 @@ export function manifestFor(spec: ExtensionSpec, extensionId: string, wrapper: s
 }
 
 /** Copy the host script next to a wrapper that runs it with `arg`. Returns an error message, or null. */
-export function stageHostFor(spec: ExtensionSpec, hostSource: string, arg: string, node: string = process.execPath): string | null {
+export function stageHostFor(spec: HostedSpec, hostSource: string, arg: string, node: string = process.execPath): string | null {
   const { host, hostScript, hostWrapper } = extensionPaths(spec);
   try {
     if (!fs.statSync(hostSource).isFile()) return `${hostSource} is not a file`;
@@ -343,7 +355,7 @@ export function stageHostFor(spec: ExtensionSpec, hostSource: string, arg: strin
 }
 
 /** Register the host in every browser data folder that exists (macOS and Linux; Windows would need the registry). Returns the browsers. */
-export function registerHostFor(spec: ExtensionSpec, extensionId: string, dirs: string[] = browserDataDirs()): string[] {
+export function registerHostFor(spec: HostedSpec, extensionId: string, dirs: string[] = browserDataDirs()): string[] {
   const done: string[] = [];
   const body = JSON.stringify(manifestFor(spec, extensionId, extensionPaths(spec).hostWrapper), null, 2) + '\n';
   for (const dir of dirs) {
@@ -365,6 +377,7 @@ export function registerHostFor(spec: ExtensionSpec, extensionId: string, dirs: 
 
 /** Browsers whose NativeMessagingHosts folder holds our manifest, with the wrapper in place. */
 export function helperRegisteredFor(spec: ExtensionSpec, dirs: string[] = browserDataDirs()): string[] {
+  if (!hasHost(spec)) return [];
   if (!fs.existsSync(extensionPaths(spec).hostWrapper)) return [];
   return dirs.filter((d) => fs.existsSync(path.join(d, 'NativeMessagingHosts', `${spec.hostName}.json`))).map((d) => path.basename(d));
 }
@@ -374,6 +387,7 @@ export function helperRegisteredFor(spec: ExtensionSpec, dirs: string[] = browse
  * older one) or without a manifest key is a warning, not a failure. `arg` is the host script's one argument.
  */
 export function setupHelperFor(spec: ExtensionSpec, buildDir: string, arg: string): { registered: string[]; extensionId: string } | { warning: string } {
+  if (!hasHost(spec)) return { warning: `${spec.label} has no pf helper (it brings its own host)` };
   const id = buildExtensionId(extensionPaths(spec).extension);
   if (!id) return { warning: `this ${spec.label} build has no stable extension id, so its pf helper is not available yet` };
   const source = path.join(path.dirname(buildDir), 'host', spec.hostFile);
