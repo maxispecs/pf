@@ -158,9 +158,8 @@ export const describeSource = (entry: CustomExtension): string => ('package' in 
 /** The stable folder to pick in Load unpacked. */
 export const customExtensionPath = (name: string): string => extensionPaths({ label: name, pkg: name, folder: name, sourceEnv: '' }).extension;
 
-/** The newest modification time under `dir/src`, or null when there is no such folder (bounded, no symlinks followed). */
-function newestSource(dir: string): number | null {
-  const root = path.join(dir, 'src');
+/** The newest modification time under each folder's `src`, or null when there is none (bounded, no symlinks followed). */
+function newestSource(dirs: string[]): number | null {
   let newest: number | null = null;
   let seen = 0;
   const walk = (d: string): void => {
@@ -181,13 +180,28 @@ function newestSource(dir: string): number | null {
       }
     }
   };
-  walk(root);
+  for (const dir of dirs) walk(path.join(dir, 'src'));
   return newest;
 }
 
+/** Is `rel` a relative path of plain segments (`dist/extension`, `apps/chrome-ext/dist/extension`)? */
+const isPlainRelative = (rel: string): boolean =>
+  rel.length > 0 && rel.length <= 200 && !rel.includes('\\') && !path.posix.isAbsolute(rel) && rel.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
+
+/** The folders between `build` and `root` (both included) that hold a `package.json`: whose `src` the build comes from. */
+function packageFolders(root: string, build: string): string[] {
+  const found: string[] = [];
+  for (let d = path.dirname(build); d.startsWith(root); d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, 'package.json'))) found.push(d);
+    if (d === root) break;
+  }
+  return found;
+}
+
 /**
- * The build of a `dir` source: `<dir>/dist/extension`, only when the repo's `package.json` says so
- * (`pf.chromeExtension.dir`), like a registry package. pf never builds it. `note` warns when `src` is newer.
+ * The build of a `dir` source: the folder its `package.json` names in `pf.chromeExtension.dir` (`dist/extension`, or
+ * a path inside the repo such as `apps/chrome-ext/dist/extension` for a monorepo; it must stay inside it). pf never
+ * builds it. `note` warns when a `src` of the repo or of the package that holds the build is newer.
  */
 export function readDirBuild(dir: string): FetchedBuild | { error: string } {
   let stat: fs.Stats;
@@ -199,15 +213,20 @@ export function readDirBuild(dir: string): FetchedBuild | { error: string } {
   if (!stat.isDirectory()) return { error: `${shortHome(dir)} is not a folder` };
   const pkg = readJson<{ pf?: { chromeExtension?: { dir?: unknown } } }>(dir, 'package.json');
   if (!pkg) return { error: `${shortHome(dir)} has no package.json` };
-  if (pkg.pf?.chromeExtension?.dir !== BUILD_DIR) return { error: `${shortHome(dir)}/package.json does not say where its build is ("pf.chromeExtension.dir": "${BUILD_DIR}")` };
-  const build = path.join(dir, ...BUILD_DIR.split('/'));
-  if (!fs.existsSync(build)) return { error: `${shortHome(dir)} has no ${BUILD_DIR}: build it first (pnpm build)` };
+  const declared = pkg.pf?.chromeExtension?.dir;
+  if (typeof declared !== 'string') return { error: `${shortHome(dir)}/package.json does not say where its build is ("pf.chromeExtension.dir": "${BUILD_DIR}")` };
+  if (!isPlainRelative(declared)) return { error: `${shortHome(dir)}/package.json: "pf.chromeExtension.dir" must be a relative path inside the folder (like "${BUILD_DIR}"), not "${declared}"` };
+  const build = path.join(dir, ...declared.split('/'));
+  if (!fs.existsSync(build)) return { error: `${shortHome(dir)} has no ${declared}: build it first (pnpm build)` };
+  const realRoot = fs.realpathSync(dir);
+  const realBuild = fs.realpathSync(build);
+  if (!realBuild.startsWith(realRoot + path.sep)) return { error: `${shortHome(build)} leads outside ${shortHome(dir)}` };
   const checked = checkBuild(build);
   if (typeof checked === 'string') return { error: `${shortHome(build)} is unusable: ${checked}` };
   let note: string | undefined;
-  const src = newestSource(dir);
+  const src = newestSource([...new Set([dir, ...packageFolders(dir, build)])]);
   const built = fs.statSync(path.join(build, 'manifest.json')).mtimeMs;
-  if (src !== null && src > built) note = `the sources in ${shortHome(dir)} are newer than ${BUILD_DIR}: rebuild it (pnpm build)`;
+  if (src !== null && src > built) note = `the sources in ${shortHome(dir)} are newer than ${declared}: rebuild it (pnpm build)`;
   return { dir: build, version: checked.version, source: 'local', ...(note ? { note } : {}) };
 }
 
@@ -306,7 +325,7 @@ export async function addCustom(entry: CustomExtension, opts: { yes?: boolean; d
   const extension = extensionPaths(spec).extension;
 
   say(c.bold(`Custom Chrome extension ${entry.name}`));
-  say(`  source    ${c.bold(describeSource(entry))}${'dir' in entry.source ? c.dim(` (its ${BUILD_DIR}; pf does not build it)`) : c.dim(' (the latest version on the registry)')}`);
+  say(`  source    ${c.bold(describeSource(entry))}${'dir' in entry.source ? c.dim(' (the build its package.json names; pf does not build it)') : c.dim(' (the latest version on the registry)')}`);
   say(`  copies    the build to ${c.bold(shortHome(extension))} ${c.dim('(kept current by pf update)')}`);
   say(`  records   ${c.dim('the entry in ' + shortHome(customFile()))}`);
   say(`  note      pf registers no native messaging host for it: the extension brings its own. Chrome cannot be told to load it: that is one step in Chrome (below)`);

@@ -140,6 +140,36 @@ test('readDirBuild wants a package.json that declares the build, a build, and sa
   assert.match((readDirBuild(repo) as { note: string }).note, /newer than dist\/extension: rebuild/);
 });
 
+test('readDirBuild follows a monorepo root to the build it names, and refuses a path that leaves the folder', () => {
+  const repo = tmp('custom-mono');
+  write(path.join(repo, 'package.json'), JSON.stringify({ name: 'mono', private: true, pf: { chromeExtension: { dir: 'apps/ext/dist/extension' } } }));
+  write(path.join(repo, 'apps', 'ext', 'package.json'), JSON.stringify({ name: '@pf-ext/mine', version: '2.0.0' }));
+  write(path.join(repo, 'apps', 'ext', 'src', 'a.ts'), '// source');
+  const dist = path.join(repo, 'apps', 'ext', 'dist', 'extension');
+  fs.mkdirSync(path.dirname(dist), { recursive: true });
+  fs.cpSync(makeBuild('2.0.0'), dist, { recursive: true });
+  const later = new Date(Date.now() + 60_000);
+  fs.utimesSync(path.join(dist, 'manifest.json'), later, later);
+
+  const got = readDirBuild(repo);
+  assert.ok(!('error' in got), JSON.stringify(got));
+  assert.equal(got.dir, dist);
+  assert.equal(got.version, '2.0.0');
+  assert.equal(got.note, undefined);
+  const future = new Date(Date.now() + 3_600_000);
+  fs.utimesSync(path.join(repo, 'apps', 'ext', 'src', 'a.ts'), future, future);
+  assert.match((readDirBuild(repo) as { note: string }).note, /newer than apps\/ext\/dist\/extension/);
+
+  for (const bad of ['../elsewhere', '/abs/dist', 'a/../b', './dist', 'a\\b', '']) {
+    write(path.join(repo, 'package.json'), JSON.stringify({ pf: { chromeExtension: { dir: bad } } }));
+    assert.ok('error' in readDirBuild(repo), bad);
+  }
+  const outside = makeBuild('3.0.0');
+  fs.symlinkSync(outside, path.join(repo, 'linked'));
+  write(path.join(repo, 'package.json'), JSON.stringify({ pf: { chromeExtension: { dir: 'linked' } } }));
+  assert.match((readDirBuild(repo) as { error: string }).error, /leads outside/);
+});
+
 test('buildDigest changes with content, not just with the version', () => {
   const a = makeBuild('1.0.0');
   const b = makeBuild('1.0.0');
