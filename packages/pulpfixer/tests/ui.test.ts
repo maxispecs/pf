@@ -97,20 +97,27 @@ test('colors turn off with NO_COLOR and stripAnsi removes escapes', () => {
 });
 
 test('a standalone pf is bold red in every style, paths and files are left alone', () => {
-  const saved = { n: process.env.NO_COLOR, f: process.env.FORCE_COLOR };
-  process.env.FORCE_COLOR = '1';
-  delete process.env.NO_COLOR;
-  const c = palette(process.stdout);
-  const pf = '\x1b[1;31mpf\x1b[0m';
-  assert.equal(c.dim('run pf update'), `\x1b[2mrun ${pf}\x1b[2m update\x1b[0m`);
-  assert.equal(c.bold('pf'), `\x1b[1m${pf}\x1b[1m\x1b[0m`);
-  assert.equal(c.cyan('./pf ~/.pf/skills pulpfixer.json @pf-plugins/x pf_deploy'), '\x1b[36m./pf ~/.pf/skills pulpfixer.json @pf-plugins/x pf_deploy\x1b[0m');
-  assert.equal(c.bold(c.red('pf')), '\x1b[1m\x1b[31mpf\x1b[0m\x1b[0m');
-  assert.equal(redPf('(pf)', '', true), `(${pf})`);
-  assert.equal(redPf('pf', '', false), 'pf');
-  assert.match(renderBanner({ version: '2.0.0' }, c), /^\x1b\[1m\x1b\[31mpf\x1b\[0m\x1b\[0m /);
-  if (saved.n === undefined) delete process.env.NO_COLOR; else process.env.NO_COLOR = saved.n;
-  if (saved.f === undefined) delete process.env.FORCE_COLOR; else process.env.FORCE_COLOR = saved.f;
+  const saved = { n: process.env.NO_COLOR, f: process.env.FORCE_COLOR, gray: process.env.PF_BANNER_GRAY };
+  try {
+    process.env.FORCE_COLOR = '1';
+    delete process.env.NO_COLOR;
+    // The editor's action terminals set this; the default banner is still bold red.
+    delete process.env.PF_BANNER_GRAY;
+    const c = palette(process.stdout);
+    const pf = '\x1b[1;31mpf\x1b[0m';
+    assert.equal(c.dim('run pf update'), `\x1b[2mrun ${pf}\x1b[2m update\x1b[0m`);
+    assert.equal(c.bold('pf'), `\x1b[1m${pf}\x1b[1m\x1b[0m`);
+    assert.equal(c.cyan('./pf ~/.pf/skills pulpfixer.json @pf-plugins/x pf_deploy'), '\x1b[36m./pf ~/.pf/skills pulpfixer.json @pf-plugins/x pf_deploy\x1b[0m');
+    assert.equal(c.bold(c.red('pf')), '\x1b[1m\x1b[31mpf\x1b[0m\x1b[0m');
+    assert.equal(redPf('(pf)', '', true), `(${pf})`);
+    assert.equal(redPf('pf', '', false), 'pf');
+    assert.match(renderBanner({ version: '2.0.0' }, c), /^\x1b\[1m\x1b\[31mpf\x1b\[0m\x1b\[0m /);
+  } finally {
+    for (const [k, v] of [['NO_COLOR', saved.n], ['FORCE_COLOR', saved.f], ['PF_BANNER_GRAY', saved.gray]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });
 
 test('picker rows group items and keep selection indexes', () => {
