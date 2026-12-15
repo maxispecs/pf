@@ -104,6 +104,15 @@ export function shouldResetPermissions(opts: { kind: SigningKind; hadApp: boolea
   return opts.oldRequirement !== opts.newRequirement;
 }
 
+/**
+ * After a rebuild, should the new app re-check Chrome Automation? Only when the Chrome category is on and this build
+ * replaced an existing helper. A refresh that keeps the executable, and a first install, do not: a Don't Allow stays
+ * until a later rebuild. The requirement text can be unchanged while macOS still refuses the new binary.
+ */
+export function shouldAskAutomation(opts: { chrome: boolean; replaced: boolean }): boolean {
+  return opts.chrome && opts.replaced;
+}
+
 export type SigningPlan = 'use' | 'create' | 'adhoc';
 
 /** What to do about the identity: use the one that exists, create it (a terminal and not turned off), or fall back to ad hoc. */

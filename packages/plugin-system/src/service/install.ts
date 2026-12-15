@@ -20,6 +20,7 @@ import {
   findIdentity,
   planSigning,
   requirementHasCertificate,
+  shouldAskAutomation,
   shouldResetPermissions,
   signRequirement,
   tccResetArgv,
@@ -43,6 +44,16 @@ import {
 export const LABEL = 'com.pulpfixer.service';
 export const SERVICE_SCHEMA = 2;
 export const EXECUTABLE = 'pulpfixer';
+
+/** `lsregister`, so `tccutil` can resolve the bundle id of an app that does not live in `/Applications`. */
+export const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+
+/** One-shot file next to the app: the helper binary was replaced and should re-check Chrome Automation. */
+export const AUTOMATION_ASK_NAME = 'automation-ask';
+
+/** What `pf update` and `pf service repair` tell the user when the new app may ask to control Chrome. */
+export const AUTOMATION_ASK_NOTE =
+  'macOS may ask to let pulpfixer control Google Chrome. Allow it: that is what makes the Chrome category work for this build. System Settings can still show an older copy as allowed.';
 
 /**
  * The designated requirement of the **ad hoc** fallback signature (no certificate found and none could be made, see
@@ -314,6 +325,22 @@ export function dataStamp(dir: string = serviceSourceDir()): string {
   }
 }
 
+/** Register `app` with Launch Services (`lsregister -f`) so a later `tccutil` finds its bundle id. */
+export function lsregisterArgv(app: string): string[] {
+  return [LSREGISTER, '-f', app];
+}
+
+/** `~/.pf/service/automation-ask` (or that file in `dir`). */
+export function automationAskPath(dir: string = path.join(pfHome(), 'service')): string {
+  return path.join(dir, AUTOMATION_ASK_NAME);
+}
+
+/** Write the one-shot ask flag (folder 0700, file 0600, atomic). The new app deletes it after one attempt. */
+export function writeAutomationAsk(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeAtomic(path.join(dir, AUTOMATION_ASK_NAME), JSON.stringify({ at: new Date().toISOString() }) + '\n', 0o600);
+}
+
 /** The designated requirement of the signed app, or '' when it cannot be read. */
 export function designatedRequirement(app: string): string {
   const r = capture(['codesign', '-d', '-r-', app], { timeout: 15_000 });
@@ -552,13 +579,28 @@ async function buildAndLoad(version?: string, canCreate: boolean = canCreateIden
   const oldRequirement = hadApp ? designatedRequirement(paths.app) : '';
   const newRequirement = designatedRequirement(staged);
   const reset = shouldResetPermissions({ kind: signing.kind, hadApp, oldRequirement, newRequirement });
+  // a same certificate can still leave Settings showing a grant the new binary does not satisfy
+  const ask = shouldAskAutomation({ chrome: featureRecorded('chrome'), replaced: hadApp });
 
   await stopLegacy();
   await unload();
-  // the entry macOS holds no longer matches this build (Settings still shows it on): clear it so the next ask is a fresh one
-  if (reset) capture(tccResetArgv(LABEL), { timeout: 15_000 });
+  // the new bundle has to be in place before Launch Services and tccutil are asked about it
   fs.rmSync(paths.app, { recursive: true, force: true });
   fs.renameSync(staged, paths.app);
+  // an unregistered bundle makes `tccutil` exit with "no such bundle identifier" and leaves the stale row
+  capture(lsregisterArgv(paths.app), { timeout: 20_000 });
+  if (reset) {
+    const cleared = capture(tccResetArgv(LABEL), { timeout: 15_000 });
+    if (!cleared.ok) {
+      const why = (cleared.stderr || cleared.stdout).trim().split('\n').slice(-2).join(' ');
+      say(out().yellow(`  could not reset the Automation entry${why ? `: ${why}` : ''}`));
+    }
+  }
+  if (ask) {
+    writeAutomationAsk(paths.dir);
+    // before the app starts, so it is on screen when the consent dialog appears
+    say(out().dim(`  ${AUTOMATION_ASK_NOTE}`));
+  }
   writeServiceConfig(paths);
   writeAtomic(paths.launchAgent, launchAgentPlist(paths.binary, paths.log));
   const failed = await load(paths);
@@ -571,13 +613,6 @@ async function buildAndLoad(version?: string, canCreate: boolean = canCreateIden
     if (notRunning) return { message: 'the service was installed but is not running', hint: notRunning };
   }
   removeLegacy();
-  if (reset && hadApp && featureRecorded('chrome')) {
-    say(
-      out().dim(
-        `  the permission entry for the new build was reset: macOS asks once more to let pulpfixer control Google Chrome (or use the link in the switcher).${signing.kind === 'adhoc' ? '' : ' Later rebuilds keep it.'}`,
-      ),
-    );
-  }
   return null;
 }
 
@@ -651,6 +686,7 @@ export async function uninstallService(opts: { yes?: boolean; dryRun?: boolean }
   fs.rmSync(paths.serviceJson, { force: true });
   fs.rmSync(paths.updateCommand, { force: true });
   fs.rmSync(paths.log, { force: true });
+  fs.rmSync(automationAskPath(paths.dir), { force: true });
   removeLegacy();
   say(`${c.green('✔')} removed`);
   return 0;
