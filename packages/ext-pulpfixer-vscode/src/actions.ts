@@ -22,6 +22,15 @@ export interface RepoAction {
 	argv: string[];
 	/** Heading the settings page lists it under (the repo's name for its own actions, `Develop` / `Agent` / `Tools` for pf's). */
 	group?: string;
+	/** Parent icon this action sits under. Absent: its own button. */
+	menu?: string;
+}
+
+/** One parent icon from `pf actions --json` (`menus`). */
+export interface RepoMenu {
+	id: string;
+	label: string;
+	icon: string;
 }
 
 /** The pf that printed the list: its version and the stack version it was built from (null: no stamp, an older pf). */
@@ -31,7 +40,7 @@ export interface PfInfo {
 }
 
 export type ParsedActions =
-	| { ok: true; repo: string | null; pf: PfInfo | null; actions: RepoAction[] }
+	| { ok: true; repo: string | null; pf: PfInfo | null; menus: RepoMenu[]; actions: RepoAction[] }
 	| { ok: false; reason: string };
 
 /** What a `when` condition is checked against. `null` / `undefined` means "could not be read". */
@@ -98,6 +107,15 @@ export function evaluateWhen(when: readonly string[], facts: ActionFacts): boole
 }
 
 const ICON_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+/** A menu id: a letter, then lowercase letters, digits and dashes. The same rule as pf's `SHORT_NAME`. */
+const MENU_ID = /^[a-z][a-z0-9-]{0,39}$/;
+
+/** True when `value` is a menu id pf will accept. */
+export function isMenuId(value: string): boolean {
+	return MENU_ID.test(value);
+}
+/** Icon a parent uses when pf named none, and when an action names a menu pf did not define. */
+export const DEFAULT_MENU_ICON = 'list-tree';
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const MAX_TEXT = 120;
@@ -129,15 +147,38 @@ export function parseAction(raw: unknown): RepoAction | undefined {
 	}
 	const icon = typeof raw.icon === 'string' && ICON_NAME.test(raw.icon) ? raw.icon : FALLBACK_ICON;
 	const group = cleanText(raw.group);
+	const menu = typeof raw.menu === 'string' && MENU_ID.test(raw.menu) ? raw.menu : undefined;
 	return {
 		id,
 		...(group ? { group } : {}),
+		...(menu ? { menu } : {}),
 		label: cleanText(raw.label) ?? id,
 		icon,
 		featured: raw.featured === true,
 		when: Array.isArray(raw.when) ? raw.when.map(cleanText).filter((c): c is string => c !== undefined) : [],
 		argv: args as string[],
 	};
+}
+
+/** The `menus` array of the document. A bad entry is dropped; a missing array is none (an older pf). */
+export function parseMenus(raw: unknown): RepoMenu[] {
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	const seen = new Set<string>();
+	const menus: RepoMenu[] = [];
+	for (const item of raw) {
+		if (!isObject(item) || typeof item.id !== 'string' || !MENU_ID.test(item.id) || seen.has(item.id)) {
+			continue;
+		}
+		seen.add(item.id);
+		menus.push({
+			id: item.id,
+			label: cleanText(item.label) ?? item.id,
+			icon: typeof item.icon === 'string' && ICON_NAME.test(item.icon) ? item.icon : DEFAULT_MENU_ICON,
+		});
+	}
+	return menus;
 }
 
 /** Parses the stdout of `pf actions [--all] --json`. */
@@ -168,7 +209,7 @@ export function parseActions(stdout: string): ParsedActions {
 			actions.push(action);
 		}
 	}
-	return { ok: true, repo: typeof doc.repo === 'string' ? doc.repo : null, pf: parsePfInfo(doc.pf), actions };
+	return { ok: true, repo: typeof doc.repo === 'string' ? doc.repo : null, pf: parsePfInfo(doc.pf), menus: parseMenus(doc.menus), actions };
 }
 
 /** The `pf` block of the document; null when an older pf did not print one. A missing stack stays null (no stamp). */
@@ -253,6 +294,65 @@ export function actionKind(id: string): ActionKind {
 		return id.endsWith(':production') || id.endsWith(':prod') ? 'production' : 'deploy';
 	}
 	return own(head) ?? 'other';
+}
+
+/** One icon on the card: a leaf action, or a parent whose `items` are the actions that share its menu. */
+export interface ActionButton {
+	id: string;
+	label: string;
+	icon: string;
+	kind: ActionKind;
+	/** Set on a parent. A leaf has none, so an older card snapshot still reads as a button that runs. */
+	items?: ActionButton[];
+}
+
+/**
+ * Featured actions that pass `when`, in pf's order, collapsed by menu. An action with no menu stays a button.
+ * The first action of a menu becomes one parent in that slot; later siblings are its items and are not also
+ * buttons. A menu pf did not define uses the id as the label and `list-tree` as the icon. One remaining child
+ * stays inside the menu, so the icon does not change shape as `when` hides the others.
+ */
+export function groupActionButtons(actions: readonly RepoAction[], menus: readonly RepoMenu[]): ActionButton[] {
+	const defined = new Map(menus.map(m => [m.id, m]));
+	const children = new Map<string, RepoAction[]>();
+	for (const action of actions) {
+		if (!action.menu) {
+			continue;
+		}
+		const list = children.get(action.menu);
+		if (list) {
+			list.push(action);
+		} else {
+			children.set(action.menu, [action]);
+		}
+	}
+	const emitted = new Set<string>();
+	const out: ActionButton[] = [];
+	const asButton = (action: RepoAction): ActionButton => ({ id: action.id, label: action.label, icon: action.icon, kind: actionKind(action.id) });
+	for (const action of actions) {
+		if (!action.menu) {
+			out.push(asButton(action));
+			continue;
+		}
+		if (emitted.has(action.menu)) {
+			continue;
+		}
+		emitted.add(action.menu);
+		const items = children.get(action.menu) ?? [];
+		if (!items.length) {
+			continue;
+		}
+		const menu = defined.get(action.menu);
+		const icon = menu && ICON_NAME.test(menu.icon) ? menu.icon : DEFAULT_MENU_ICON;
+		out.push({
+			id: action.menu,
+			label: menu?.label || action.menu,
+			icon,
+			kind: items[0] ? actionKind(items[0].id) : 'other',
+			items: items.map(asButton),
+		});
+	}
+	return out;
 }
 
 /** The pf arguments a button click runs: the action's argv plus its non-interactive flag, once. */

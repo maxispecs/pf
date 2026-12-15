@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionKind, ACTION_KINDS, compareStack, conditionHolds, evaluateWhen, parsePfInfo, type ActionFacts, buttonArgv, commandLine, diffFeatured, isMissingInterpreter, mergePath, parseAction, parseActions, quoteArg, statusNotice } from '../src/actions.ts';
+import { actionKind, ACTION_KINDS, compareStack, conditionHolds, evaluateWhen, groupActionButtons, parsePfInfo, type ActionFacts, type RepoAction, buttonArgv, commandLine, diffFeatured, isMissingInterpreter, mergePath, parseAction, parseActions, quoteArg, statusNotice } from '../src/actions.ts';
 
 const doc = (actions: unknown[], over: Record<string, unknown> = {}) =>
 	JSON.stringify({ schema: 1, repo: 'arbiter', actions, ...over });
@@ -186,4 +186,62 @@ test('actionKind groups actions into color families', () => {
 	for (const id of ['dev', 'x', 'deploy:prod', 'publish:a']) {
 		assert.ok((ACTION_KINDS as readonly string[]).includes(actionKind(id)));
 	}
+});
+
+const action = (id: string, over: Partial<RepoAction> = {}): RepoAction => ({
+	id,
+	label: id,
+	icon: 'terminal',
+	featured: true,
+	when: [],
+	argv: [id],
+	...over,
+});
+
+test('parseActions keeps schema 1 and reads an optional menu, dropping a bad one', () => {
+	const r = parseActions(doc(
+		[dev, { ...dev, id: 'admin', menu: 'services', argv: ['admin'] }, { ...dev, id: 'web', menu: 'Bad Name', argv: ['web'] }],
+		{ menus: [{ id: 'services', label: 'Services', icon: 'server' }, { id: 'apps' }, { id: 'nope name', label: 'x' }, { label: 'missing' }] },
+	));
+	assert.ok(r.ok);
+	assert.equal(r.actions.find(a => a.id === 'dev')?.menu, undefined);
+	assert.equal(r.actions.find(a => a.id === 'admin')?.menu, 'services');
+	assert.equal(r.actions.find(a => a.id === 'web')?.menu, undefined);
+	assert.deepEqual(r.menus, [
+		{ id: 'services', label: 'Services', icon: 'server' },
+		{ id: 'apps', label: 'apps', icon: 'list-tree' },
+	]);
+	const older = parseActions(doc([dev]));
+	assert.ok(older.ok);
+	assert.deepEqual(older.menus, []);
+	assert.equal(parseActions(doc([dev], { schema: 1 })).ok, true);
+});
+
+test('groupActionButtons collapses a shared menu and keeps a single child inside it', () => {
+	const menus = [{ id: 'services', label: 'Services', icon: 'server' }];
+	const visible = [
+		action('doc', { icon: 'book' }),
+		action('admin', { icon: 'server-process', menu: 'services' }),
+		action('build', { icon: 'package' }),
+		action('frontend', { icon: 'browser', menu: 'services', when: ['changes'] }),
+	];
+	const shown = visible.filter(a => evaluateWhen(a.when, { changes: 0, unpushed: 0, repoStack: '', pfStack: '1.0' }));
+	assert.deepEqual(groupActionButtons(shown, menus), [
+		{ id: 'doc', label: 'doc', icon: 'book', kind: 'docs' },
+		{
+			id: 'services',
+			label: 'Services',
+			icon: 'server',
+			kind: 'other',
+			items: [{ id: 'admin', label: 'admin', icon: 'server-process', kind: 'other' }],
+		},
+		{ id: 'build', label: 'build', icon: 'package', kind: 'build' },
+	]);
+	const both = visible.filter(a => evaluateWhen(a.when, { changes: 2, unpushed: 0, repoStack: '', pfStack: '1.0' }));
+	const grouped = groupActionButtons(both, []);
+	const parent = grouped.find(b => b.id === 'services');
+	assert.equal(parent?.label, 'services');
+	assert.equal(parent?.icon, 'list-tree');
+	assert.deepEqual(parent?.items?.map(i => i.id), ['admin', 'frontend']);
+	assert.equal(grouped.some(b => b.id === 'admin'), false);
 });

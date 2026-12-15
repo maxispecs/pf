@@ -67,11 +67,12 @@ pf agent                                   # interactive session in this repo
 pf agent "fix the failing test"            # start with a task
 pf agent --agent codex                     # claude | codex | cursor (also PF_AGENT, or "agent" in ~/.pf/config.json)
 pf agent --profile side "check the alb"    # use another profile for this session
+pf agent --role aws-troubleshoot "502s"    # one role: its tools, variables and notes
 pf agent use claude                        # save the default agent CLI
 pf agent --dry-run                         # print the persona and the command, start nothing
 ```
 
-`pf a` is short for `pf agent`, and `pf t` starts [troubleshooting](/agent/troubleshoot). The first time several agent CLIs are installed, pf asks which one to use and remembers it. `pf agent use cursor` also registers the pf MCP server in `~/.cursor/mcp.json`.
+`pf a` is short for `pf agent`, and `pf t` starts [troubleshooting](/agent/troubleshoot). A [role](/agent/roles) limits that one session to a chosen set of tools and notes, and can move the approval to `pf approve` in another terminal. The first time several agent CLIs are installed, pf asks which one to use and remembers it. `pf agent use cursor` also registers the pf MCP server in `~/.cursor/mcp.json`.
 
 What pf passes to each CLI:
 

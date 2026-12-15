@@ -33,9 +33,21 @@ export interface CardCommit {
 	lines?: LineStats;
 }
 
+export interface CardActionItem {
+	id: string;
+	label: string;
+	icon: string;
+	/** Color family (`actionKind`); a snapshot cached by an older version has none. */
+	kind?: string;
+}
+
+export interface CardActionButton extends CardActionItem {
+	/** Present when this button opens a menu. A snapshot from before menus existed has none. */
+	items?: CardActionItem[];
+}
+
 export interface CardActions {
-	/** `kind` is the color family (`actionKind`); a snapshot cached by an older version has none. */
-	buttons: Array<{ id: string; label: string; icon: string; kind?: string }>;
+	buttons: CardActionButton[];
 	canEdit: boolean;
 	hint: string;
 }
@@ -138,7 +150,61 @@ export function parseSnapshot(raw: unknown): CardSnapshot | undefined {
 	const changeLines = parseLineStats(s.changeLines);
 	// A snapshot from before the icon existed has none.
 	const icon = normalizeIcon(s.icon);
-	return { name: s.name, version, mains, changes, changeLines, color: s.color, logo, icon, agents: s.agents, commits, actions: s.actions, versions: parseVersionsState(s.versions) };
+	return {
+		name: s.name,
+		version,
+		mains,
+		changes,
+		changeLines,
+		color: s.color,
+		logo,
+		icon,
+		agents: s.agents,
+		commits,
+		actions: { ...s.actions, buttons: parseActionButtons(s.actions.buttons) },
+		versions: parseVersionsState(s.versions),
+	};
+}
+
+/** One button of a cached card. A bad entry is dropped, and so is a menu whose children are all unusable. */
+function parseActionButton(raw: unknown): CardActionButton | undefined {
+	if (!raw || typeof raw !== 'object') {
+		return undefined;
+	}
+	const b = raw as Partial<CardActionButton>;
+	if (typeof b.id !== 'string' || !b.id || typeof b.label !== 'string' || typeof b.icon !== 'string') {
+		return undefined;
+	}
+	const button: CardActionButton = { id: b.id, label: b.label, icon: b.icon, ...(typeof b.kind === 'string' ? { kind: b.kind } : {}) };
+	if (!Array.isArray(b.items)) {
+		return button;
+	}
+	const items: CardActionItem[] = [];
+	for (const child of b.items) {
+		if (!child || typeof child !== 'object') {
+			continue;
+		}
+		const c = child as Partial<CardActionItem>;
+		if (typeof c.id !== 'string' || !c.id || typeof c.label !== 'string' || typeof c.icon !== 'string') {
+			continue;
+		}
+		items.push({ id: c.id, label: c.label, icon: c.icon, ...(typeof c.kind === 'string' ? { kind: c.kind } : {}) });
+	}
+	if (!items.length) {
+		return undefined;
+	}
+	button.items = items;
+	return button;
+}
+
+function parseActionButtons(raw: unknown): CardActionButton[] {
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	return raw.flatMap(item => {
+		const button = parseActionButton(item);
+		return button ? [button] : [];
+	});
 }
 
 /** Escapes a value for a double-quoted HTML attribute. */

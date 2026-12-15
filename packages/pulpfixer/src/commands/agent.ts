@@ -1,6 +1,8 @@
 import os from 'node:os';
 import { writeCursorMcp } from '../agent/adapters.js';
 import { saveAgent } from '../agent/agents.js';
+import { resolveAgentRole } from '@pulpfixer/kit/roles';
+import { runAgentRole } from './agent-role.js';
 import { chooseSavedAgent, startAgent } from '../agent/launch.js';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, table, termLine } from '@pulpfixer/kit/ui/text';
@@ -12,16 +14,27 @@ export const agentCommand: Command = {
   name: 'agent',
   summary: 'Open the coding agent (Claude Code, Codex or Cursor)',
   group: 'Agent',
-  usage: 'pf agent [prompt...] [--agent claude|codex|cursor] [--profile <name>] [--dry-run] | pf agent usage [--since 7d] [--by agent|model|repo|day] [--json]',
+  usage: 'pf agent [prompt...] [--agent claude|codex|cursor] [--profile <name>] [--role <name>] [--dry-run] | pf agent role [...] | pf agent usage [--since 7d] [--by agent|model|repo|day] [--json]',
   async run(ctx, args) {
     const [before, after] = splitDashes([...args]);
     if (before[0] === 'usage') return showUsage(before.slice(1));
+    if (before[0] === 'role') return runAgentRole(ctx, before.slice(1));
     const dryRun = takeFlag(before, '--dry-run', '-n');
     if (before[0] === 'use') return useAgent(before.slice(1), dryRun);
     const agent = takeOption(before, '--agent');
     const profile = takeOption(before, '--profile');
+    const roleFlag = takeOption(before, '--role');
+    if (before.includes('--role')) {
+      process.stderr.write(`${badgeLabel('error', err())} pass a role name: ${termLine('pf agent --role <name>', err())}\n`);
+      return 2;
+    }
+    const resolved = resolveAgentRole(ctx.user, { flag: roleFlag, env: process.env.PF_AGENT_ROLE });
+    if (resolved && !resolved.role) {
+      process.stderr.write(`${badgeLabel('error', err())} no agent role named "${resolved.name}". Add it with ${termLine(`pf agent role add ${resolved.name}`, err())}.\n`);
+      return 2;
+    }
     const prompt = [...before, ...after].join(' ').trim();
-    return startAgent(ctx, { prompt, ...(agent !== undefined ? { agent } : {}), ...(profile ? { profile } : {}), dryRun });
+    return startAgent(ctx, { prompt, ...(agent !== undefined ? { agent } : {}), ...(profile ? { profile } : {}), ...(resolved ? { role: resolved.name } : {}), dryRun });
   },
 };
 

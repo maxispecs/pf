@@ -36,6 +36,16 @@ async function capture(fn: () => Promise<number>): Promise<{ code: number; stdou
 
 const run = (cwd: string, ...args: string[]) => capture(() => sdkCommand.run(buildContext(cwd), args));
 
+/** The JSON document in captured stdout. A test reporter can write beside it while stdout is redirected. */
+function parseJson(stdout: string): unknown {
+  const compact = stdout.match(/\{"schema":\d[^\n]*\}/);
+  if (compact) return JSON.parse(compact[0]);
+  const at = stdout.indexOf('{\n  "schema"');
+  assert.ok(at !== -1, stdout.slice(0, 180));
+  const text = stdout.slice(at);
+  return JSON.parse(text.slice(0, text.lastIndexOf('}') + 1));
+}
+
 /** Run `fn` with the environment variables set (undefined removes one), then put them back. */
 async function withEnv<T>(env: Record<string, string | undefined>, fn: () => Promise<T>): Promise<T> {
   const prev = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
@@ -273,16 +283,24 @@ test('pf sdk create makes a repo from the template without a question, and says 
       const name = what === 'scratch' ? folder : folder.replace(/^(pipe|query)-/, '');
       const dry = await run(cwd, 'create', name, '--what', what, '--where', 'repo', '--offline', '--no-git', '--dry-run', '--json');
       assert.equal(dry.code, 0, dry.stderr);
-      assert.equal(JSON.parse(dry.stdout).created, false);
+      assert.equal((parseJson(dry.stdout) as { created: boolean }).created, false);
       assert.equal(fs.existsSync(path.join(repos, folder)), false);
 
       const r = await run(cwd, 'create', name, '--what', what, '--where', 'repo', '--offline', '--no-git', '--summary', `my ${what}`, '--json');
       assert.equal(r.code, 0, r.stderr);
-      const doc = JSON.parse(r.stdout) as { dir: string; entry: string | null; created: boolean; kind: string };
+      const doc = parseJson(r.stdout) as { dir: string; entry: string | null; created: boolean; kind: string };
       assert.equal(doc.dir, path.join(repos, folder));
       assert.equal(doc.entry, path.join(repos, folder, entry));
-      assert.ok(!r.stderr.includes('pf repo'), 'pf repo (which can ask) is skipped without a terminal');
+      assert.match(r.stderr, /Link/, 'pf repo --no-deploy runs with no terminal');
     }
+    const scratchCfg = JSON.parse(fs.readFileSync(path.join(repos, 'my-scratch', 'pulpfixer.json'), 'utf8')) as { id: string; commands: { list: { run: string } }; actions: { repo: { featured: boolean } } };
+    assert.match(scratchCfg.id, /^[a-z0-9][a-z0-9-]+$/);
+    assert.equal(scratchCfg.commands.list.run, 'pnpm ask');
+    assert.equal(scratchCfg.actions.repo.featured, true);
+    assert.ok(fs.existsSync(path.join(home, 'repos', `${scratchCfg.id}.json`)));
+    const linked = parseJson((await run(cwd, 'library', '--json')).stdout) as { repos: { name: string }[]; remembered: { dir: string; id: string }[] };
+    assert.ok(linked.repos.some((item) => item.name === 'my-scratch'));
+    assert.ok(linked.remembered.some((item) => item.dir === path.join(repos, 'my-scratch') && item.id === scratchCfg.id));
     // a query package starts from the database it was given, sqlite when none
     assert.match(fs.readFileSync(path.join(repos, 'query-my-query', 'src', 'index.ts'), 'utf8'), /driver: 'sqlite'/);
     const pg = await run(cwd, 'create', 'pg', '--what', 'query', '--where', 'repo', '--driver', 'postgres', '--offline', '--no-git', '--json');
@@ -350,6 +368,7 @@ test('pf sdk library lists the repos folder: repos with commands of their own an
   await withEnv({ PF_REPOS_DIR: repos, PF_HOME: mkRepo() }, async () => {
     const doc = JSON.parse((await run(mkRepo(), 'library', '--json')).stdout) as {
       repos: { name: string; kind: string; package: string | null; current: boolean; commands: { name: string; summary: string }[] }[];
+      remembered: unknown[];
     };
     assert.deepEqual(doc.repos.map((r) => [r.name, r.kind, r.package]), [
       ['pipe-billing', 'pipes', 'billing'],
@@ -358,7 +377,38 @@ test('pf sdk library lists the repos folder: repos with commands of their own an
     ]);
     assert.deepEqual(doc.repos[2]!.commands, [{ name: 'hello', summary: 'Say hi' }, { name: 'build', summary: 'make' }]);
     assert.ok(doc.repos.every((r) => r.current === false));
+    assert.deepEqual(doc.remembered, []);
     assert.match((await run(mkRepo(), 'library')).stdout, /Repos[\s\S]*tool/);
+    assert.match((await run(mkRepo(), 'library')).stdout, /Remembered[\s\S]*none yet/);
+  });
+});
+
+test('pf sdk library add remembers a folder, and refuses what is not one', async () => {
+  const home = mkRepo();
+  const outside = mkRepo({ 'package.json': JSON.stringify({ name: 'side', version: '0.1.0' }), '.git/HEAD': 'ref: refs/heads/main\n' });
+  await withEnv({ PF_HOME: home, PF_REPOS_DIR: mkRepo() }, async () => {
+    const cwd = mkRepo();
+    const missing = await run(cwd, 'library', 'add', path.join(outside, 'no-such'), '--json');
+    assert.equal(missing.code, 1);
+    assert.equal(missing.stdout, '');
+    assert.equal(fs.existsSync(path.join(home, 'repos')), false, 'a missing folder writes no record');
+    const file = await run(cwd, 'library', 'add', path.join(outside, 'package.json'), '--json');
+    assert.equal(file.code, 1);
+    assert.equal(file.stdout, '');
+    assert.equal((await run(cwd, 'library', 'add')).code, 2);
+    assert.equal((await run(cwd, 'library', 'add', outside, 'extra')).code, 2);
+
+    const added = await run(cwd, 'library', 'add', outside, '--json');
+    assert.equal(added.code, 0, added.stderr);
+    const made = parseJson(added.stdout) as { schema: number; dir: string; id: string; name: string };
+    assert.equal(made.schema, 1);
+    assert.equal(made.dir, outside);
+    assert.equal(made.name, 'side');
+    assert.match(made.id, /^[a-z0-9][a-z0-9-]+$/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(outside, 'pulpfixer.json'), 'utf8')).id, made.id);
+    const doc = parseJson((await run(cwd, 'library', '--json')).stdout) as { repos: { dir: string }[]; remembered: { id: string; dir: string; name: string }[] };
+    assert.deepEqual(doc.repos, []);
+    assert.deepEqual(doc.remembered.map((r) => [r.id, r.dir, r.name]), [[made.id, outside, 'side']]);
   });
 });
 

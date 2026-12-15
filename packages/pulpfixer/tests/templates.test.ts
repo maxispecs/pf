@@ -382,6 +382,10 @@ test('the scratch template renders a private sample repo with a pf command', () 
   const pf = JSON.parse(r.byPath['pulpfixer.json']!);
   assert.equal(pf.name, 'try-1');
   assert.match(pf.commands.hello.run, /start hello$/);
+  assert.equal(pf.commands.list.run, 'pnpm ask');
+  assert.equal(pf.commands.list.icon, 'list-tree');
+  assert.equal(pf.commands.list.featured, true);
+  assert.deepEqual(pf.actions, { dev: { featured: true }, test: { featured: true }, repo: { featured: true } });
   assert.match(r.byPath['src/cli.ts']!, /\(try-1\)/);
   assert.ok('error' in resolveParams(r.t.params, { name: 'Bad Name' }));
 });

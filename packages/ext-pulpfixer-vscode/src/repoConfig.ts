@@ -34,15 +34,20 @@ export function identityVisible(o: { hasFolder: boolean; hasLogo: boolean; hasCo
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-export type ParsedSection =
-	/** The file is missing or empty, or has no `bgTone` object. */
+/** How long a display name may be. Longer text is ignored, the same as a missing name. */
+export const REPO_NAME_MAX = 80;
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+type ParsedRoot =
+	/** The file is missing or empty. */
 	| { type: 'none' }
-	| { type: 'section'; values: Record<string, unknown> }
-	/** The file is not a JSON object (or `bgTone` is not an object): it is never overwritten. */
+	| { type: 'object'; value: Record<string, unknown> }
+	/** The file is not a JSON object: it is never overwritten. */
 	| { type: 'invalid'; reason: string };
 
-/** Reads the `bgTone` section out of a config file's text (null: the file does not exist). */
-export function parseSection(text: string | null): ParsedSection {
+/** The config file as an object (null: the file does not exist). */
+function parseRoot(text: string | null): ParsedRoot {
 	if (text === null || text.trim() === '') {
 		return { type: 'none' };
 	}
@@ -52,10 +57,55 @@ export function parseSection(text: string | null): ParsedSection {
 	} catch (e) {
 		return { type: 'invalid', reason: `not valid JSON (${e instanceof Error ? e.message : String(e)})` };
 	}
-	if (!isObject(parsed)) {
-		return { type: 'invalid', reason: 'not a JSON object' };
+	return isObject(parsed) ? { type: 'object', value: parsed } : { type: 'invalid', reason: 'not a JSON object' };
+}
+
+/**
+ * Why `value` cannot be saved as the repo's display name. Empty (after trimming) is allowed: it clears the name.
+ * A usable name is trimmed text of at most {@link REPO_NAME_MAX} characters with no control characters.
+ */
+export function repoNameProblem(value: string): string | undefined {
+	const name = value.trim();
+	if (name === '') {
+		return undefined;
 	}
-	const section = parsed[SECTION];
+	if (CONTROL_CHARS.test(name)) {
+		return 'The name cannot contain control characters.';
+	}
+	if (name.length > REPO_NAME_MAX) {
+		return `The name must be at most ${REPO_NAME_MAX} characters.`;
+	}
+	return undefined;
+}
+
+/** A display name worth showing, or undefined when the value is missing or not usable. */
+export function usableRepoName(value: unknown): string | undefined {
+	if (typeof value !== 'string' || repoNameProblem(value)) {
+		return undefined;
+	}
+	return value.trim() || undefined;
+}
+
+/** The top-level `name` of a config file's text, when it is a usable display name. */
+export function readRepoName(text: string | null): string | undefined {
+	const root = parseRoot(text);
+	return root.type === 'object' ? usableRepoName(root.value.name) : undefined;
+}
+
+export type ParsedSection =
+	/** The file is missing or empty, or has no `bgTone` object. */
+	| { type: 'none' }
+	| { type: 'section'; values: Record<string, unknown> }
+	/** The file is not a JSON object (or `bgTone` is not an object): it is never overwritten. */
+	| { type: 'invalid'; reason: string };
+
+/** Reads the `bgTone` section out of a config file's text (null: the file does not exist). */
+export function parseSection(text: string | null): ParsedSection {
+	const root = parseRoot(text);
+	if (root.type !== 'object') {
+		return root;
+	}
+	const section = root.value[SECTION];
 	if (section === undefined) {
 		return { type: 'none' };
 	}
@@ -100,4 +150,37 @@ export function editSection(text: string | null, changes: Record<string, unknown
 	}
 	const trailingNewline = text === null || text.trim() === '' || text.endsWith('\n');
 	return { ok: true, text: JSON.stringify(root, null, text ? indentOf(text) : 2) + (trailingNewline ? '\n' : '') };
+}
+
+/**
+ * Sets or removes the top-level `name` (`undefined`, or blank text, removes it). Every other key, the indentation
+ * and the trailing newline are kept. Text that is not a JSON object is refused. A name that fails
+ * {@link repoNameProblem} is refused and the file is not changed.
+ */
+export function editRepoName(text: string | null, name: string | undefined): EditResult {
+	let next = name;
+	if (next !== undefined) {
+		const problem = repoNameProblem(next);
+		if (problem) {
+			return { ok: false, reason: problem };
+		}
+		const trimmed = next.trim();
+		next = trimmed === '' ? undefined : trimmed;
+	}
+	const parsed = parseRoot(text);
+	if (parsed.type === 'invalid') {
+		return { ok: false, reason: parsed.reason };
+	}
+	const doc: Record<string, unknown> = parsed.type === 'object' ? { ...parsed.value } : {};
+	if (next === undefined) {
+		delete doc.name;
+	} else {
+		doc.name = next;
+	}
+	if (text === null && Object.keys(doc).length === 0) {
+		return { ok: true, text: '' };
+	}
+	const trailingNewline = text === null || text.trim() === '' || text.endsWith('\n');
+	const indent = text && text.trim() !== '' ? indentOf(text) : 2;
+	return { ok: true, text: JSON.stringify(doc, null, indent) + (trailingNewline ? '\n' : '') };
 }

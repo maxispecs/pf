@@ -170,6 +170,21 @@ export function projectName(id: string | undefined, folder: string): string {
   return base.replace(/\.code-workspace$/, '') || folder;
 }
 
+/** How long a `pulpfixer.json` `name` may be and still be shown. The Repo Identity card uses the same limit. */
+const DISPLAY_NAME_MAX = 80;
+
+/**
+ * The name the switcher shows. A usable `pulpfixer.json` `name` (trimmed, no control characters, within the limit)
+ * wins; otherwise the id without its suffix, then the folder name.
+ */
+export function displayName(name: unknown, id: string | undefined, folder: string): string {
+  if (typeof name === 'string') {
+    const trimmed = name.trim();
+    if (trimmed && trimmed.length <= DISPLAY_NAME_MAX && !/[\u0000-\u001f\u007f]/.test(trimmed)) return trimmed;
+  }
+  return projectName(id, folder);
+}
+
 export interface FileSystem {
   readText(file: string): string | null;
   /** Real path with symlinks resolved, or null when it does not exist. */
@@ -240,12 +255,12 @@ export function describeFolder(open: OpenFolder, files: FileSystem = nodeFs, isO
   const isWorkspaceFile = open.path.endsWith('.code-workspace');
   const dir = isWorkspaceFile ? path.dirname(open.path) : open.path;
   // loadRepoConfig reads from disk; a folder that is gone simply has no config
-  const cfg: { id?: string; bgTone?: unknown } = files.isDir(dir) ? loadRepoConfig(dir) : {};
+  const cfg: { id?: string; name?: string; bgTone?: unknown } = files.isDir(dir) ? loadRepoConfig(dir) : {};
   const tone = isObject(cfg.bgTone) ? cfg.bgTone : {};
   const icon = normalizeIconName(tone.icon);
   return {
     path: open.path,
-    name: projectName(cfg.id, open.path),
+    name: displayName(cfg.name, cfg.id, open.path),
     color: normalizeColor(tone.color) ?? NEUTRAL_COLOR,
     logo: files.isDir(dir) ? resolveLogo(dir, tone.logo, files) : null,
     logoFit: tone.logoFit === 'height' ? 'height' : 'contain',

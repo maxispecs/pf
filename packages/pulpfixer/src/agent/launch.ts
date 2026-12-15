@@ -12,6 +12,7 @@ import { interactive } from '@pulpfixer/kit/util';
 import { buildLaunch, cursorMcpPath, cursorMcpRegistered, writeCursorMcp } from './adapters.js';
 import { agentInfo, installedAgents, resolveAgent, saveAgent, type AgentChoice, type AgentInfo } from './agents.js';
 import { buildPersona } from './persona.js';
+import { loadRoleContext, roleLaunchPlan, selectRoleTools } from './roles.js';
 import { runStreaming } from './stream.js';
 import { loadAgentSkills } from './tools.js';
 import { agentTools } from '../plugins/index.js';
@@ -22,6 +23,8 @@ export interface StartOptions {
   agent?: string;
   /** `--profile` value: the pf profile the agent's tools use. */
   profile?: string;
+  /** Role name. `pf agent` resolves `--role`, `PF_AGENT_ROLE` and the default before calling this. */
+  role?: string;
   dryRun?: boolean;
   /** Run the task and exit (`claude -p`), so this function returns when the task is done. */
   once?: boolean;
@@ -99,10 +102,6 @@ async function ensureCursorMcp(dryRun: boolean): Promise<void> {
 /** Launch the chosen agent CLI with the pf persona, tools and skills. */
 export async function startAgent(ctx: Context, opts: StartOptions = {}): Promise<number> {
   const c = err();
-  if (opts.profile && !ctx.user.profiles?.[opts.profile]) {
-    process.stderr.write(`${badgeLabel('error', c)} no profile named "${opts.profile}". Add it with ${termLine(`pf profile add ${opts.profile}`, c)} or list them with ${termLine('pf profile', c)}.\n`);
-    return 2;
-  }
   const choice = await resolveForLaunch(ctx, opts);
   if (!choice) return 130;
   if (!choice.agent || choice.unknown || choice.missing) {
@@ -112,14 +111,56 @@ export async function startAgent(ctx: Context, opts: StartOptions = {}): Promise
   if (choice.source === 'detected' && !interactive()) {
     process.stderr.write(`${c.dim(`using ${choice.agent.label} (auto-detected). Choose one with`)} ${termLine('pf agent use', c)}\n`);
   }
+  const named = opts.role ? ctx.user.agentRoles?.[opts.role] : undefined;
+  if (opts.role && !named) {
+    process.stderr.write(`${badgeLabel('error', c)} no agent role named "${opts.role}". Add it with ${termLine(`pf agent role add ${opts.role}`, c)}.\n`);
+    return 2;
+  }
+  const skills = loadAgentSkills(ctx);
+  const tools = agentTools(ctx);
+  let profile = opts.profile;
+  let served = tools;
+  if (named && opts.role) {
+    const notes = loadRoleContext(opts.role, named.context, ctx.repo?.root);
+    const plan = roleLaunchPlan({
+      agentId: choice.agent.id,
+      roleName: opts.role,
+      role: named,
+      ...(opts.profile ? { profileFlag: opts.profile } : {}),
+      knownTools: tools.map((t) => t.name),
+      knownSkills: skills.map((s) => s.name),
+      ...(ctx.user.profiles ? { profiles: ctx.user.profiles } : {}),
+      contextOk: notes.ok,
+      ...(!notes.ok ? { contextReason: notes.reason } : {}),
+    });
+    if (!plan.ok) {
+      process.stderr.write(`${badgeLabel('error', c)} ${plan.reason}\n`);
+      return 2;
+    }
+    profile = plan.profile;
+    const selected = selectRoleTools(tools, named, opts.role);
+    if (!selected.ok) {
+      process.stderr.write(`${badgeLabel('error', c)} role "${opts.role}" lists ${selected.unknown.join(', ')}, which is not a tool\n`);
+      return 2;
+    }
+    served = selected.tools;
+  } else if (profile && !ctx.user.profiles?.[profile]) {
+    process.stderr.write(`${badgeLabel('error', c)} no profile named "${profile}". Add it with ${termLine(`pf profile add ${profile}`, c)} or list them with ${termLine('pf profile', c)}.\n`);
+    return 2;
+  }
   if (choice.agent.id === 'cursor') await ensureCursorMcp(Boolean(opts.dryRun));
-  const persona = buildPersona(ctx, loadAgentSkills(ctx), opts.troubleshoot ? { troubleshoot: opts.troubleshoot } : {});
+  const allowedSkills = named?.skills ? skills.filter((s) => named.skills!.includes(s.name)) : skills;
+  const persona = buildPersona(ctx, allowedSkills, {
+    ...(opts.troubleshoot ? { troubleshoot: opts.troubleshoot } : {}),
+    ...(named && opts.role ? { role: { name: opts.role, role: named } } : {}),
+  });
   const launch = buildLaunch(choice.agent, {
     persona,
     prompt: opts.prompt ?? '',
     cwd: ctx.workdir,
-    tools: agentTools(ctx),
-    ...(opts.profile ? { profile: opts.profile } : {}),
+    tools: served,
+    ...(profile ? { profile } : {}),
+    ...(opts.role && named ? { role: opts.role } : {}),
     ...(opts.once ? { once: true } : {}),
   });
   if (opts.dryRun) process.stderr.write(`${c.bold('persona')}\n${persona}\n`);

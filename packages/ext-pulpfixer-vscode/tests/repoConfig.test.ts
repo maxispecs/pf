@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { editSection, identityVisible, isPfRepoConfig, parseSection, pickConfigFile } from '../src/repoConfig.ts';
+import { editRepoName, editSection, identityVisible, isPfRepoConfig, parseSection, pickConfigFile, readRepoName, repoNameProblem } from '../src/repoConfig.ts';
 
 test('pickConfigFile prefers pulpfixer.json and falls back to an unconverted pf.json', () => {
 	assert.equal(pickConfigFile(() => false), 'pulpfixer.json');
@@ -53,6 +53,40 @@ test('editSection ignores a __proto__ key', () => {
 	const r = editSection('{}', { __proto__: 1, color: '#fff' } as Record<string, unknown>);
 	assert.ok(r.ok);
 	assert.deepEqual(JSON.parse(r.text), { bgTone: { color: '#fff' } });
+});
+
+test('readRepoName keeps a usable name and ignores anything else', () => {
+	assert.equal(readRepoName(null), undefined);
+	assert.equal(readRepoName('{"id":"x"}'), undefined);
+	assert.equal(readRepoName('{"name":"  Alpha  "}'), 'Alpha');
+	assert.equal(readRepoName('{"name":""}'), undefined);
+	assert.equal(readRepoName('{"name":"bad\\nname"}'), undefined);
+	assert.equal(readRepoName(`{"name":"${'a'.repeat(81)}"}`), undefined);
+	assert.equal(readRepoName('{"name":"ok"}'), 'ok');
+	assert.equal(readRepoName('{ nope'), undefined);
+	assert.equal(repoNameProblem(''), undefined);
+	assert.equal(repoNameProblem('  Hi  '), undefined);
+	assert.match(repoNameProblem('bad\nname') ?? '', /control/);
+	assert.match(repoNameProblem('a'.repeat(81)) ?? '', /80/);
+});
+
+test('editRepoName sets and clears the name and keeps every other key', () => {
+	assert.deepEqual(editRepoName(null, 'Alpha'), { ok: true, text: '{\n  "name": "Alpha"\n}\n' });
+	assert.deepEqual(editRepoName(null, '   '), { ok: true, text: '' });
+	const text = '{\n\t"id": "repo-1",\n\t"name": "Old",\n\t"bgTone": { "color": "#fff" }\n}\n';
+	const set = editRepoName(text, '  New  ');
+	assert.ok(set.ok);
+	assert.equal(set.text, '{\n\t"id": "repo-1",\n\t"name": "New",\n\t"bgTone": {\n\t\t"color": "#fff"\n\t}\n}\n');
+	assert.equal(readRepoName(set.text), 'New');
+	const cleared = editRepoName(text, undefined);
+	assert.ok(cleared.ok);
+	assert.deepEqual(JSON.parse(cleared.text), { id: 'repo-1', bgTone: { color: '#fff' } });
+	assert.equal(readRepoName(cleared.text), undefined);
+	const noNewline = editRepoName('{"id":"a"}', 'Beta');
+	assert.ok(noNewline.ok && !noNewline.text.endsWith('\n'));
+	assert.equal(editRepoName('{ "id": ', 'Alpha').ok, false);
+	assert.equal(editRepoName('[]', 'Alpha').ok, false);
+	assert.equal(editRepoName('{"id":"a"}', 'bad\nname').ok, false);
 });
 
 test('isPfRepoConfig: any non-empty config file means the repo is set up for pf', () => {

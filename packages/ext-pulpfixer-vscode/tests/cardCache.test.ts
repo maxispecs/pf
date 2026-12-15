@@ -81,6 +81,19 @@ test('the main packages are taken from the fresh state (never the cache) and sur
 	);
 });
 
+test('parseSnapshot keeps a menu, drops a bad child, and drops a menu with none left', () => {
+	const buttons = [
+		{ id: 'dev', label: 'Run', icon: 'play' },
+		{ id: 'services', label: 'Services', icon: 'server', kind: 'other', items: [{ id: 'admin', label: 'Admin', icon: 'server' }, { id: 1 }, null] },
+		{ id: 'empty', label: 'Empty', icon: 'list-tree', items: [{ label: 'no id' }] },
+	];
+	const parsed = parseSnapshot({ ...cached, actions: { buttons, canEdit: true, hint: '' } });
+	assert.deepEqual(parsed?.actions.buttons, [
+		{ id: 'dev', label: 'Run', icon: 'play' },
+		{ id: 'services', label: 'Services', icon: 'server', kind: 'other', items: [{ id: 'admin', label: 'Admin', icon: 'server' }] },
+	]);
+});
+
 test('parseSnapshot accepts a stored snapshot and rejects anything else', () => {
 	assert.deepEqual(parseSnapshot(cached), cached);
 	assert.equal(parseSnapshot(undefined), undefined);

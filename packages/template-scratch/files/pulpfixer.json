@@ -6,6 +6,18 @@
       "description": "Run the sample command: pf hello [name]",
       "group": "Sample",
       "icon": "play"
+    },
+    "list": {
+      "run": "pnpm ask",
+      "description": "List this repo's commands",
+      "group": "Sample",
+      "icon": "list-tree",
+      "featured": true
     }
+  },
+  "actions": {
+    "dev": { "featured": true },
+    "test": { "featured": true },
+    "repo": { "featured": true }
   }
 }

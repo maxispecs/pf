@@ -1,6 +1,7 @@
 import { aboutCommand } from './about.js';
 import { actionsCommand } from './actions.js';
 import { agentCommand } from './agent.js';
+import { approveCommand } from './approve.js';
 import { artCommand } from './art.js';
 import { mcpCommand } from './mcp.js';
 import { cycleCommands } from './cycle.js';
@@ -38,6 +39,7 @@ import { pluginCommands } from '../plugins/index.js';
 export function allCommands(): Command[] {
   const all: Command[] = [
     agentCommand,
+    approveCommand,
     troubleshootCommand,
     artCommand,
     mcpCommand,

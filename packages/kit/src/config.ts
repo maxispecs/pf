@@ -17,6 +17,19 @@ export interface CustomCommand {
   featured?: boolean;
   /** Conditions that must all hold for the button to show (see `ACTION_CONDITIONS`); `[]` means always. */
   when?: string[];
+  /**
+   * Parent icon this command's button sits under (`services`). Featured actions that share a menu are one button
+   * that opens a menu of them. A short name (`SHORT_NAME`).
+   */
+  menu?: string;
+}
+
+/** One parent icon on the Repo Identity card: the `menus` section of `pulpfixer.json`, keyed by menu id. */
+export interface ActionMenu {
+  /** Tooltip of the parent icon. Absent: the menu id. */
+  label?: string;
+  /** Codicon of the parent icon. Absent: `list-tree`. */
+  icon?: string;
 }
 
 /** Per-action overrides in the `actions` section of `pulpfixer.json`, keyed by action id (`install`, `deploy:staging`, a custom command's name). */
@@ -24,6 +37,11 @@ export interface ActionOverride {
   featured?: boolean;
   icon?: string;
   when?: string[];
+  /**
+   * Menu this action's button belongs to. Beats a custom command's own `menu`.
+   * `""` takes the action out of a menu its command named. Absent: no override.
+   */
+  menu?: string;
 }
 
 /**
@@ -67,6 +85,79 @@ export interface ProfileConfig {
     region?: string;
   };
   agent?: { aws?: AgentAwsScope };
+}
+
+/** How a role asks the user before a tool changes something. */
+export const ROLE_APPROVALS = ['dialog', 'terminal', 'yubikey'] as const;
+export type RoleApproval = (typeof ROLE_APPROVALS)[number];
+
+/** A tool name pf serves (`pf_aws_describe`). `pf_role` is added for every role. */
+export const ROLE_TOOL_NAME = /^pf_[a-z0-9_]{1,64}$/;
+/** A skill name a role may allow. */
+export const ROLE_SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** A role variable name. */
+export const ROLE_VAR_KEY = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
+export const ROLE_VAR_MAX = 30;
+export const ROLE_VAR_VALUE_MAX = 200;
+export const ROLE_SUMMARY_MAX = 200;
+export const ROLE_CONTEXT_MAX = 8;
+export const ROLE_ACCOUNT_MAX = 80;
+
+/** Same shape as `PROFILE_NAME` in profiles.ts. Kept here so config does not import profiles. */
+const ROLE_PROFILE_NAME = /^[a-zA-Z0-9][\w.-]{0,63}$/;
+const SECRET_VAR = /secret|password|token|credential/i;
+const ACCESS_KEY = /(?:AKIA|ASIA)[0-9A-Z]{16}/;
+const ONE_LINE = /[\r\n\u0000-\u001f\u007f]/;
+
+/**
+ * Why a role variable cannot be stored. A variable is text the agent is meant to see
+ * (a cluster name, a service). It is never a secret.
+ */
+export function roleVarProblem(key: string, value: string): string | null {
+  if (!ROLE_VAR_KEY.test(key)) return `"${key}" is not a variable name (a letter, then letters, digits or _)`;
+  if (SECRET_VAR.test(key)) return `"${key}" looks like a secret; a role variable is shown to the agent`;
+  if (value.length > ROLE_VAR_VALUE_MAX) return `"${key}" is longer than ${ROLE_VAR_VALUE_MAX} characters`;
+  if (ONE_LINE.test(value)) return `"${key}" must be one line`;
+  if (ACCESS_KEY.test(value)) return `"${key}" looks like an access key; a role variable cannot hold one`;
+  return null;
+}
+
+/** Why a context path cannot be stored. Where it points is checked when the role is used. */
+export function contextPathProblem(spec: string): string | null {
+  const raw = spec.trim();
+  if (!raw) return 'a context path is empty';
+  if (raw.length > 300) return `"${raw}" is too long`;
+  if (ONE_LINE.test(raw)) return `"${raw}" has a control character`;
+  if (!/\.(md|txt)$/i.test(raw)) return `"${raw}" must be a .md or .txt file`;
+  return null;
+}
+
+/** Why a YubiKey OATH account name cannot be stored. The name is not a code. */
+export function yubikeyAccountProblem(name: string): string | null {
+  const n = name.trim();
+  if (!n) return 'a YubiKey approval needs the OATH account name (--yubikey-account)';
+  if (n.length > ROLE_ACCOUNT_MAX) return 'the YubiKey account name is too long';
+  if (ONE_LINE.test(n)) return 'the YubiKey account name must be one line';
+  return null;
+}
+
+/**
+ * A named agent role in `~/.pf/config.json`: which tools the agent may call, short variables,
+ * and notes about how things are set up. Optional `profile` names a project profile. Nothing secret.
+ */
+export interface AgentRole {
+  summary: string;
+  /** Name of a project profile (`profiles`) this role uses. */
+  profile?: string;
+  tools: string[];
+  /** Omitted means every skill. An empty list means none. */
+  skills?: string[];
+  vars?: Record<string, string>;
+  /** Repo-relative notes, or files under `~/.pf/agent/roles/<name>/`. */
+  context?: string[];
+  approval: RoleApproval;
+  /** OATH account `pf approve` asks when `approval` is `yubikey`. Never shown to the agent. */
+  yubikeyAccount?: string;
 }
 
 /** A configurable shortcut: `pf <name>` runs `pf <target...>`. Lives in `shortcuts` of `pulpfixer.json` or `~/.pf/config.json`. */
@@ -135,8 +226,10 @@ export interface RepoConfig {
   id?: string;
   name?: string;
   commands: Record<string, CustomCommand>;
-  /** Overrides for the buttons `pf actions` lists (`featured`, `icon`), by action id. */
+  /** Overrides for the buttons `pf actions` lists (`featured`, `icon`, `menu`), by action id. */
   actions?: Record<string, ActionOverride>;
+  /** Parent icons the Repo Identity card opens as a menu (`pf actions menu`). Keyed by menu id. */
+  menus?: Record<string, ActionMenu>;
   /** Shortcuts this repo adds (`pf shortcut add --repo`): `pf <name>` runs `pf <target...>`. */
   shortcuts?: Record<string, ShortcutDef>;
   /** Name of the user's profile this repo uses. */
@@ -159,6 +252,10 @@ export interface UserConfig {
   profiles?: Record<string, ProfileConfig>;
   /** Profile used when neither a flag, PF_PROFILE nor pulpfixer.json names one. */
   defaultProfile?: string;
+  /** Named tool and context bundles for `pf agent --role`. Absent means `pf agent` serves every tool. */
+  agentRoles?: Record<string, AgentRole>;
+  /** Role `pf agent` uses when neither `--role` nor `PF_AGENT_ROLE` names one. */
+  defaultAgentRole?: string;
   /** The user's own shortcuts (`pf shortcut add`): `pf <name>` runs `pf <target...>`. */
   shortcuts?: Record<string, ShortcutDef>;
   /** Model per agent CLI for small one-shot tasks such as commit messages (`{ "claude": "haiku" }`); `""` keeps the agent's default. Checked where it is used. */
@@ -191,6 +288,112 @@ export function parseProfile(v: unknown): ProfileConfig {
   return out;
 }
 
+function parseRoleVars(v: unknown): Record<string, string> | undefined {
+  if (!isObj(v)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(v)) {
+    if (key === '__proto__' || typeof value !== 'string') continue;
+    if (roleVarProblem(key, value)) continue;
+    if (Object.keys(out).length >= ROLE_VAR_MAX) break;
+    out[key] = value;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * One role, or undefined when it cannot be trusted: no summary, no tools, a bad approval,
+ * or `yubikey` without an account. A bad variable is dropped. A bad tool or context path
+ * drops the role, so an allowlist is never silently widened or narrowed by a typo.
+ */
+export function parseAgentRole(v: unknown): AgentRole | undefined {
+  if (!isObj(v)) return undefined;
+  const summary = typeof v.summary === 'string' ? v.summary.trim() : '';
+  if (!summary || summary.length > ROLE_SUMMARY_MAX || ONE_LINE.test(summary)) return undefined;
+  if (!Array.isArray(v.tools) || v.tools.length === 0) return undefined;
+  const tools: string[] = [];
+  for (const item of v.tools) {
+    if (typeof item !== 'string') return undefined;
+    const name = item.trim();
+    if (!ROLE_TOOL_NAME.test(name)) return undefined;
+    if (!tools.includes(name)) tools.push(name);
+  }
+  if (!tools.length) return undefined;
+  let approval: RoleApproval = 'dialog';
+  if (v.approval !== undefined) {
+    if (typeof v.approval !== 'string' || !(ROLE_APPROVALS as readonly string[]).includes(v.approval)) return undefined;
+    approval = v.approval as RoleApproval;
+  }
+  let yubikeyAccount: string | undefined;
+  if (approval === 'yubikey') {
+    if (typeof v.yubikeyAccount !== 'string' || yubikeyAccountProblem(v.yubikeyAccount)) return undefined;
+    yubikeyAccount = v.yubikeyAccount.trim();
+  }
+  let profile: string | undefined;
+  if (v.profile !== undefined) {
+    if (typeof v.profile !== 'string' || !ROLE_PROFILE_NAME.test(v.profile.trim())) return undefined;
+    profile = v.profile.trim();
+  }
+  let skills: string[] | undefined;
+  if (v.skills !== undefined) {
+    if (!Array.isArray(v.skills)) return undefined;
+    skills = [];
+    for (const item of v.skills) {
+      if (typeof item !== 'string') return undefined;
+      const name = item.trim();
+      if (!name) continue;
+      if (!ROLE_SKILL_NAME.test(name)) return undefined;
+      if (!skills.includes(name)) skills.push(name);
+    }
+  }
+  let context: string[] | undefined;
+  if (v.context !== undefined) {
+    if (!Array.isArray(v.context)) return undefined;
+    context = [];
+    for (const item of v.context) {
+      if (typeof item !== 'string') return undefined;
+      const spec = item.trim();
+      if (!spec) continue;
+      if (contextPathProblem(spec)) return undefined;
+      if (!context.includes(spec)) context.push(spec);
+    }
+    if (context.length > ROLE_CONTEXT_MAX) return undefined;
+  }
+  const vars = parseRoleVars(v.vars);
+  return {
+    summary,
+    ...(profile ? { profile } : {}),
+    tools,
+    ...(skills ? { skills } : {}),
+    ...(vars ? { vars } : {}),
+    ...(context ? { context } : {}),
+    approval,
+    ...(yubikeyAccount ? { yubikeyAccount } : {}),
+  };
+}
+
+/** Keep only well-formed roles. A bad name or a bad role is dropped. */
+export function parseAgentRoles(v: unknown): Record<string, AgentRole> | undefined {
+  if (!isObj(v)) return undefined;
+  const out: Record<string, AgentRole> = {};
+  for (const [name, role] of Object.entries(v)) {
+    if (name === '__proto__' || !SHORT_NAME.test(name)) continue;
+    const parsed = parseAgentRole(role);
+    if (parsed) out[name] = parsed;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * A menu id (`services`), `''` when the value is empty (an override that leaves the menu), or undefined when
+ * it is not a short name. A bad name is ignored, the same way a bad icon is.
+ */
+export function parseMenuRef(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const name = v.trim();
+  if (name === '') return '';
+  return SHORT_NAME.test(name) ? name : undefined;
+}
+
 /** Keep only well-formed entries of the `actions` section (a bad icon name is dropped, the rest is kept). */
 export function parseActionOverrides(v: unknown): Record<string, ActionOverride> | undefined {
   if (!isObj(v)) return undefined;
@@ -198,12 +401,31 @@ export function parseActionOverrides(v: unknown): Record<string, ActionOverride>
   for (const [id, o] of Object.entries(v)) {
     if (id === '__proto__' || !isObj(o)) continue;
     const when = parseWhen(o.when);
+    const menu = parseMenuRef(o.menu);
     const entry: ActionOverride = {
       ...(typeof o.featured === 'boolean' ? { featured: o.featured } : {}),
       ...(typeof o.icon === 'string' && ICON_NAME.test(o.icon) ? { icon: o.icon } : {}),
       ...(when ? { when } : {}),
+      ...(menu !== undefined ? { menu } : {}),
     };
     if (Object.keys(entry).length) out[id] = entry;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * Keep only well-formed entries of the `menus` section. A bad id or a value that is not an object is dropped.
+ * An entry may be empty: the card then uses the id as the label and `list-tree` as the icon.
+ */
+export function parseMenus(v: unknown): Record<string, ActionMenu> | undefined {
+  if (!isObj(v)) return undefined;
+  const out: Record<string, ActionMenu> = {};
+  for (const [id, o] of Object.entries(v)) {
+    if (id === '__proto__' || !SHORT_NAME.test(id) || !isObj(o)) continue;
+    // A label with a control character is dropped; the id is still a menu.
+    const label = typeof o.label === 'string' && o.label.trim() && !/[\u0000-\u001f\u007f]/.test(o.label) ? o.label.trim() : undefined;
+    const icon = typeof o.icon === 'string' && ICON_NAME.test(o.icon) ? o.icon : undefined;
+    out[id] = { ...(label ? { label } : {}), ...(icon ? { icon } : {}) };
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -229,7 +451,7 @@ export function parseShortcuts(v: unknown): Record<string, ShortcutDef> | undefi
 }
 
 export function loadRepoConfig(root: string): RepoConfig {
-  const raw = readJson<{ id?: unknown; name?: unknown; commands?: unknown; actions?: unknown; shortcuts?: unknown; profile?: unknown; agent?: unknown; bgTone?: unknown }>(repoConfigPath(root));
+  const raw = readJson<{ id?: unknown; name?: unknown; commands?: unknown; actions?: unknown; menus?: unknown; shortcuts?: unknown; profile?: unknown; agent?: unknown; bgTone?: unknown }>(repoConfigPath(root));
   const commands: Record<string, CustomCommand> = {};
   if (raw && raw.commands && typeof raw.commands === 'object') {
     for (const [name, v] of Object.entries(raw.commands as Record<string, unknown>)) {
@@ -238,6 +460,7 @@ export function loadRepoConfig(root: string): RepoConfig {
       } else if (v && typeof v === 'object' && typeof (v as { run?: unknown }).run === 'string') {
         const o = v as CustomCommand;
         const when = parseWhen(o.when);
+        const menu = parseMenuRef(o.menu);
         commands[name] = {
           run: o.run,
           ...(typeof o.description === 'string' ? { description: o.description } : {}),
@@ -247,11 +470,13 @@ export function loadRepoConfig(root: string): RepoConfig {
           ...(typeof o.icon === 'string' && ICON_NAME.test(o.icon) ? { icon: o.icon } : {}),
           ...(typeof o.featured === 'boolean' ? { featured: o.featured } : {}),
           ...(when ? { when } : {}),
+          ...(menu ? { menu } : {}),
         };
       }
     }
   }
   const actions = parseActionOverrides(raw?.actions);
+  const menus = parseMenus(raw?.menus);
   const shortcuts = parseShortcuts(raw?.shortcuts);
   const scope = isObj(raw?.agent) ? parseAgentAwsScope(raw.agent.aws) : undefined;
   return {
@@ -259,6 +484,7 @@ export function loadRepoConfig(root: string): RepoConfig {
     ...(typeof raw?.name === 'string' ? { name: raw.name } : {}),
     commands,
     ...(actions ? { actions } : {}),
+    ...(menus ? { menus } : {}),
     ...(shortcuts ? { shortcuts } : {}),
     ...(typeof raw?.profile === 'string' && raw.profile.trim() ? { profile: raw.profile.trim() } : {}),
     ...(scope ? { agent: { aws: scope } } : {}),
@@ -316,13 +542,17 @@ export function userConfigPath(): string {
 
 export function loadUserConfig(): UserConfig {
   const raw = readJson<UserConfig & Record<string, unknown>>(userConfigPath()) ?? {};
-  const { profiles, defaultProfile, shortcuts: rawShortcuts, ...rest } = raw;
+  const { profiles, defaultProfile, shortcuts: rawShortcuts, agentRoles, defaultAgentRole, ...rest } = raw;
   const shortcuts = parseShortcuts(rawShortcuts);
+  const roles = parseAgentRoles(agentRoles);
+  const roleDefault = typeof defaultAgentRole === 'string' && SHORT_NAME.test(defaultAgentRole.trim()) ? defaultAgentRole.trim() : undefined;
   return {
     ...rest,
     ...(shortcuts ? { shortcuts } : {}),
     ...(isObj(profiles) ? { profiles: Object.fromEntries(Object.entries(profiles).map(([k, v]) => [k, parseProfile(v)])) } : {}),
     ...(typeof defaultProfile === 'string' && defaultProfile.trim() ? { defaultProfile: defaultProfile.trim() } : {}),
+    ...(roles ? { agentRoles: roles } : {}),
+    ...(roleDefault ? { defaultAgentRole: roleDefault } : {}),
   };
 }
 

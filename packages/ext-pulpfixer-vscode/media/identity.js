@@ -21,6 +21,10 @@
 
 	let actionsKey = '';
 	let actionsEl = null;
+	/** Buttons from the last actions row, including parents (`items`). */
+	let actionButtons = [];
+	/** The parent icon whose menu is open. Page state: a refresh that does not change the buttons leaves it open. */
+	let openMenuId = null;
 
 	// A native `title` tooltip does not show reliably in this webview, so the buttons' labels are drawn as a hint.
 	const HINT_DELAY_MS = 400;
@@ -107,10 +111,31 @@
 			hideHint();
 		}
 	});
-	document.addEventListener('pointerdown', hideHint);
+	document.addEventListener('pointerdown', event => {
+		hideHint();
+		if (!openMenuId) {
+			return;
+		}
+		const target = event.target;
+		// The parent button's own click toggles. A press inside the menu chooses a child.
+		if (target instanceof Element && (target.closest('.action-menu') || target.closest('.act-menu'))) {
+			return;
+		}
+		openMenuId = null;
+		syncMenu();
+	});
 	document.addEventListener('keydown', event => {
 		if (event.key === 'Escape') {
 			hideHint();
+			if (openMenuId) {
+				const id = openMenuId;
+				openMenuId = null;
+				syncMenu();
+				const opener = root.querySelector('[data-menu="' + CSS.escape(id) + '"]');
+				if (opener) {
+					opener.focus();
+				}
+			}
 		}
 	});
 	window.addEventListener('blur', hideHint);
@@ -139,6 +164,7 @@
 		}
 		actionsKey = key;
 		const buttons = Array.isArray(a.buttons) ? a.buttons : [];
+		actionButtons = buttons;
 		if (!buttons.length && !a.canEdit && !a.hint) {
 			actionsEl = null;
 			return null;
@@ -150,7 +176,17 @@
 		for (const b of buttons) {
 			// The color family is a whitelist (src/actions.ts ACTION_KINDS): only these names reach the class attribute.
 			const kind = ACTION_KINDS.includes(b.kind) ? b.kind : 'other';
-			row.append(iconButton(b.icon, b.label, () => vscode.postMessage({ type: 'run', id: b.id }), 'kind-' + kind));
+			const items = menuItems(b);
+			if (items.length) {
+				const button = iconButton(b.icon, b.label, () => toggleMenu(b.id), 'kind-' + kind + ' act-menu');
+				button.dataset.menu = typeof b.id === 'string' ? b.id : '';
+				button.setAttribute('aria-haspopup', 'menu');
+				button.setAttribute('aria-expanded', 'false');
+				button.append(h('span', 'codicon codicon-chevron-down'));
+				row.append(button);
+			} else {
+				row.append(iconButton(b.icon, b.label, () => vscode.postMessage({ type: 'run', id: b.id }), 'kind-' + kind));
+			}
 		}
 		if (a.canEdit) {
 			row.append(iconButton('edit', 'Choose featured actions...', () => vscode.postMessage({ type: 'editActions' }), 'act-edit'));
@@ -160,6 +196,74 @@
 		}
 		actionsEl = row;
 		return row;
+	}
+
+	/** Children of a parent button. A leaf, or a child missing an id or a label, has none. */
+	function menuItems(button) {
+		if (!button || !Array.isArray(button.items)) {
+			return [];
+		}
+		return button.items.filter(item => item && typeof item.id === 'string' && item.id && typeof item.label === 'string');
+	}
+
+	function toggleMenu(id) {
+		openMenuId = openMenuId === id ? null : id;
+		syncMenu();
+	}
+
+	/**
+	 * The open menu, drawn under the card so a short sidebar view scrolls it instead of clipping a popup.
+	 * Rebuilt from `openMenuId`; a refresh that replaces the card calls this again and the menu stays open.
+	 */
+	function syncMenu() {
+		const existing = root.querySelector('.action-menu');
+		if (existing) {
+			existing.remove();
+		}
+		const parent = actionButtons.find(b => b && b.id === openMenuId && menuItems(b).length);
+		for (const button of root.querySelectorAll('[data-menu]')) {
+			const open = !!parent && button.dataset.menu === openMenuId;
+			button.setAttribute('aria-expanded', open ? 'true' : 'false');
+			button.classList.toggle('act-open', open);
+		}
+		if (!parent) {
+			openMenuId = null;
+			return;
+		}
+		const menu = h('div', 'action-menu');
+		menu.setAttribute('role', 'menu');
+		menu.setAttribute('aria-label', parent.label || parent.id);
+		for (const item of menuItems(parent)) {
+			const kind = ACTION_KINDS.includes(item.kind) ? item.kind : 'other';
+			const row = h('button', 'action-menu-item kind-' + kind);
+			row.type = 'button';
+			row.setAttribute('role', 'menuitem');
+			const icon = ICON_NAME.test(item.icon) ? item.icon : 'terminal';
+			row.append(h('span', 'codicon codicon-' + icon), h('span', 'action-menu-label', item.label));
+			row.addEventListener('click', () => {
+				vscode.postMessage({ type: 'run', id: item.id });
+				openMenuId = null;
+				syncMenu();
+			});
+			row.addEventListener('keydown', event => {
+				const items = [...menu.querySelectorAll('[role="menuitem"]')];
+				const index = items.indexOf(row);
+				if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+					event.preventDefault();
+					const next = items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length];
+					if (next) {
+						next.focus();
+					}
+				}
+			});
+			menu.append(row);
+		}
+		const card = root.querySelector('.card');
+		if (card) {
+			card.after(menu);
+		} else {
+			root.append(menu);
+		}
 	}
 
 	let logoKey = '';
@@ -250,7 +354,12 @@
 		const logo = logoBox(state);
 
 		const info = h('div', 'info');
-		const name = h('div', 'name', state.name);
+		// A real button, so Enter and Space rename as well as a click. The page sends no text; the extension asks.
+		const name = h('button', 'name', state.name);
+		name.type = 'button';
+		name.dataset.hint = 'Click to rename this repo';
+		name.setAttribute('aria-label', 'Rename ' + (state.name || 'repo'));
+		name.addEventListener('click', () => vscode.postMessage({ type: 'rename' }));
 		info.append(name);
 		// The line below the name: the version and, beside it, the files with uncommitted changes. The versions are
 		// the main packages' when the repo has any (the stack version then sits beside them in a badge; with several
@@ -364,6 +473,7 @@
 		}
 		updateAgentTime();
 		root.replaceChildren(...children);
+		syncMenu();
 		fitCard();
 		if (hintShown) {
 			placeHint();

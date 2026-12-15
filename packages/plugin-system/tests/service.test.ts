@@ -477,6 +477,11 @@ test('the Create and Library screens run pf, never a shell, and open only a path
   assert.match(screen, /"sdk", "create"/);
   assert.match(win, /"sdk", "list", "--json"/);
   assert.match(win, /"sdk", "library", "--json"/);
+  assert.match(screen, /"sdk", "library", "add"/);
+  assert.match(win, /list\.bullet/);
+  assert.match(screen, /ListButton/);
+  assert.match(screen, /remembered/);
+  assert.match(screen, /shownRepos/);
   for (const flag of ['--what', '--where', '--summary', '--driver', '--json']) assert.ok(screen.includes(`"${flag}"`), flag);
   // a value pf would read as a flag is refused; only an absolute path is opened, in Cursor or Finder, with no shell
   assert.match(screen, /hasPrefix\("-"\)/);

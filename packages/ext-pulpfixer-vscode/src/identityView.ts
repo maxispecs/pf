@@ -4,10 +4,10 @@ import * as path from 'node:path';
 import { AgentRun, isChatId, readChatTitles, readRecentAgentRuns } from './agentRuns.ts';
 import type { ActionsService } from './actionsService.ts';
 import { CardActions, CardAgent, CardCache, CardCommit, CardSnapshot, composeSnapshot, escapeAttribute, NO_ACTIONS } from './cardCache.ts';
-import { primaryFolder, readConfig, repoName, updateBgTone } from './settings.ts';
-import { identityVisible } from './repoConfig.ts';
+import { defaultRepoName, primaryFolder, readConfig, repoName, updateBgTone } from './settings.ts';
+import { identityVisible, repoNameProblem } from './repoConfig.ts';
 import { ContextHold } from './contextHold.ts';
-import { isPfRepo } from './store.ts';
+import { isPfRepo, writeRepoName } from './store.ts';
 import { VERSIONS_FILE, parseStackVersion } from './stackVersion.ts';
 import { manageCategories, pickCategory } from './categoriesUi.ts';
 import { pickFeatureLevel } from './featuredUi.ts';
@@ -19,7 +19,7 @@ import * as fsp from 'node:fs/promises';
 import { runGit } from './git.ts';
 import { type LineStats, NO_LINES, addStats, countChangedFiles, countLines, parseNumstat, untrackedPaths } from './gitChanges.ts';
 import { parseAheadCount } from './gitAhead.ts';
-import { ActionFacts, actionKind, evaluateWhen } from './actions.ts';
+import { ActionFacts, evaluateWhen, groupActionButtons } from './actions.ts';
 import { LOG_ARGS_FORMAT, parseHashSet, parseRecentCommits } from './gitLog.ts';
 
 /** How often the card re-reads the agent transcripts (cheap: one directory scan, two small reads). */
@@ -252,6 +252,33 @@ async function commitAll(): Promise<boolean> {
 	});
 }
 
+/**
+ * Asks for the repo's display name and writes it to pulpfixer.json. The page sends no text. Clearing the box,
+ * or typing the folder name, removes `name` so the card shows the default again. The repo's `id` is not touched.
+ */
+async function renameRepo(): Promise<void> {
+	if (!vscode.workspace.isTrusted) {
+		void vscode.window.showWarningMessage('pulpfixer: trust this workspace to rename the repo.');
+		return;
+	}
+	const current = repoName();
+	const fallback = defaultRepoName();
+	const text = await vscode.window.showInputBox({
+		title: 'pulpfixer: Repo name',
+		prompt: `Shown on this card and saved in pulpfixer.json. Leave it empty, or as "${fallback}", to use the folder name.`,
+		value: current,
+		validateInput: value => repoNameProblem(value),
+	});
+	if (text === undefined || text.trim() === current) {
+		return;
+	}
+	const name = text.trim();
+	const error = writeRepoName(name === '' || name === fallback ? undefined : name);
+	if (error) {
+		void vscode.window.showErrorMessage(`pulpfixer: could not save the repo name. ${error}`);
+	}
+}
+
 /** What the list under the card shows: the Explorer card lists agent chats, the Source Control card the last commits. */
 export type CardList = 'chats' | 'commits';
 
@@ -355,6 +382,9 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 			} else if (m?.type === 'chooseIcon') {
 				// No payload: the picker, its list and the write are the extension's own.
 				void vscode.commands.executeCommand('bgTone.pickIcon');
+			} else if (m?.type === 'rename') {
+				// No text comes from the page. The input box, the rules and the write are the extension's own.
+				void renameRepo();
 			} else if (m?.type === 'dropLogo') {
 				// Only candidate paths come from the page; the logo must be an image file inside this repo.
 				const rel = droppedLogoPath(m.items);
@@ -492,9 +522,10 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 						? `Repo actions failed: ${status.reason}`.slice(0, 140)
 						: '';
 		return {
-			buttons: this.actions.featured
-				.filter(a => evaluateWhen(a.when, this.facts(counts)))
-				.map(({ id, label, icon }) => ({ id, label, icon, kind: actionKind(id) })),
+			buttons: groupActionButtons(
+				this.actions.featured.filter(a => evaluateWhen(a.when, this.facts(counts))),
+				this.actions.menus,
+			),
 			canEdit: status.type === 'ready' && this.actions.actions.length > 0,
 			hint,
 		};

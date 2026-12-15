@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadRepoConfig } from '@pulpfixer/kit/config';
 import { buildContext } from '@pulpfixer/kit/context';
-import { actionsDocument, listActions, pfLine, setFeatured } from '../src/commands/actions.js';
+import { actionsDocument, listActions, listMenus, pfLine, setFeatured, setMenu } from '../src/commands/actions.js';
 import { json, mkRepo } from './helpers.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -209,6 +209,64 @@ test('when: defaults for the git and cycle actions, a custom command and the act
   const custom = byId({ commands: { seed: { run: 'x', when: ['unpushed'] }, plain: 'y' }, actions: { plain: { when: ['changes', 'pfBehind'] } } });
   assert.deepEqual(custom.seed?.when, ['unpushed']);
   assert.deepEqual(custom.plain?.when, ['changes', 'pfBehind']);
+});
+
+test('a menu comes from the command, and an actions override beats it, including "" which leaves the menu', () => {
+  const dir = repo({
+    commands: {
+      admin: { run: 'pnpm --filter admin dev', description: 'Admin', featured: true, menu: 'services' },
+      web: { run: 'pnpm --filter web dev', description: 'Frontend', featured: true, menu: 'services' },
+    },
+    actions: { web: { menu: '' }, doc: { menu: 'services' } },
+    menus: { services: { label: 'Services', icon: 'server' }, apps: {} },
+  });
+  const byId = Object.fromEntries(listActions(buildContext(dir)).map((a) => [a.id, a]));
+  assert.equal(byId.admin?.menu, 'services');
+  assert.equal(byId.web?.menu, undefined);
+  assert.equal(byId.doc?.menu, 'services');
+  assert.equal(byId.dev?.menu, undefined);
+  const doc = actionsDocument(buildContext(dir), true);
+  assert.equal(doc.schema, 1);
+  assert.deepEqual(doc.menus, [
+    { id: 'services', label: 'Services', icon: 'server' },
+    { id: 'apps', label: 'apps', icon: 'list-tree' },
+  ]);
+  assert.deepEqual(listMenus(buildContext(repo())), []);
+  assert.equal(actionsDocument(buildContext(repo()), false).menus, undefined);
+});
+
+test('pf actions feature --menu writes the menu and keeps it when featured again', () => {
+  const dir = repo({ commands: { admin: { run: 'x', description: 'Admin', menu: 'services' } } });
+  assert.equal(pf(dir, 'actions', 'feature', 'admin', 'doc', '--menu', 'services').code, 0);
+  assert.deepEqual(loadRepoConfig(dir).actions?.admin, { featured: true, menu: 'services' });
+  assert.deepEqual(loadRepoConfig(dir).actions?.doc, { featured: true, menu: 'services' });
+  assert.equal(pf(dir, 'actions', 'feature', 'admin').code, 0);
+  assert.equal(loadRepoConfig(dir).actions?.admin?.menu, 'services');
+  assert.equal(pf(dir, 'actions', 'feature', 'web', '--menu', 'Bad Name').code, 1);
+  assert.equal(pf(dir, 'actions', 'unfeature', 'doc', '--menu', '').code, 0);
+  assert.deepEqual(loadRepoConfig(dir).actions?.doc, { featured: false, menu: '' });
+  assert.equal(listActions(buildContext(dir)).find((a) => a.id === 'doc')?.menu, undefined);
+});
+
+test('pf actions menu writes the parent, and remove drops only that parent', () => {
+  const dir = repo({ id: 'demo-1', commands: { admin: { run: 'x', menu: 'services', featured: true } } });
+  assert.equal(pf(dir, 'actions', 'menu', 'services', '--icon', 'server', '--label', 'Services').code, 0);
+  assert.deepEqual(loadRepoConfig(dir).menus, { services: { icon: 'server', label: 'Services' } });
+  assert.equal(loadRepoConfig(dir).commands.admin?.menu, 'services');
+  const file = path.join(dir, 'pulpfixer.json');
+  const before = fs.readFileSync(file, 'utf8');
+  assert.equal(pf(dir, 'actions', 'menu', 'apps', '--dry-run').code, 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.equal(pf(dir, 'actions', 'menu', 'apps').code, 0);
+  assert.equal(pf(dir, 'actions', 'menu', 'remove', 'apps').code, 0);
+  assert.deepEqual(loadRepoConfig(dir).menus, { services: { icon: 'server', label: 'Services' } });
+  assert.equal(loadRepoConfig(dir).commands.admin?.menu, 'services');
+  assert.equal(pf(dir, 'actions', 'menu', 'remove', 'missing').code, 1);
+  assert.equal(pf(dir, 'actions', 'menu', 'Bad').code, 1);
+  assert.equal(pf(dir, 'actions', 'menu', 'services', '--icon', 'NOT').code, 1);
+  assert.equal(setMenu(buildContext(dir), 'services', { label: 'Still services' }), 0);
+  assert.equal(loadRepoConfig(dir).menus?.services?.label, 'Still services');
+  assert.equal(loadRepoConfig(dir).menus?.services?.icon, 'server');
 });
 
 test('the actions document names the pf that printed it, with its build stack', () => {

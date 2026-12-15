@@ -17,7 +17,7 @@ function showGrants(): number {
     g.scopes.join(', '),
     g.regions ? g.regions.join(', ') : 'any',
     `${minutesLeft(g)} min`,
-    g.approvedBy === 'dialog' ? 'pf dialog' : 'agent prompt',
+    g.approvedBy === 'dialog' ? 'pf dialog' : g.approvedBy === 'terminal' ? 'pf approve' : g.approvedBy === 'yubikey' ? 'pf approve, YubiKey' : 'agent prompt',
     g.reason.length > 60 ? `${g.reason.slice(0, 57)}...` : g.reason,
   ]);
   process.stdout.write(table(['session', 'profile', 'scopes', 'regions', 'left', 'approved in', 'reason'], rows, c) + '\n');

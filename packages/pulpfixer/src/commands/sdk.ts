@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadRepoConfig } from '@pulpfixer/kit/config';
-import type { Context } from '@pulpfixer/kit/context';
+import { buildContext, type Context } from '@pulpfixer/kit/context';
 import { detectPackageRepo } from '@pulpfixer/kit/detect/package-repo';
+import { listRepoRecords, readRepoRecord } from '@pulpfixer/kit/repo-link';
 import { actionsDir, scanScratchActions } from '@pulpfixer/kit/scratch-actions';
 import { reposDir, shortHome } from '@pulpfixer/kit/suite-settings';
 import type { Command } from '@pulpfixer/kit/types';
@@ -14,6 +15,7 @@ import { loadFailures } from '../plugins/loader.js';
 import { installedPlugins } from '../plugins/registry.js';
 import { newAction } from './action.js';
 import { makeNew, type NewKind } from './new.js';
+import { repoCommand } from './repo.js';
 import { applyTemplate, type CreatedReport } from './template.js';
 
 /**
@@ -25,7 +27,8 @@ import { applyTemplate, type CreatedReport } from './template.js';
  *   pf sdk list [--json]                     every kind, what it makes and where it lands
  *   pf sdk create <name> --what scratch|pipe|query --where local|repo [--summary <text>] [--driver <db>] [--json]
  *                                            make one without a menu or a question (the desktop app's Create screen)
- *   pf sdk library [--json]                  the scratch actions made here and the packages imported from the registry
+ *   pf sdk library [--json]                  scratch actions, repos, remembered repos and imported packages
+ *   pf sdk library add <dir> [--json]        remember a folder (pf repo --no-deploy there)
  *
  * It scaffolds nothing itself: a scratch action is `pf action new`, a query / pipe / anonymization / scratch / empty repo is
  * `pf new`, an IO adapter / plugin / skill repo is `pf template apply`. Every flag, `--dry-run` and the
@@ -42,7 +45,8 @@ const USAGE = `Usage:
   pf sdk create <name> --what <scratch|pipe|query> --where <local|repo> [--summary <text>] [--driver <db>] [--dry-run] [--no-git] [--json]
                                              one thing, no questions: locally is a scratch action in ~/.pf/actions,
                                              a repo is a new repo in the repos folder (--json prints where it went)
-  pf sdk library [--json]                    your scratch actions and the packages imported from the registry`;
+  pf sdk library [--json]                    scratch actions, repos in the repos folder, remembered repos and imported packages
+  pf sdk library add <dir> [--json]          remember a folder: pf repo --no-deploy there, then it shows in the library`;
 
 export type SdkGroup = 'scratch' | 'repo';
 
@@ -178,8 +182,8 @@ const firstFile = (dir: string, candidates: string[]): string | null => {
 };
 
 /**
- * `pf sdk create`: make one thing with no questions. A repo is made without `pf repo` unless there is a terminal (that step
- * can ask things); `--json` prints `{ dir, entry, created }` on stdout and everything else stays on stderr.
+ * `pf sdk create`: make one thing with no questions. A repo also runs `pf repo --no-deploy` (a new checkout does not ask;
+ * deploy is skipped). `--json` prints `{ dir, entry, created }` on stdout and everything else stays on stderr.
  */
 async function create(ctx: Context, args: string[]): Promise<number> {
   const rest = [...args];
@@ -216,7 +220,7 @@ async function create(ctx: Context, args: string[]): Promise<number> {
   if (where === 'local') {
     code = await makeKind(ctx, kind, [name, '--global', ...tail], report);
   } else {
-    const extra = [...(takesDriver ? ['--driver', driver ?? 'sqlite'] : []), ...(offline ? ['--offline'] : []), ...(noGit ? ['--no-git'] : []), ...(interactive() ? [] : ['--no-repo'])];
+    const extra = [...(takesDriver ? ['--driver', driver ?? 'sqlite'] : []), ...(offline ? ['--offline'] : []), ...(noGit ? ['--no-git'] : [])];
     code = await makeKind(ctx, kind, [name, ...tail, ...extra], report);
   }
   if (code !== 0) return code;
@@ -270,7 +274,27 @@ export interface LibraryRepo {
   /** The pf command of a pipe or query package (`pf <package> list --json` lists what it holds). */
   package: string | null;
   /** The custom commands of its `pulpfixer.json`, run as `pf <name>` in the repo. */
-  commands: { name: string; summary: string }[];
+  commands: LibraryCommand[];
+}
+
+/** A repo `pf repo` has linked on this machine (`~/.pf/repos/<id>.json`), wherever its folder is. */
+export interface LibraryRemembered {
+  id: string;
+  name: string;
+  /** The first checkout path that still exists. */
+  dir: string;
+  commands: LibraryCommand[];
+}
+
+/** One custom command of a repo's `pulpfixer.json`. */
+export interface LibraryCommand {
+  name: string;
+  summary: string;
+}
+
+/** The custom commands of `dir`'s `pulpfixer.json`. A missing or unreadable file is none. */
+function repoCommands(dir: string): LibraryCommand[] {
+  return Object.entries(loadRepoConfig(dir).commands).map(([name, def]) => ({ name, summary: def.description ?? def.run }));
 }
 
 const MAX_REPOS = 200;
@@ -300,7 +324,7 @@ export function libraryRepos(ctx: Context): LibraryRepo[] {
       continue;
     }
     const pkg = detectPackageRepo(dir);
-    const commands = Object.entries(loadRepoConfig(dir).commands).map(([cmd, def]) => ({ name: cmd, summary: def.description ?? def.run }));
+    const commands = repoCommands(dir);
     if (!pkg && !commands.length) continue;
     found.push({
       name,
@@ -314,8 +338,28 @@ export function libraryRepos(ctx: Context): LibraryRepo[] {
   return found;
 }
 
-/** The scratch actions of this machine (and of the repo pf runs in), the scratch repos, and the registry packages pf imported (`pf plugin install`). */
-export function libraryDocument(ctx: Context): { schema: number; scratches: LibraryScratch[]; problems: { dir: string; error: string }[]; imported: LibraryImported[]; repos: LibraryRepo[] } {
+/**
+ * Repos `pf repo` has remembered on this machine. The first path that is still a folder, newest record first.
+ * A record whose checkouts are all gone is left out. Nothing is imported or run.
+ */
+export function libraryRemembered(): LibraryRemembered[] {
+  const found: LibraryRemembered[] = [];
+  for (const record of listRepoRecords()) {
+    const dir = record.paths.find((p) => {
+      try {
+        return fs.statSync(p).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+    if (!dir) continue;
+    found.push({ id: record.id, name: record.name || path.basename(dir), dir, commands: repoCommands(dir) });
+  }
+  return found;
+}
+
+/** The scratch actions of this machine (and of the repo pf runs in), the scratch repos, the repos pf remembers, and the registry packages pf imported (`pf plugin install`). */
+export function libraryDocument(ctx: Context): { schema: number; scratches: LibraryScratch[]; problems: { dir: string; error: string }[]; imported: LibraryImported[]; repos: LibraryRepo[]; remembered: LibraryRemembered[] } {
   const { actions, problems } = scanScratchActions(ctx.repo?.root);
   const failed = new Map(loadFailures().map((f) => [f.package, f.error]));
   return {
@@ -333,7 +377,34 @@ export function libraryDocument(ctx: Context): { schema: number; scratches: Libr
     imported: installedPlugins().map((p) => ({ name: p.name, package: p.package, version: p.version, kind: importedKind(p.package), dir: p.dir, loaded: !failed.has(p.package), error: failed.get(p.package) ?? null })),
     // additive (schema stays 1): the `pf io` browser lists these
     repos: libraryRepos(ctx),
+    // additive: every repo `pf repo` linked here, including ones outside the repos folder
+    remembered: libraryRemembered(),
   };
+}
+
+/**
+ * `pf sdk library add <dir>`: run `pf repo --no-deploy` in that folder so it is linked and shows up in
+ * `remembered`. A path that is not a folder is refused before anything is written. `--json` prints `{ dir, id, name }`.
+ */
+async function libraryAdd(args: string[], json: boolean): Promise<number> {
+  const dirArg = args[0] !== undefined && !args[0].startsWith('-') ? args.shift() : undefined;
+  if (args.length) return fail(`unexpected ${args.join(' ')}\n${USAGE}`, 2);
+  if (!dirArg) return fail('name the folder: pf sdk library add <dir>', 2);
+  const dir = path.resolve(dirArg);
+  let isDir = false;
+  try {
+    isDir = fs.statSync(dir).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  if (!isDir) return fail(`${dir} is not a folder`);
+  const code = await repoCommand.run(buildContext(dir), ['--no-deploy']);
+  if (code !== 0) return code;
+  const id = loadRepoConfig(dir).id;
+  if (!id) return fail('pf repo did not link this folder');
+  const name = readRepoRecord(id)?.name || loadRepoConfig(dir).name || path.basename(dir);
+  if (json) process.stdout.write(JSON.stringify({ schema: 1, dir, id, name }) + '\n');
+  return 0;
 }
 
 function library(ctx: Context, json: boolean): number {
@@ -352,6 +423,10 @@ function library(ctx: Context, json: boolean): number {
   w(c.bold('Repos') + c.dim('  in the repos folder, with something pf can run'));
   if (!doc.repos.length) w(`  ${c.dim('none yet')}`);
   for (const r of doc.repos) w(`  ${c.bold(r.name.padEnd(Math.max(...doc.repos.map((x) => x.name.length))))}  ${c.dim(r.package ? `${r.kind} · pf ${r.package}` : `${r.commands.length} command${r.commands.length === 1 ? '' : 's'}`)}${r.current ? c.dim('  (this repo)') : ''}`);
+  w('');
+  w(c.bold('Remembered') + c.dim('  pf repo linked these, wherever the folder is'));
+  if (!doc.remembered.length) w(`  ${c.dim('none yet')}`);
+  for (const r of doc.remembered) w(`  ${c.bold(r.name.padEnd(Math.max(...doc.remembered.map((x) => x.name.length))))}  ${c.dim(shortHome(r.dir))}`);
   w('');
   w(c.bold('Imported') + c.dim('  packages installed from the registry (pf plugin install)'));
   if (!doc.imported.length) w(`  ${c.dim('none yet')}`);
@@ -402,7 +477,7 @@ export const sdkCommand: Command = {
   name: 'sdk',
   summary: 'Make scratch actions, plugins, skills, packages and repos from one menu',
   group: 'Tools',
-  usage: 'pf sdk [scratch [script|pipes|queries|bundle] | repo <query|pipe|anon|io|plugin|skill|scratch|empty> | create <name> --what <..> --where <..> | library | list] [<name>] [--dry-run]',
+  usage: 'pf sdk [scratch [script|pipes|queries|bundle] | repo <query|pipe|anon|io|plugin|skill|scratch|empty> | create <name> --what <..> --where <..> | library [add <dir>] | list] [<name>] [--dry-run]',
   async run(ctx, args) {
     const [sub, ...rest] = args;
     if (!sub) {
@@ -419,6 +494,7 @@ export const sdkCommand: Command = {
     if (sub === 'create') return create(ctx, rest);
     if (sub === 'library') {
       const json = takeFlag(rest, '--json');
+      if (rest[0] === 'add') return libraryAdd(rest.slice(1), json);
       if (rest.length) return fail(`unexpected ${rest.join(' ')}`, 2);
       return library(ctx, json);
     }

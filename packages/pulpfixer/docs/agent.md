@@ -10,12 +10,13 @@ This guide covers how to use these features and how they are built:
 4. [The tools](#the-tools)
 5. [Troubleshoot mode (`pf t`)](#troubleshoot-mode-pf-t)
 6. [Profiles](#profiles)
-7. [AWS access for the agent](#aws-access-for-the-agent)
-8. [Using the pf tools from other MCP clients](#using-the-pf-tools-from-other-mcp-clients)
-9. [Implementation](#implementation)
-10. [Writing agent tools in a plugin](#writing-agent-tools-in-a-plugin)
-11. [Security model](#security-model)
-12. [Troubleshooting](#troubleshooting)
+7. [Roles](#roles)
+8. [AWS access for the agent](#aws-access-for-the-agent)
+9. [Using the pf tools from other MCP clients](#using-the-pf-tools-from-other-mcp-clients)
+10. [Implementation](#implementation)
+11. [Writing agent tools in a plugin](#writing-agent-tools-in-a-plugin)
+12. [Security model](#security-model)
+13. [Troubleshooting](#troubleshooting)
 
 The host fix agent (`pf host fix`, for EC2 instances) is a separate, headless mode. It is described in the [README](../README.md#the-fix-agent).
 
@@ -433,6 +434,50 @@ pf profile add side    --aws-profile sp-ro          --account 333333333333 --reg
 
 Each repo's agent sessions then use their own account and limits, with no switching. `pf agent --profile acme-dw` overrides one session.
 
+## Roles
+
+A role is a named way to start `pf agent`: which tools it may call, a few variables, and notes about how a system is set up. It is not a profile. A profile is an AWS account and its limits. A role can name one profile, and it cannot widen that profile. With no role, `pf agent` serves every tool and asks in the agent CLI. `pf t` does not use a role.
+
+```bash
+pf agent role add aws-troubleshoot \
+  --summary "Diagnose this deployment on AWS" \
+  --profile acme \
+  --tools pf_aws_context,pf_aws_profile,pf_aws_request_access,pf_aws_whoami,pf_aws_describe,pf_aws_act,pf_skill \
+  --skill troubleshoot \
+  --context docs/aws-setup.md \
+  --var cluster=web --var service=api \
+  --approval yubikey --yubikey-account "AWS:me"
+
+pf agent --role aws-troubleshoot "the api returns 502"
+```
+
+`pf_role` is added for every role. It returns the summary, the variables, the profile name and the context files. A relative context path stays inside the repo. Any other path must be a file under `~/.pf/agent/roles/<name>/`. A symlink that leaves that root is refused. Variables are one line. A name that looks like a secret, or a value that looks like an access key, is refused.
+
+Which role `pf agent` uses: `--role`, then `PF_AGENT_ROLE`, then `defaultAgentRole` (`pf agent role use <name>`, cleared with `pf agent role use --unset`). `--profile` and the role's profile must name the same profile when both are set.
+
+Cursor's MCP server is the one in `~/.cursor/mcp.json`, shared by every window, so `pf agent --role` with Cursor stops. Claude and Codex get `--role` on that launch's `pf mcp`, and the server lists only the role's tools.
+
+### Approval
+
+`approval` is `dialog` (the default), `terminal`, or `yubikey`.
+
+`dialog` is the dialog in the agent CLI.
+
+`terminal` and `yubikey` make the tool wait. The agent is told to ask you to run `pf approve` in another terminal. The request id is not given to the agent. `pf approve` prints the exact action and asks. There is no `--yes`. A request expires after a few minutes.
+
+`yubikey` then asks the YubiKey, through `ykman`, for a six-digit code from the role's OATH account. The code is checked and dropped. It is not written to the decision, the audit log, or the tool result. The account name is not put in the persona or the tool result. A failed touch leaves the request pending.
+
+`terminal` is a second step, not a boundary against the agent: the agent runs as you and can write the same file. `yubikey` adds a touch after you have read the action. An OATH account that does not require a touch can be read by anything you run. Use `dialog` when the answer should stay inside the agent CLI.
+
+```bash
+pf approve                 # the one waiting action, or a list
+pf approve <id>
+pf approve decline <id>
+pf agent role              # list
+pf agent role show [name]
+pf agent role remove <name>
+```
+
 ## AWS access for the agent
 
 ### The flow
@@ -674,7 +719,7 @@ pf accepts form elicitation as `elicitation: {}` (2025-06-18) or `elicitation: {
 | `packages/pulpfixer/src/agent/mcp.ts` | the MCP server: `handle`, `serve`, sessions, elicitation, audit |
 | `packages/pulpfixer/src/agent/tools.ts` | the built-in repo tools (`TOOLS`) |
 | `packages/pulpfixer/src/plugins/index.ts` | `agentTools(ctx)`: built-in tools, then plugin tools that do not reuse a name |
-| `packages/pulpfixer/src/commands/mcp.ts`, `profile.ts`, `agent.ts` | `pf mcp`, `pf profile`, `pf agent` |
+| `packages/pulpfixer/src/commands/mcp.ts`, `profile.ts`, `agent.ts`, `agent-role.ts`, `approve.ts` | `pf mcp`, `pf profile`, `pf agent`, `pf agent role`, `pf approve` |
 | `packages/pulpfixer/src/audit.ts` | `openAudit`, shared with host mode |
 | `packages/plugin-aws/src/access.ts` | scopes, `DENIED`, `checkOperation`, `limitsFor`, `paramArgv`, `redactJson`, `redactText` |
 | `packages/plugin-aws/src/grants.ts` | the grant store |
@@ -862,7 +907,7 @@ To test over the protocol, drive `serve()` with in-memory streams: send `initial
 ## Security model
 
 - **No credentials for the agent.** pf passes only `--profile <name>` to the aws CLI. The credentials stay with the AWS CLI and SSO, and pf never reads, prints or stores them.
-- **Approval outside the model.** A grant needs your answer in a dialog. No tool argument can approve one.
+- **Approval outside the model.** A grant needs your answer. With no role, or a role set to `dialog`, that answer is the dialog in the agent CLI. A role set to `terminal` or `yubikey` waits until you run `pf approve` in another terminal. No tool argument can approve one. A YubiKey code stays inside `pf approve`.
 - **Two layers of limits.** Your profile caps what can be asked for, and a repo can only narrow it. Inside a grant, every call is checked for operation, scope, region, parameters and account.
 - **Fail closed.** No grant, no read. A wrong account means nothing is read. With no dialog and a client that runs the tool unasked, the grant is refused.
 - **Fixes are separate and stricter.** `pf_aws_act` runs only actions your profile enables, with listed flags, on a pinned account, and only after you approve that exact command in pf's dialog. It never falls back to the agent CLI's own prompt.
@@ -875,7 +920,8 @@ Limits to keep in mind:
 
 - Read-only metadata can still be sensitive: resource names, IPs, tags, and log lines with the `logs` scope.
 - Redaction catches common patterns only.
-- A repo's `pulpfixer.json` chooses which of your profiles applies. The dialog always names the profile, its source, and the account, so read it before approving.
+- A repo's `pulpfixer.json` chooses which of your profiles applies. The dialog, or the text `pf approve` prints, names the profile, its source, and the account, so read it before approving.
+- `terminal` approval is a second step in another process. The agent runs as you, so it can write the same file. `yubikey` adds a touch after you have read the action. An OATH account that does not require a touch can be read by anything you run. Use `dialog` when the answer should stay inside the agent CLI.
 
 ## Troubleshooting
 
@@ -894,3 +940,6 @@ Limits to keep in mind:
 | Output cut | narrow the call with `query`, `filters`, `max-items` or a shorter time range |
 | The agent keeps the old profile | the server re-reads `~/.pf/config.json` and `pulpfixer.json` before each tool call, so an edit applies on the next call. `--profile` and `PF_PROFILE` still win over `pulpfixer.json` for that session |
 | Check what the agent did | `ls -t ~/.pf/agent/audit/ \| head -1`, then read that log |
+| `no agent role named "x"` | `pf agent role add x`, or unset a default with `pf agent role use --unset` |
+| `pf agent --role` with Cursor stops | Cursor's MCP server is shared by every window. Use `--agent claude` or `--agent codex` |
+| The agent says it is waiting and no dialog appears | the role's approval is `terminal` or `yubikey`. Run `pf approve` in another terminal |

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { CONFIG_FILE, LEGACY_CONFIG_FILE, editSection, isPfRepoConfig, parseSection, pickConfigFile } from './repoConfig.ts';
+import { CONFIG_FILE, LEGACY_CONFIG_FILE, editRepoName, editSection, isPfRepoConfig, parseSection, pickConfigFile, readRepoName, repoNameProblem } from './repoConfig.ts';
 
 /** Keys that live in the repo's pulpfixer.json (`bgTone` section). `showLastAgent` is personal and stays a VS Code setting. */
 export const REPO_KEYS = [
@@ -141,6 +141,42 @@ export function writeRepoValues(changes: Record<string, unknown>): string | unde
 	const parsed = parseSection(text);
 	const migrated = parsed.type === 'none' ? legacyWorkspaceValues() : {};
 	const result = editSection(text, { ...migrated, ...changes });
+	if (!result.ok) {
+		return `${path.basename(file)} is ${result.reason}; it was not changed`;
+	}
+	if (result.text === '' && text === null) {
+		return undefined;
+	}
+	try {
+		fs.writeFileSync(file, result.text);
+	} catch (e) {
+		return `could not write ${path.basename(file)}: ${e instanceof Error ? e.message : String(e)}`;
+	}
+	return undefined;
+}
+
+/** The display name saved in pulpfixer.json, or undefined when the repo uses its folder name. */
+export function savedRepoName(): string | undefined {
+	return readRepoName(readText(configFilePath()));
+}
+
+/**
+ * Sets or removes the top-level `name` of pulpfixer.json (`undefined` removes it), creating the file when
+ * needed. Returns an error message, or undefined on success. The repo's `id` and every other key stay.
+ */
+export function writeRepoName(name: string | undefined): string | undefined {
+	if (name !== undefined) {
+		const problem = repoNameProblem(name);
+		if (problem) {
+			return problem;
+		}
+	}
+	const file = configFilePath();
+	if (!file) {
+		return 'open a local folder first';
+	}
+	const text = readText(file);
+	const result = editRepoName(text, name);
 	if (!result.ok) {
 		return `${path.basename(file)} is ${result.reason}; it was not changed`;
 	}

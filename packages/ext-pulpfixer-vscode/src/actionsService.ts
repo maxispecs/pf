@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { PfInfo, RepoAction, buttonArgv, commandLine, isMissingInterpreter, mergePath, parseActions } from './actions.ts';
+import { PfInfo, RepoAction, RepoMenu, buttonArgv, commandLine, isMenuId, isMissingInterpreter, mergePath, parseActions } from './actions.ts';
 import { primaryFolder } from './store.ts';
 
 /** Files whose change can add or remove an action (what pf's detection reads, plus its own config). */
@@ -117,6 +117,7 @@ function loginShellPath(): Promise<string> {
  */
 export class ActionsService implements vscode.Disposable {
 	private all: RepoAction[] = [];
+	private menuList: RepoMenu[] = [];
 	/** The pf that printed the list (null: none, or an older pf that prints no `pf` block). */
 	private pfInfo: PfInfo | null = null;
 	private state: ActionsStatus = { type: 'loading' };
@@ -186,6 +187,11 @@ export class ActionsService implements vscode.Disposable {
 		return this.all;
 	}
 
+	/** Parent icons the repo defined (`menus` in the actions document). Empty when pf sent none. */
+	get menus(): readonly RepoMenu[] {
+		return this.menuList;
+	}
+
 	get featured(): RepoAction[] {
 		return this.all.filter(a => a.featured);
 	}
@@ -208,6 +214,7 @@ export class ActionsService implements vscode.Disposable {
 			return; // a newer refresh superseded this one
 		}
 		this.all = next.actions;
+		this.menuList = next.menus;
 		this.state = next.status;
 		this.pfInfo = next.pf ?? null;
 		this.emitter.fire();
@@ -221,13 +228,13 @@ export class ActionsService implements vscode.Disposable {
 		return this.state.type === 'ready' ? this.pfInfo?.stack ?? null : undefined;
 	}
 
-	private async load(): Promise<{ status: ActionsStatus; actions: RepoAction[]; pf?: PfInfo | null }> {
+	private async load(): Promise<{ status: ActionsStatus; actions: RepoAction[]; menus: RepoMenu[]; pf?: PfInfo | null }> {
 		const folder = primaryFolder();
 		if (!folder || folder.uri.scheme !== 'file') {
-			return { status: { type: 'unavailable', reason: 'local folders only' }, actions: [] };
+			return { status: { type: 'unavailable', reason: 'local folders only' }, actions: [], menus: [] };
 		}
 		if (!vscode.workspace.isTrusted) {
-			return { status: { type: 'unavailable', reason: 'workspace not trusted' }, actions: [] };
+			return { status: { type: 'unavailable', reason: 'workspace not trusted' }, actions: [], menus: [] };
 		}
 		const args = ['actions', '--all', '--json'];
 		const cwd = folder.uri.fsPath;
@@ -235,18 +242,18 @@ export class ActionsService implements vscode.Disposable {
 			const { stdout } = await this.runPf(args, cwd);
 			const parsed = parseActions(stdout);
 			return parsed.ok
-				? { status: { type: 'ready' }, actions: parsed.actions, pf: parsed.pf }
-				: { status: { type: 'error', reason: parsed.reason }, actions: [] };
+				? { status: { type: 'ready' }, actions: parsed.actions, menus: parsed.menus, pf: parsed.pf }
+				: { status: { type: 'error', reason: parsed.reason }, actions: [], menus: [] };
 		} catch (e) {
 			const err = e as NodeJS.ErrnoException & { stderr?: string };
 			if (err.code === 'ENOENT') {
-				return { status: { type: 'no-pf' }, actions: [] };
+				return { status: { type: 'no-pf' }, actions: [], menus: [] };
 			}
 			if (/unknown command/i.test(err.stderr ?? '')) {
-				return { status: { type: 'old-pf' }, actions: [] };
+				return { status: { type: 'old-pf' }, actions: [], menus: [] };
 			}
 			const detail = (err.stderr ?? '').trim().split('\n').pop() || err.message;
-			return { status: { type: 'error', reason: detail }, actions: [] };
+			return { status: { type: 'error', reason: detail }, actions: [], menus: [] };
 		}
 	}
 
@@ -313,6 +320,73 @@ export class ActionsService implements vscode.Disposable {
 		}
 		try {
 			await this.runPf(['actions', featured ? 'feature' : 'unfeature', ...ids], folder.uri.fsPath);
+		} catch (e) {
+			const err = e as Error & { stderr?: string };
+			return (err.stderr ?? '').trim().split('\n').pop() || err.message;
+		}
+		await this.refresh();
+		return undefined;
+	}
+
+	/**
+	 * Puts an action in a menu, or takes it out (`menu` `''`). Uses feature or unfeature so the featured flag
+	 * stays as it is, and `--menu` is pf's own write. Queued with the other pulpfixer.json writes.
+	 */
+	setActionMenu(id: string, menu: string): Promise<string | undefined> {
+		const result = this.writes.then(() => this.writeActionMenu(id, menu));
+		this.writes = result.then(() => undefined);
+		return result;
+	}
+
+	private async writeActionMenu(id: string, menu: string): Promise<string | undefined> {
+		const folder = primaryFolder();
+		const action = this.all.find(a => a.id === id);
+		if (!folder || !action) {
+			return undefined;
+		}
+		if (menu !== '' && !isMenuId(menu)) {
+			return `"${menu}" is not a menu name`;
+		}
+		if (!vscode.workspace.isTrusted) {
+			return 'the workspace is not trusted';
+		}
+		try {
+			await this.runPf(['actions', action.featured ? 'feature' : 'unfeature', id, '--menu', menu], folder.uri.fsPath);
+		} catch (e) {
+			const err = e as Error & { stderr?: string };
+			return (err.stderr ?? '').trim().split('\n').pop() || err.message;
+		}
+		await this.refresh();
+		return undefined;
+	}
+
+	/** Writes one parent icon (`pf actions menu`). Icon and label are optional; pf fills in the defaults. */
+	defineMenu(name: string, opts: { icon?: string; label?: string } = {}): Promise<string | undefined> {
+		const result = this.writes.then(() => this.writeMenu(name, opts));
+		this.writes = result.then(() => undefined);
+		return result;
+	}
+
+	private async writeMenu(name: string, opts: { icon?: string; label?: string }): Promise<string | undefined> {
+		const folder = primaryFolder();
+		if (!folder) {
+			return undefined;
+		}
+		if (!isMenuId(name)) {
+			return `"${name}" is not a menu name`;
+		}
+		if (!vscode.workspace.isTrusted) {
+			return 'the workspace is not trusted';
+		}
+		const args = ['actions', 'menu', name];
+		if (opts.icon) {
+			args.push('--icon', opts.icon);
+		}
+		if (opts.label) {
+			args.push('--label', opts.label);
+		}
+		try {
+			await this.runPf(args, folder.uri.fsPath);
 		} catch (e) {
 			const err = e as Error & { stderr?: string };
 			return (err.stderr ?? '').trim().split('\n').pop() || err.message;

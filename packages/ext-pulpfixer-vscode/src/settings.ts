@@ -5,7 +5,7 @@ import { normalizeIcon } from './icon.ts';
 import { normalizeHex } from './presets.ts';
 import { applyTone } from './apply.ts';
 import { VersionsPlacement, normalizePlacement } from './versions.ts';
-import { REPO_KEYS, clearLegacyValues, getValue, hasLegacyValues, primaryFolder, writeRepoValues } from './store.ts';
+import { REPO_KEYS, clearLegacyValues, getValue, hasLegacyValues, primaryFolder, savedRepoName, writeRepoValues } from './store.ts';
 
 export { primaryFolder };
 
@@ -66,8 +66,14 @@ export function readConfig(): BgToneConfig {
 	};
 }
 
-export function repoName(): string {
+/** What the card shows when pulpfixer.json has no usable `name`: the folder, else the workspace name. */
+export function defaultRepoName(): string {
 	return primaryFolder()?.name ?? vscode.workspace.name ?? 'workspace';
+}
+
+/** The repo's display name: `name` in pulpfixer.json when it is set, otherwise {@link defaultRepoName}. */
+export function repoName(): string {
+	return savedRepoName() ?? defaultRepoName();
 }
 
 /**

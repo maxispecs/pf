@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ICON_NAME, loadRepoConfig, parseActionOverrides, parseWhen } from '../src/config.js';
+import { ICON_NAME, loadRepoConfig, parseActionOverrides, parseMenuRef, parseMenus, parseWhen } from '../src/config.js';
 import { buildStack, parseBuildStack } from '../src/version.js';
 import { json, mkRepo } from './helpers.js';
 
@@ -38,6 +38,53 @@ test('the actions section keeps well-formed overrides only', () => {
     install: { featured: false },
     'deploy:staging': { icon: 'cloud-upload', featured: true },
   });
+});
+
+test('menu is a short name; an override of "" leaves the menu, a bad name is ignored', () => {
+  assert.equal(parseMenuRef('services'), 'services');
+  assert.equal(parseMenuRef('  apps  '), 'apps');
+  assert.equal(parseMenuRef(''), '');
+  assert.equal(parseMenuRef('   '), '');
+  assert.equal(parseMenuRef('Not A Name'), undefined);
+  assert.equal(parseMenuRef(true), undefined);
+  const root = mkRepo({
+    'pulpfixer.json': json({
+      commands: {
+        admin: { run: 'pnpm --filter admin dev', menu: 'services' },
+        web: { run: 'pnpm --filter web dev', menu: '' },
+        bad: { run: 'x', menu: 'Bad Name' },
+      },
+      actions: {
+        admin: { menu: '' },
+        doc: { menu: 'services' },
+        dev: { menu: 'nope name' },
+        build: { featured: true },
+      },
+      menus: {
+        services: { label: 'Services', icon: 'server' },
+        apps: {},
+        'Bad Name': { label: 'no' },
+        broken: 'text',
+        junk: { label: 'has\nnewline', icon: 'NOT' },
+      },
+    }),
+  });
+  const cfg = loadRepoConfig(root);
+  assert.equal(cfg.commands.admin?.menu, 'services');
+  assert.equal(cfg.commands.web?.menu, undefined);
+  assert.equal(cfg.commands.bad?.menu, undefined);
+  assert.deepEqual(cfg.actions, {
+    admin: { menu: '' },
+    doc: { menu: 'services' },
+    build: { featured: true },
+  });
+  assert.deepEqual(cfg.menus, {
+    services: { label: 'Services', icon: 'server' },
+    apps: {},
+    junk: {},
+  });
+  assert.equal(parseMenus([]), undefined);
+  assert.equal(parseMenus({}), undefined);
 });
 
 test('no actions section means no actions key', () => {

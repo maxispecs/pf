@@ -235,7 +235,9 @@ label.check .text { display: flex; flex-direction: column; }
 
 /* Actions tab */
 .actions-list { display: flex; flex-direction: column; }
-.action-row { align-items: center; padding: 6px 0; border-top: 1px solid var(--vscode-widget-border, transparent); }
+.action-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--vscode-widget-border, transparent); }
+.action-row label.check { flex: 1; min-width: 0; }
+.action-menu-btn { flex: none; max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-row:first-child { border-top: none; }
 .action-group { margin: 14px 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.75; }
 .action-group:first-child { margin-top: 0; }

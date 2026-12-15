@@ -115,6 +115,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			card.refresh();
 			scmCard.refresh();
 			versionsView.refresh();
+			item.refresh();
 		}),
 		vscode.window.onDidChangeActiveColorTheme(() => void applyTone(context)),
 		vscode.window.onDidChangeWindowState(state => {

@@ -262,7 +262,8 @@
 					h('h2', { text: 'Repo actions' }),
 					h('p', { class: 'hint muted small' },
 						'The actions pf offers in this repo (its menu), and pf\u2019s own commands (push, agent, update, ...). Tick the ones to show as buttons on the Repo Identity card. ',
-						'The choice is saved in the ', h('code', { text: 'actions' }), ' section of ', h('code', { text: 'pulpfixer.json' }), ', so it is committed.'),
+						'Menu puts several of them under one parent icon. ',
+						'The choice is saved in the ', h('code', { text: 'actions' }), ' and ', h('code', { text: 'menus' }), ' sections of ', h('code', { text: 'pulpfixer.json' }), ', so it is committed.'),
 					ui.actionsNotice,
 					ui.actionsList,
 					h('div', { class: 'row' },
@@ -378,10 +379,24 @@
 				},
 			});
 			box.checked = item.featured;
-			rows.push(h('label', { class: 'check action-row' }, box,
-				h('span', { class: 'codicon codicon-' + (ICON_NAME.test(item.icon) ? item.icon : 'terminal'), 'aria-hidden': 'true' }),
-				h('span', { class: 'text' }, item.label, h('span', { class: 'muted small' }, h('code', { text: item.command }), '  ' + item.id),
-					item.when && item.when.length ? h('span', { class: 'muted small', text: 'Shown only when ' + item.when.map(whenText).join(' and ') }) : null)));
+			const menuName = typeof item.menu === 'string' ? item.menu : '';
+			const menuButton = h('button', {
+				class: 'action-menu-btn',
+				type: 'button',
+				text: menuName || 'Menu',
+				title: menuName ? 'In the ' + menuName + ' menu. Change it...' : 'Put this action under a parent icon...',
+				onclick: event => {
+					event.preventDefault();
+					post({ type: 'editMenu', id: item.id });
+				},
+			});
+			rows.push(h('div', { class: 'action-row' },
+				h('label', { class: 'check' }, box,
+					h('span', { class: 'codicon codicon-' + (ICON_NAME.test(item.icon) ? item.icon : 'terminal'), 'aria-hidden': 'true' }),
+					h('span', { class: 'text' }, item.label, h('span', { class: 'muted small' }, h('code', { text: item.command }), '  ' + item.id),
+						item.when && item.when.length ? h('span', { class: 'muted small', text: 'Shown only when ' + item.when.map(whenText).join(' and ') }) : null,
+						menuName ? h('span', { class: 'muted small', text: 'Menu: ' + menuName }) : null)),
+				menuButton));
 		}
 		if (!rows.length) {
 			rows.push(h('p', {

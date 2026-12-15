@@ -29,6 +29,7 @@ import {
   normalizeColor,
   parseOpenFolders,
   parseRecentPaths,
+  displayName,
   projectName,
   resolveLogo,
   switcherJson,
@@ -116,6 +117,12 @@ test('normalizeColor and projectName', () => {
   assert.equal(projectName('plain', '/x/dir'), 'plain');
   assert.equal(projectName(undefined, '/x/dir'), 'dir');
   assert.equal(projectName(undefined, '/x/multi.code-workspace'), 'multi');
+  assert.equal(displayName('Alpha', 'alpha-app-0123abcd', '/x/alpha'), 'Alpha');
+  assert.equal(displayName('  Alpha  ', 'alpha-app-0123abcd', '/x/alpha'), 'Alpha');
+  assert.equal(displayName(undefined, 'alpha-app-0123abcd', '/x/alpha'), 'alpha-app');
+  assert.equal(displayName('   ', 'alpha-app-0123abcd', '/x/alpha'), 'alpha-app');
+  assert.equal(displayName('a'.repeat(81), 'alpha-app-0123abcd', '/x/alpha'), 'alpha-app');
+  assert.equal(displayName('bad\nname', 'alpha-app-0123abcd', '/x/alpha'), 'alpha-app');
 });
 
 test('resolveLogo accepts an image inside the repo and refuses everything else', () => {
@@ -157,6 +164,19 @@ test('listWindows gives name, tone color and logo per open folder', () => {
     { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), logoFit: 'height', logoAlign: 'right', icon: null, iconGlyph: null, active: false, lastUsed: null, agents: NO_AGENTS, open: true },
   ]);
   assert.deepEqual(switcherJson(got.windows).schema, SWITCHER_SCHEMA);
+});
+
+test('listWindows prefers pulpfixer.json name and still uses the id when it is absent', () => {
+  const root = tmp('named');
+  const named = path.join(root, 'alpha');
+  const plain = path.join(root, 'beta');
+  write(path.join(named, 'pulpfixer.json'), JSON.stringify({ id: 'alpha-app-0123abcd', name: 'Alpha' }));
+  write(path.join(plain, 'pulpfixer.json'), JSON.stringify({ id: 'beta-app-0123abcd' }));
+  const file = path.join(root, 'storage.json');
+  write(file, storage([named, plain]));
+  const got = listWindows(file, undefined, { home: tmp('nohome'), recent: false, activity: new Map() });
+  assert.ok('windows' in got);
+  assert.deepEqual(got.windows.map(w => w.name), ['Alpha', 'beta-app']);
 });
 
 test('listWindows ignores a bad color and a logo that escapes the repo', () => {

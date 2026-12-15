@@ -4,7 +4,7 @@ import { themeKindName } from './apply.ts';
 import { mergePalette, normalizeHex, parsePalette } from './presets.ts';
 import { LogoService, pickLogoPath, webviewLogoSrc } from './logoService.ts';
 import { readConfig, repoName, resetBgTone, updateBgTone } from './settings.ts';
-import { statusNotice } from './actions.ts';
+import { isMenuId, statusNotice } from './actions.ts';
 import type { ActionsService } from './actionsService.ts';
 import { configFilePath, onDidChangeRepoConfig, primaryFolder } from './store.ts';
 import { CATEGORY_PALETTE, categoriesPage, categoryEditFromMessage } from './categories.ts';
@@ -28,12 +28,76 @@ type InboundMessage =
 	| { type: 'clearTone' }
 	| { type: 'reset' }
 	| { type: 'setFeatured'; id: unknown; featured: unknown }
+	| { type: 'editMenu'; id: unknown }
 	| { type: 'refreshActions' }
 	| { type: 'categoryEdit'; edit: unknown }
 	| { type: 'setCategory'; target: unknown; category: unknown }
 	| { type: 'openSettingsJson' };
 
 export type SettingsTab = 'tone' | 'logo' | 'actions' | 'versions';
+
+/** What the menu picker chose. `create` means the name is new and still needs a label and an icon. */
+interface MenuPick {
+	menu: string;
+	create?: boolean;
+}
+
+/** A menu label pf will store: plain text, at most 120 characters. Empty is the menu's name. */
+function menuLabelProblem(value: string): string | undefined {
+	if (value.trim().length > 120) {
+		return 'At most 120 characters';
+	}
+	for (const ch of value) {
+		const code = ch.codePointAt(0) ?? 0;
+		if (code <= 0x1f || code === 0x7f) {
+			return 'Plain text';
+		}
+	}
+	return undefined;
+}
+
+const ICON_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/**
+ * Which menu an action sits under. The rows are the repo's menus; "New menu..." asks for a short name.
+ * Returns undefined when cancelled.
+ */
+async function pickActionMenu(current: string, menus: readonly { id: string; label: string }[]): Promise<MenuPick | undefined> {
+	type Item = vscode.QuickPickItem & { pick: MenuPick | 'new' };
+	const items: Item[] = [];
+	if (current) {
+		items.push({ label: '$(circle-slash) Not in a menu', description: 'Its own button', pick: { menu: '' } });
+	}
+	for (const menu of menus) {
+		items.push({
+			label: menu.label && menu.label !== menu.id ? menu.label : menu.id,
+			description: menu.id === current ? `${menu.id} (current)` : menu.id,
+			pick: { menu: menu.id },
+		});
+	}
+	items.push({ label: '$(add) New menu...', pick: 'new' });
+	const picked = await vscode.window.showQuickPick(items, { title: 'Menu', placeHolder: 'The parent icon this action sits under' });
+	if (!picked) {
+		return undefined;
+	}
+	if (picked.pick !== 'new') {
+		return picked.pick;
+	}
+	const name = await vscode.window.showInputBox({
+		title: 'New menu',
+		prompt: 'A short name, such as services',
+		placeHolder: 'services',
+		validateInput: value => (isMenuId(value.trim()) ? undefined : 'A letter, then lowercase letters, digits and dashes'),
+	});
+	if (name === undefined) {
+		return undefined;
+	}
+	const id = name.trim();
+	if (menus.some(m => m.id === id)) {
+		return { menu: id };
+	}
+	return { menu: id, create: true };
+}
 
 function nonce(): string {
 	const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -111,7 +175,10 @@ export class SettingsPanel implements vscode.Disposable {
 					console.error('[bgTone] settings page message failed', err);
 				});
 			}),
-			onDidChangeRepoConfig(() => this.postState()),
+			onDidChangeRepoConfig(() => {
+				this.updateChrome();
+				this.postState();
+			}),
 			actions.onDidChange(() => this.postState()),
 			vscode.window.onDidChangeActiveColorTheme(() => this.postState()),
 			vscode.workspace.onDidChangeWorkspaceFolders(() => this.postState()),
@@ -204,17 +271,50 @@ export class SettingsPanel implements vscode.Disposable {
 			actions: {
 				status: this.actions.status.type,
 				notice: statusNotice(this.actions.status),
-				items: this.actions.actions.map(({ id, label, icon, featured, when, argv, group }) => ({
+				items: this.actions.actions.map(({ id, label, icon, featured, when, argv, group, menu }) => ({
 					id,
 					group: group ?? '',
 					label,
 					icon,
 					featured,
 					when,
+					menu: menu ?? '',
 					command: `pf ${argv.join(' ')}`,
 				})),
+				menus: this.actions.menus.map(({ id, label }) => ({ id, label })),
 			},
 		};
+	}
+
+	/** Asks for the new parent's label and icon, then writes it with `pf actions menu`. False when cancelled or the write failed. */
+	private async defineNewMenu(name: string): Promise<boolean> {
+		const label = await vscode.window.showInputBox({
+			title: `Menu ${name}`,
+			prompt: 'Label of the parent icon. Leave this empty to use the name.',
+			placeHolder: name,
+			validateInput: menuLabelProblem,
+		});
+		if (label === undefined) {
+			return false;
+		}
+		const icon = await vscode.window.showInputBox({
+			title: `Icon for ${name}`,
+			prompt: 'A codicon name, such as server. Leave this empty for the default.',
+			placeHolder: 'server',
+			validateInput: value => (value.trim() === '' || ICON_NAME.test(value.trim()) ? undefined : 'Lowercase letters, digits and dashes'),
+		});
+		if (icon === undefined) {
+			return false;
+		}
+		const failure = await this.actions.defineMenu(name, {
+			...(label.trim() ? { label: label.trim() } : {}),
+			...(icon.trim() ? { icon: icon.trim() } : {}),
+		});
+		if (failure) {
+			void vscode.window.showErrorMessage(`pulpfixer: could not save the menu. ${failure}`);
+			return false;
+		}
+		return true;
 	}
 
 	/** Switches the page to a tab (the Repo Identity card's edit button opens the actions one). */
@@ -296,6 +396,7 @@ export class SettingsPanel implements vscode.Disposable {
 			}
 			case 'setFeatured': {
 				// Only an id and a flag come from the page; pf's own list decides whether the id exists.
+				// The tick does not send a menu: pf keeps the one the action already has.
 				const id = message.id;
 				if (typeof id !== 'string' || typeof message.featured !== 'boolean' || !this.actions.actions.some(a => a.id === id)) {
 					this.postState();
@@ -305,6 +406,37 @@ export class SettingsPanel implements vscode.Disposable {
 				if (failure) {
 					void vscode.window.showErrorMessage(`pulpfixer: could not save the featured actions. ${failure}`);
 					this.postState(); // snap the checkbox back
+				}
+				return;
+			}
+			case 'editMenu': {
+				// Only an action id comes from the page. The menu, its label and its icon are chosen here.
+				const id = message.id;
+				const action = typeof id === 'string' ? this.actions.actions.find(a => a.id === id) : undefined;
+				if (!action) {
+					this.postState();
+					return;
+				}
+				const known = new Map(this.actions.menus.map(m => [m.id, m.label]));
+				for (const other of this.actions.actions) {
+					if (other.menu && !known.has(other.menu)) {
+						known.set(other.menu, other.menu);
+					}
+				}
+				const choice = await pickActionMenu(action.menu ?? '', [...known.entries()].map(([menuId, label]) => ({ id: menuId, label })));
+				if (!choice || choice.menu === (action.menu ?? '')) {
+					return;
+				}
+				if (choice.create && !known.has(choice.menu)) {
+					const defined = await this.defineNewMenu(choice.menu);
+					if (!defined) {
+						return;
+					}
+				}
+				const failure = await this.actions.setActionMenu(action.id, choice.menu);
+				if (failure) {
+					void vscode.window.showErrorMessage(`pulpfixer: could not save the menu. ${failure}`);
+					this.postState();
 				}
 				return;
 			}

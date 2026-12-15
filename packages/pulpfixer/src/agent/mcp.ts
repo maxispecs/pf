@@ -7,7 +7,10 @@ import type { ElicitResult, ToolSession } from '@pulpfixer/kit/agent-tool';
 import { pfHome } from '@pulpfixer/kit/constants';
 import { refreshContext, type Context } from '@pulpfixer/kit/context';
 import { openAudit } from '../audit.js';
+import type { RoleApproval } from '@pulpfixer/kit/config';
+import { requestApproval } from './approve.js';
 import { findSkill, loadAgentSkills, skillText, TOOLS, type Tool } from './tools.js';
+import type { Skill } from '../skills/discover.js';
 
 /** Name agent CLIs show for the server; Claude Code tools become `mcp__pulpfixer__<tool>`. */
 export const SERVER_NAME = 'pulpfixer';
@@ -35,6 +38,10 @@ export interface ServerSession {
   /** Send a request to the client and wait for its answer. Missing outside `serve`. */
   request?(method: string, params: Record<string, unknown>): Promise<unknown>;
   audit(event: Record<string, unknown>): void;
+  /** When set, tools that ask the user wait for `pf approve` instead of a dialog. */
+  externalApproval?: { mode: 'terminal' | 'yubikey'; yubikeyAccount?: string };
+  /** Skill names this session may serve. Missing means every skill. */
+  skills?: string[];
 }
 
 const result = (id: JsonRpcRequest['id'], value: unknown): JsonRpcResponse => ({ jsonrpc: '2.0', id: id ?? null, result: value });
@@ -56,14 +63,37 @@ function parseElicit(value: unknown): ElicitResult {
 
 function toolSession(s: ServerSession): ToolSession {
   const request = s.request;
+  const elicit = request && canElicitForm(s.clientCapabilities)
+    ? async (message: string, requestedSchema: Record<string, unknown>) => parseElicit(await request('elicitation/create', { message, requestedSchema }))
+    : undefined;
+  const external = s.externalApproval;
   return {
     id: s.id,
-    ...(request && canElicitForm(s.clientCapabilities)
-      ? { elicit: async (message: string, requestedSchema: Record<string, unknown>) => parseElicit(await request('elicitation/create', { message, requestedSchema })) }
-      : {}),
+    ...(elicit ? { elicit } : {}),
+    ...(external
+      ? {
+          approve: (message: string, requestedSchema: Record<string, unknown>) =>
+            requestApproval({
+              session: s.id,
+              summary: message,
+              schema: requestedSchema,
+              mode: external.mode,
+              ...(external.yubikeyAccount ? { yubikeyAccount: external.yubikeyAccount } : {}),
+            }),
+        }
+      : elicit
+        ? { approve: async (message: string, requestedSchema: Record<string, unknown>) => ({ ...(await elicit(message, requestedSchema)), via: 'dialog' as const }) }
+        : {}),
     trustClientPrompt: !s.requireElicitation,
     audit: (event) => s.audit(event),
   };
+}
+
+function sessionSkills(ctx: Context, session: ServerSession): Skill[] {
+  const all = loadAgentSkills(ctx);
+  if (!session.skills) return all;
+  const allow = new Set(session.skills);
+  return all.filter((s) => allow.has(s.name));
 }
 
 /** A session that only lives for one call (tests, or `handle` outside `serve`): no client requests, no audit file. */
@@ -112,7 +142,7 @@ export async function handle(ctx: Context, req: JsonRpcRequest, tools: Tool[] = 
     }
     case 'prompts/list':
       return result(req.id, {
-        prompts: loadAgentSkills(ctx).map((s) => ({
+        prompts: sessionSkills(ctx, session).map((s) => ({
           name: s.name,
           description: s.description,
           arguments: [{ name: 'task', description: 'What to do with the skill', required: false }],
@@ -120,6 +150,8 @@ export async function handle(ctx: Context, req: JsonRpcRequest, tools: Tool[] = 
       });
     case 'prompts/get': {
       const name = typeof params.name === 'string' ? params.name : '';
+      const allowed = session.skills;
+      if (allowed && !allowed.includes(name.replace(/^\//, ''))) return error(req.id, -32602, `Unknown prompt: ${name}`);
       const skill = findSkill(ctx, name);
       if (!skill) return error(req.id, -32602, `Unknown prompt: ${name}`);
       const task = (params.arguments as Record<string, unknown> | undefined)?.task;
@@ -141,6 +173,12 @@ export interface ServeOptions {
   requireElicitation?: boolean;
   /** Where the session's audit log goes; null keeps none. Defaults to `agentAuditDir()`. */
   auditDir?: string | null;
+  /** Role approval. `dialog` (and omitted) keeps the in-agent elicitation. */
+  approval?: RoleApproval;
+  /** OATH account for `yubikey`. Kept on the session and the pending file, never in an audit line. */
+  yubikeyAccount?: string;
+  /** Skill allowlist for this role. Omitted means every skill. */
+  skills?: string[];
 }
 
 /**
@@ -167,6 +205,10 @@ export function serve(
     id,
     clientCapabilities: {},
     requireElicitation: Boolean(opts.requireElicitation),
+    ...(opts.approval === 'terminal' || opts.approval === 'yubikey'
+      ? { externalApproval: { mode: opts.approval, ...(opts.yubikeyAccount ? { yubikeyAccount: opts.yubikeyAccount } : {}) } }
+      : {}),
+    ...(opts.skills ? { skills: opts.skills } : {}),
     request(method, params) {
       const rid = `pf-${nextId++}`;
       return new Promise((resolve, reject) => {

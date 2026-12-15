@@ -1,7 +1,7 @@
 // The Settings window of the pulpfixer service: a small window (a sidebar of categories on the left and one page on the right)
 // that the menu bar item "Settings..." and `pf service open` show. Each category is a tab: Create (the main screen: make a scratch,
-// a pipe or a query, locally or in a new repo, and open it in Cursor; `create.swift`), Library (the scratch actions made here and the
-// packages imported from the registry), and what pf already keeps: General (the hotkey and the new-repos folder), Modules,
+// a pipe or a query, locally or in a new repo, and open it in Cursor; `create.swift`), Library (the scratch actions made here, the
+// repos pf remembers and the packages imported from the registry), and what pf already keeps: General (the hotkey and the new-repos folder), Modules,
 // Permissions, Updates and Service.
 //
 // Rules (the same as the rest of the service): this file holds mechanism only. Values, defaults, descriptions and validation come
@@ -26,6 +26,60 @@ final class ActionButton: NSButton {
     }
 
     @objc private func fire() { handler?() }
+}
+
+/// A small icon button. `symbol` is an SF Symbol name.
+final class IconButton: NSButton {
+    private var handler: (() -> Void)?
+
+    convenience init(symbol: String, help: String, _ handler: @escaping () -> Void) {
+        self.init(frame: .zero)
+        self.handler = handler
+        bezelStyle = .rounded
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: help)
+        imagePosition = .imageOnly
+        toolTip = help
+        target = self
+        action = #selector(fire)
+    }
+
+    @objc private func fire() { handler?() }
+}
+
+/// The list icon. Its menu is the lines it was given (`pf <command>`, with the summary as the tooltip).
+final class ListButton: NSButton {
+    private var lines: [(title: String, detail: String)] = []
+
+    convenience init(_ lines: [(title: String, detail: String)]) {
+        self.init(frame: .zero)
+        self.lines = lines
+        bezelStyle = .rounded
+        image = NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "List commands")
+        imagePosition = .imageOnly
+        toolTip = "List commands"
+        target = self
+        action = #selector(showList)
+    }
+
+    @objc private func showList() {
+        let menu = NSMenu()
+        if lines.isEmpty {
+            let item = NSMenuItem(title: "No pf commands", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        } else {
+            for line in lines {
+                let item = NSMenuItem(title: line.title, action: #selector(keepList), keyEquivalent: "")
+                item.target = self
+                item.toolTip = line.detail
+                menu.addItem(item)
+            }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 4), in: self)
+    }
+
+    /// Choosing a line only closes the menu: the list is there to read.
+    @objc private func keepList() {}
 }
 
 /// A segmented control that runs a closure with the chosen segment.
@@ -265,7 +319,7 @@ enum SettingsPage: CaseIterable {
     var summary: String {
         switch self {
         case .create: return "Start a scratch, a pipe or a query, locally or in a new repo, and open it in Cursor."
-        case .library: return "The scratch actions you made and the packages imported from the registry."
+        case .library: return "The scratch actions you made, the repos pf remembers, and the packages imported from the registry."
         case .general: return "How pulpfixer behaves and where it puts things."
         case .modules: return "What the service does in the background."
         case .permissions: return "What macOS has to allow for pulpfixer to work."
@@ -718,17 +772,25 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     private func chooseFolder(_ setting: PfSetting) {
+        guard let path = pickDirectory(prompt: "Choose", startingAt: setting.resolved) else { return }
+        drafts[setting.key] = shortPath(path)
+        messages[setting.key] = nil
+        render(force: true)
+    }
+
+    /// A folder the user picked. Nil when they cancel. Only an absolute path is returned.
+    func pickDirectory(prompt: String, startingAt: String?) -> String? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
-        panel.directoryURL = URL(fileURLWithPath: setting.resolved)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        drafts[setting.key] = shortPath(url.path)
-        messages[setting.key] = nil
-        render(force: true)
+        panel.prompt = prompt
+        if let startingAt = startingAt, startingAt.hasPrefix("/") {
+            panel.directoryURL = URL(fileURLWithPath: startingAt)
+        }
+        guard panel.runModal() == .OK, let path = panel.url?.path, path.hasPrefix("/") else { return nil }
+        return path
     }
 
     private func reset(_ key: String) {
