@@ -9,9 +9,15 @@ import { switcherCommand } from '../src/commands/switcher.js';
 import { legacyLeftovers, legacyPaths, LEGACY_LABEL, removeLegacy } from '../src/service/legacy.js';
 import { SERVICE_MODULES, SETTINGS_LINKS, SETTINGS_LINK_PREFIX, SWITCHER_UI, modulesConfig } from '../src/service/modules.js';
 import {
+  AUTOMATION_ASK_NAME,
+  AUTOMATION_ASK_NOTE,
   LABEL,
+  LSREGISTER,
   SERVICE_SCHEMA,
   SIGN_REQUIREMENT,
+  automationAskPath,
+  lsregisterArgv,
+  writeAutomationAsk,
   binaryStamp,
   dataStamp,
   resourcesCurrent,
@@ -204,9 +210,28 @@ test('the panel links to the Automation pane when Chrome refuses, and Enter foll
   assert.match(swift, /chromeNotPermitted: OSStatus = -1743/);
   assert.match(swift, /openSettings\(config, "automation"\)/);
   assert.match(swift, /if shown\.isEmpty, let action = statusAction \{ action\.run\(\) \}/);
+  assert.match(swift, /repairChromeAutomationIfAsked\(\)/);
   const core = fs.readFileSync(path.join(serviceSourceDir(), 'service.swift'), 'utf8');
   assert.match(core, /AEDeterminePermissionToAutomateTarget/);
   assert.match(core, /openSettings\(config, "loginItems"\)/);
+});
+
+test('a rebuilt helper asks for Chrome Automation once, from its own process, and only when the flag is there', () => {
+  const core = fs.readFileSync(path.join(serviceSourceDir(), 'service.swift'), 'utf8');
+  assert.match(core, /automation-ask/);
+  assert.match(core, /repairChromeAutomationIfAsked/);
+  assert.match(core, /status == chromeNotRunning \{ return \}/);
+  assert.match(core, /status == noErr/);
+  assert.match(core, /chromeNotPermitted \|\| status == chromeNotDetermined/);
+  assert.match(core, /automationStatus\(bundleId: chromeBundleId, ask: true\)/);
+  assert.match(core, /\/usr\/bin\/tccutil", "reset", "AppleEvents", "com\.pulpfixer\.service"/);
+  assert.match(core, /lsregister/);
+  assert.match(core, /\/usr\/bin\/osascript", "-e", chromeAutomationProbe/);
+  assert.match(core, /tell application id \\"com\.google\.Chrome\\" to get name/);
+  assert.match(core, /removeAutomationAsk\(\)/);
+  // no flag: the function returns before it resets, so an ordinary Don't Allow is left alone
+  assert.match(core, /fileExists\(atPath: flag\.path\), !automationAskBusy else \{ return \}/);
+  assert.match(core, /repairChromeAutomationIfAsked\(\)/);
 });
 
 test('a module is listed in the registry with its options (the hotkey as modifier names and a key code)', () => {
@@ -624,6 +649,38 @@ test('pf update --check and --dry-run on an installed but outdated service chang
     assert.equal(await updateSuiteFeatures({ check: true, offline: true }), 0);
     assert.equal(fs.readFileSync(p.binary, 'utf8'), 'old binary');
     assert.equal(JSON.parse(fs.readFileSync(p.serviceJson, 'utf8')).build, 'old-build');
+  });
+});
+
+test('the Chrome ask flag is 0600 and a same-stamp refresh does not write it', async () => {
+  await withHome(async () => {
+    const p = servicePaths();
+    assert.equal(lsregisterArgv(p.app)[0], LSREGISTER);
+    assert.deepEqual(lsregisterArgv(p.app).slice(1), ['-f', p.app]);
+    writeAutomationAsk(p.dir);
+    const flag = automationAskPath(p.dir);
+    assert.equal(path.basename(flag), AUTOMATION_ASK_NAME);
+    assert.equal(fs.statSync(flag).mode & 0o777, 0o600);
+    assert.match(fs.readFileSync(flag, 'utf8'), /"at":/);
+    fs.rmSync(flag);
+    // the refresh branch (stamp unchanged) never writes the flag; only a binary replacement does
+    const src = fs.readFileSync(new URL('../src/service/install.ts', import.meta.url), 'utf8');
+    const refresh = src.slice(src.indexOf('same service: keep its config current'));
+    assert.doesNotMatch(refresh, /writeAutomationAsk/);
+    const build = src.slice(src.indexOf('async function buildAndLoad'), src.indexOf('export function legacyPlan'));
+    assert.match(build, /shouldAskAutomation/);
+    assert.match(build, /writeAutomationAsk/);
+    assert.match(build, /lsregisterArgv/);
+    assert.match(build, /AUTOMATION_ASK_NOTE/);
+    assert.ok(src.includes(AUTOMATION_ASK_NOTE));
+    if (process.platform === 'darwin') {
+      write(p.binary, 'binary');
+      write(p.launchAgent, launchAgentPlist(p.binary, p.log));
+      write(p.serviceJson, JSON.stringify(serviceConfig(), null, 2) + '\n');
+      assert.equal(await updateService({ check: true }), 0);
+      assert.equal(await updateService({ dryRun: true }), 0);
+      assert.ok(!fs.existsSync(automationAskPath(p.dir)));
+    }
   });
 });
 

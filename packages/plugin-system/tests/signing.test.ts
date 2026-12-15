@@ -25,6 +25,7 @@ import {
   pickIdentity,
   planSigning,
   requirementHasCertificate,
+  shouldAskAutomation,
   shouldResetPermissions,
   signRequirement,
   tccResetArgv,
@@ -86,6 +87,13 @@ test('decision table: when permissions are reset', () => {
   assert.equal(shouldResetPermissions({ ...base, kind: 'local', newRequirement: 'b' }), true);
   assert.equal(shouldResetPermissions({ ...base, kind: 'local', hadApp: false, newRequirement: 'b' }), false);
   assert.equal(shouldResetPermissions({ ...base, kind: 'custom' }), false);
+});
+
+test('decision table: the Chrome ask flag is only for a replaced helper with the category on', () => {
+  assert.equal(shouldAskAutomation({ chrome: true, replaced: true }), true);
+  assert.equal(shouldAskAutomation({ chrome: true, replaced: false }), false);
+  assert.equal(shouldAskAutomation({ chrome: false, replaced: true }), false);
+  assert.equal(shouldAskAutomation({ chrome: false, replaced: false }), false);
 });
 
 test('decision table: use, create or fall back to ad hoc', () => {

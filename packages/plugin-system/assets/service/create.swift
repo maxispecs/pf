@@ -416,9 +416,9 @@ extension SettingsWindowController {
                 ActionButton("Create one") { [weak self] in self?.select(.create) },
             ]))
         }
-        let add = ActionButton(create.adding ? "Adding..." : "Add to library...") { [weak self] in self?.addToLibrary() }
-        add.isEnabled = !create.adding
-        repoRows.append(row("Add a repo", "A folder pf should remember. It runs pf repo there.", [add]))
+        let addButton = ActionButton(create.adding ? "Adding..." : "Add to library...") { [weak self] in self?.addToLibrary() }
+        addButton.isEnabled = !create.adding
+        repoRows.append(row("Add a repo", "A folder pf should remember. It runs pf repo there.", [addButton]))
         if let why = create.addFailure {
             repoRows.append(row("Could not add it", why, []))
         }

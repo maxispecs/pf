@@ -100,12 +100,70 @@ func openSettings(_ config: ServiceConfig?, _ key: String) -> Bool {
     return NSWorkspace.shared.open(url)
 }
 
-/// Whether this app may send Apple events to the app with this bundle id, without asking the user: `noErr` yes, -1743 the user said no,
-/// -1744 not asked yet, -600 the app is not running.
-func automationStatus(bundleId: String) -> OSStatus {
+/// errAEEventWouldRequireUserConsent: macOS has not asked this app yet.
+let chromeNotDetermined: OSStatus = -1744
+/// The target app is not running, so the permission cannot be read.
+let chromeNotRunning: OSStatus = -600
+
+/// One fixed Chrome event. Nothing is interpolated: the consent dialog is the system's, and the grant is recorded for
+/// this process (`com.pulpfixer.service`), not for `node` or Terminal.
+let chromeAutomationProbe = "tell application id \"com.google.Chrome\" to get name"
+
+/// `lsregister`, so `tccutil` can resolve this app's bundle id (it does not live in `/Applications`).
+let lsregisterPath = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+/// The one-shot flag pf writes when a rebuild replaced the helper (`~/.pf/service/automation-ask`).
+func automationAskURL() -> URL {
+    serviceFolder().appendingPathComponent("automation-ask")
+}
+
+/// Whether this app may send Apple events to the app with this bundle id. `ask` false never prompts: `noErr` yes,
+/// -1743 the user said no (or a stale grant no longer matches), -1744 not asked yet, -600 the app is not running.
+func automationStatus(bundleId: String, ask: Bool = false) -> OSStatus {
     let target = NSAppleEventDescriptor(bundleIdentifier: bundleId)
-    guard let desc = target.aeDesc else { return -600 }
-    return AEDeterminePermissionToAutomateTarget(desc, 0x2A2A2A2A, 0x2A2A2A2A, false)
+    guard let desc = target.aeDesc else { return chromeNotRunning }
+    return AEDeterminePermissionToAutomateTarget(desc, 0x2A2A2A2A, 0x2A2A2A2A, ask)
+}
+
+private var automationAskBusy = false
+
+/// Register this app, then forget the Automation grants macOS holds for it. Returns whether `tccutil` succeeded.
+@discardableResult
+func resetAppleEventsGrant() -> Bool {
+    _ = run([lsregisterPath, "-f", Bundle.main.bundleURL.path], path: "/usr/bin:/bin")
+    return run(["/usr/bin/tccutil", "reset", "AppleEvents", "com.pulpfixer.service"], path: "/usr/bin:/bin") != nil
+}
+
+func removeAutomationAsk() {
+    try? FileManager.default.removeItem(at: automationAskURL())
+}
+
+/// One check after a rebuild. No flag: do nothing, so a Don't Allow on an ordinary launch is left alone. Chrome not
+/// running: keep the flag for the next time the Chrome category is opened. The grant still matches: delete the flag,
+/// no dialog. Denied or not yet asked: reset the stale row (Settings can still show it as on) and ask once from this
+/// process. The flag is deleted after that single attempt.
+func repairChromeAutomationIfAsked() {
+    let flag = automationAskURL()
+    guard FileManager.default.fileExists(atPath: flag.path), !automationAskBusy else { return }
+    let status = automationStatus(bundleId: chromeBundleId, ask: false)
+    if status == chromeNotRunning { return }
+    if status == noErr {
+        removeAutomationAsk()
+        return
+    }
+    guard status == chromeNotPermitted || status == chromeNotDetermined else { return }
+    automationAskBusy = true
+    defer { automationAskBusy = false }
+    let resetOk = resetAppleEventsGrant()
+    if !resetOk { log("could not reset the Automation entry for Chrome") }
+    NSApp.activate(ignoringOtherApps: true)
+    let asked = automationStatus(bundleId: chromeBundleId, ask: true)
+    // a wildcard ask sometimes returns without a dialog; one real event from this process presents it
+    if asked == chromeNotDetermined || (!resetOk && asked == chromeNotPermitted) {
+        _ = run(["/usr/bin/osascript", "-e", chromeAutomationProbe], path: "/usr/bin:/bin")
+    }
+    removeAutomationAsk()
+    log("chrome automation ask finished (\(asked))")
 }
 
 // MARK: - Shared helpers
@@ -282,6 +340,8 @@ final class ServiceApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         buildMainMenu()
         buildStatusItem()
         log("ready: " + (modules.isEmpty ? "no module running" : modules.map { "\($0.id) \($0.statusLine)" }.joined(separator: "; ")))
+        // a rebuild left a flag: ask now if Chrome is running, otherwise the Chrome category asks on its next open
+        repairChromeAutomationIfAsked()
     }
 
     /// `open pulpfixer.app` on the running app (`pf service open`) is the reopen event: show the Settings window.

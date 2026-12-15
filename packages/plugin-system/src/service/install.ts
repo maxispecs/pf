@@ -777,33 +777,38 @@ export async function signService(opts: { yes?: boolean; dryRun?: boolean; renew
 
 /**
  * `pf service repair`: the permission looks on in System Settings but the service is refused (a rebuilt app no longer
- * matches the entry). Clear the Automation entry macOS holds for the app, restart it, and say where to allow it again.
+ * matches the entry). Register the app, clear the Automation entry, and let the running app ask once from its own
+ * process (the same flag a rebuild writes).
  */
 export async function repairService(opts: { yes?: boolean; dryRun?: boolean } = {}): Promise<number> {
   const c = out();
   const paths = servicePaths();
   if (process.platform !== 'darwin') return problem('the pulpfixer service is for macOS only');
   say(c.bold('Repair the pulpfixer service permissions'));
+  if (fs.existsSync(paths.app)) say(`  register    ${c.dim('the app with Launch Services, so tccutil can find it')}`);
   say(`  reset       ${c.dim(`Automation entries macOS holds for ${LABEL} (tccutil reset AppleEvents)`)}`);
-  if (fs.existsSync(paths.binary)) say(`  restart     ${c.dim('the service, so it asks again')}`);
+  if (fs.existsSync(paths.binary)) say(`  ask         ${c.dim('the app asks once, from its own process, so the grant is for pulpfixer')}`);
   if (opts.dryRun) {
     say(`\n${c.dim('dry run: nothing was changed')}`);
     return 0;
   }
   if (!opts.yes) {
     if (!interactive()) return problem('no terminal to confirm in', 'pass --yes');
-    if (!(await confirm('Reset the permission entry?', true))) {
+    if (!(await confirm('Reset the permission entry and ask again?', true))) {
       say(c.dim('nothing changed'));
       return 0;
     }
   }
+  if (fs.existsSync(paths.app)) capture(lsregisterArgv(paths.app), { timeout: 20_000 });
   const reset = capture(tccResetArgv(LABEL), { timeout: 15_000 });
   if (!reset.ok) return problem('tccutil could not reset the entry', (reset.stderr || reset.stdout).trim().split('\n').slice(-2).join('\n'));
   if (fs.existsSync(paths.binary) && fs.existsSync(paths.launchAgent)) {
+    writeAutomationAsk(paths.dir);
+    say(c.dim(`  ${AUTOMATION_ASK_NOTE}`));
     const failed = await ensureRunning(paths);
     if (failed) return problem('the pulpfixer service did not start', failed);
   }
-  say(`${c.green('✔')} reset. Open the switcher's Chrome category and allow the question macOS asks, or open the pane: open '${SETTINGS_LINKS.automation}'`);
+  say(`${c.green('✔')} reset`);
   if (installedSigning(paths.app) === 'adhoc') say(c.dim('  the app is signed ad hoc, so a rebuild resets this again: pf service sign'));
   say(c.dim(`  Login Items: open '${SETTINGS_LINKS.loginItems}'`));
   return 0;
@@ -891,6 +896,7 @@ export async function updateService(opts: { check?: boolean; dryRun?: boolean } 
       return 1;
     }
     r.ok(resign ? 'signed the pulpfixer service with a stable certificate and restarted it' : 'updated the pulpfixer service and restarted it');
+    if (featureRecorded('chrome')) r.info(AUTOMATION_ASK_NOTE);
     return 0;
   }
 

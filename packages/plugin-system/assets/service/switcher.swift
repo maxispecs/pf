@@ -1019,10 +1019,12 @@ final class Switcher: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         refreshChrome()
     }
 
-    /// Chrome has its own command and is asked only when the category is on. The first call makes macOS ask whether this
-    /// app may control Chrome; a refusal (or Chrome missing) shows up as the category's message, never as an error dialog.
+    /// Chrome has its own command and is asked only when the category is on. A rebuild's one-shot flag is handled here
+    /// when Chrome was not running at launch. A refusal (or Chrome missing) shows up as the category's message, never
+    /// as an error dialog, except that one ask from the helper itself.
     func refreshChrome() {
         guard chromeEnabled, !loadingChrome else { return }
+        repairChromeAutomationIfAsked()
         loadingChrome = true
         let argv = config.pf + ["chrome", "windows", "--json"]
         let path = config.path

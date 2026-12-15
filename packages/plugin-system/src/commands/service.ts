@@ -18,7 +18,7 @@ const USAGE = `Usage:
                                          sign it with a stable local certificate (made once; macOS asks once for Touch ID
                                          or your password to trust it), so rebuilds keep its permissions; --renew makes a new one
   pf service repair [--yes] [--dry-run]  the permission shows on in System Settings but the service is refused: clear the
-                                         stale entry and restart`;
+                                         stale entry, restart, and let the app ask once to control Google Chrome`;
 
 function problem(message: string, code = 1): number {
   process.stderr.write(`${badgeLabel('error', err())} ${message}\n`);
