@@ -79,7 +79,7 @@ echo "hello from ${name} (run from $PF_CWD)"
 `;
 
 const PIPES = (name: string, summary: string): string => `// pf ${name}: ${summary}
-// A bundle exports a function: pf hands it its own APIs (io, db, csv, pdf), because a folder under ~/.pf
+// A bundle exports a function: pf hands it its own APIs (io, db, csv, pdf, excel, s3, mx), because a folder under ~/.pf
 // has no node_modules. It returns a Plugin. Everything here is plain JavaScript; nothing is compiled.
 export default ({ io }) =>
   io.definePipes({
@@ -96,7 +96,7 @@ export default ({ io }) =>
 `;
 
 const QUERIES = (name: string, summary: string): string => `// pf ${name}: ${summary}
-// A bundle exports a function: pf hands it its own APIs (io, db, csv, pdf). It returns a Plugin.
+// A bundle exports a function: pf hands it its own APIs (io, db, csv, pdf, excel, s3, mx). It returns a Plugin.
 // The connection is one you made with \`pf db add\`; no host or password belongs in this file.
 export default ({ db }) =>
   db.defineQueries({
@@ -113,7 +113,7 @@ export default ({ db }) =>
 `;
 
 const BOTH = (name: string, summary: string): string => `// pf ${name}: ${summary}
-// A bundle exports a function: pf hands it its own APIs (io, db, csv, pdf). It returns a Plugin.
+// A bundle exports a function: pf hands it its own APIs (io, db, csv, pdf, excel, s3, mx). It returns a Plugin.
 // Here one plugin holds a set of pipes and a set of queries: pf ${name} pipes sample, pf ${name} queries ping.
 export default ({ io, db }) => {
   const pipes = io.definePipes({

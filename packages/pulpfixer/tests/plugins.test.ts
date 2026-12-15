@@ -205,16 +205,17 @@ test('a text detector plugin needs api 3, is validated, and is registered with w
   assert.equal(textDetectorOrigin('builtin'), 'built in');
 });
 
-test('plugin-io, plugin-csv, plugin-json, plugin-pdf, plugin-excel and plugin-s3 are built in: pf io, pf csv, pf pdf, pf excel, and the db, csv, json, pdf, excel, s3, memory and stdout adapters', () => {
-  assert.deepEqual(BUILTIN_PLUGINS.map((p) => p.name).slice(-7), ['io', 'csv', 'json', 'pdf', 'excel', 's3', 'mount']);
+test('plugin-io, plugin-csv, plugin-json, plugin-pdf, plugin-excel, plugin-s3 and plugin-mxstudio are built in: pf io, pf csv, pf pdf, pf excel, pf mx, and the db, csv, json, pdf, excel, s3, mx, memory and stdout adapters', () => {
+  assert.deepEqual(BUILTIN_PLUGINS.map((p) => p.name).slice(-8), ['io', 'csv', 'json', 'pdf', 'excel', 's3', 'mount', 'mxstudio']);
   assert.ok(allCommands().some((c) => c.name === 'mount'));
+  assert.ok(allCommands().some((c) => c.name === 'mx'));
   assert.ok(allCommands().some((c) => c.name === 'pdf'));
   assert.ok(allCommands().some((c) => c.name === 'io'));
   assert.ok(allCommands().some((c) => c.name === 'csv'));
   assert.ok(allCommands().some((c) => c.name === 'excel'));
   clearIoAdapters();
   registerPluginContributions(BUILTIN_PLUGINS, true);
-  for (const id of ['db', 'csv', 'json', 'pdf', 'excel', 's3', 'memory', 'stdout']) {
+  for (const id of ['db', 'csv', 'json', 'pdf', 'excel', 's3', 'mx', 'memory', 'stdout']) {
     assert.ok(ioAdapter(id), id);
     assert.equal(ioAdapterOrigin(id), 'built in');
   }

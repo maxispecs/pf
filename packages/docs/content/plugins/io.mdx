@@ -14,6 +14,7 @@ The built-in `io` plugin (`@pulpfixer/plugin-io`) is the base of pf's data plumb
 | `pdf` | [PDF plugin](/plugins/pdf) | a PDF file: lines, pages, positioned text, metadata or form fields in; rows through a layout template out | yes | yes |
 | `excel` | [Excel plugin](/plugins/excel) | an `.xlsx` workbook: one sheet in with typed cells; a new workbook with one sheet out (no append) | yes | yes |
 | `s3` | [S3 plugin](/plugins/s3) | one object or every object under a prefix in Amazon S3 (or an S3-compatible store), read or written as a `csv` / `json` / `excel` / `pdf` file | yes | yes |
+| `mx` | [MX Studio plugin](/plugins/mxstudio) | a project saved with `pf mx`: entities, fields, relations, domains and stores in; entity rows out | yes | yes |
 | `eventbridge` | [AWS plugin](/plugins/aws) | Amazon EventBridge: one event per row | - | yes |
 | `memory` | `io` | rows in an array (tests, small glue code) | yes | yes |
 | `stdout` | `io` | the terminal: `ndjson`, `csv` or `table` | - | yes |
