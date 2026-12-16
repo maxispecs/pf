@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { PfInfo, RepoAction, RepoMenu, buttonArgv, commandLine, isMenuId, isMissingInterpreter, mergePath, parseActions } from './actions.ts';
+import { ActionSuggestion, PfInfo, RepoAction, RepoMenu, buttonArgv, commandLine, isMenuId, isMissingInterpreter, mergePath, parseActions } from './actions.ts';
 import { primaryFolder } from './store.ts';
 
 /** Files whose change can add or remove an action (what pf's detection reads, plus its own config). */
@@ -118,6 +118,8 @@ function loginShellPath(): Promise<string> {
 export class ActionsService implements vscode.Disposable {
 	private all: RepoAction[] = [];
 	private menuList: RepoMenu[] = [];
+	private orderList: string[] = [];
+	private suggestionList: ActionSuggestion[] = [];
 	/** The pf that printed the list (null: none, or an older pf that prints no `pf` block). */
 	private pfInfo: PfInfo | null = null;
 	private state: ActionsStatus = { type: 'loading' };
@@ -192,6 +194,16 @@ export class ActionsService implements vscode.Disposable {
 		return this.menuList;
 	}
 
+	/** Stored top-level order (`buttonOrder`). Empty when the repo has not arranged its buttons. */
+	get order(): readonly string[] {
+		return this.orderList;
+	}
+
+	/** Groups pf still suggests. Empty when none apply, or when pf did not send them. */
+	get suggestions(): readonly ActionSuggestion[] {
+		return this.suggestionList;
+	}
+
 	get featured(): RepoAction[] {
 		return this.all.filter(a => a.featured);
 	}
@@ -215,6 +227,8 @@ export class ActionsService implements vscode.Disposable {
 		}
 		this.all = next.actions;
 		this.menuList = next.menus;
+		this.orderList = next.order;
+		this.suggestionList = next.suggestions;
 		this.state = next.status;
 		this.pfInfo = next.pf ?? null;
 		this.emitter.fire();
@@ -228,13 +242,13 @@ export class ActionsService implements vscode.Disposable {
 		return this.state.type === 'ready' ? this.pfInfo?.stack ?? null : undefined;
 	}
 
-	private async load(): Promise<{ status: ActionsStatus; actions: RepoAction[]; menus: RepoMenu[]; pf?: PfInfo | null }> {
+	private async load(): Promise<{ status: ActionsStatus; actions: RepoAction[]; menus: RepoMenu[]; order: string[]; suggestions: ActionSuggestion[]; pf?: PfInfo | null }> {
 		const folder = primaryFolder();
 		if (!folder || folder.uri.scheme !== 'file') {
-			return { status: { type: 'unavailable', reason: 'local folders only' }, actions: [], menus: [] };
+			return { status: { type: 'unavailable', reason: 'local folders only' }, actions: [], menus: [], order: [], suggestions: [] };
 		}
 		if (!vscode.workspace.isTrusted) {
-			return { status: { type: 'unavailable', reason: 'workspace not trusted' }, actions: [], menus: [] };
+			return { status: { type: 'unavailable', reason: 'workspace not trusted' }, actions: [], menus: [], order: [], suggestions: [] };
 		}
 		const args = ['actions', '--all', '--json'];
 		const cwd = folder.uri.fsPath;
@@ -242,18 +256,18 @@ export class ActionsService implements vscode.Disposable {
 			const { stdout } = await this.runPf(args, cwd);
 			const parsed = parseActions(stdout);
 			return parsed.ok
-				? { status: { type: 'ready' }, actions: parsed.actions, menus: parsed.menus, pf: parsed.pf }
-				: { status: { type: 'error', reason: parsed.reason }, actions: [], menus: [] };
+				? { status: { type: 'ready' }, actions: parsed.actions, menus: parsed.menus, order: parsed.order, suggestions: parsed.suggestions, pf: parsed.pf }
+				: { status: { type: 'error', reason: parsed.reason }, actions: [], menus: [], order: [], suggestions: [] };
 		} catch (e) {
 			const err = e as NodeJS.ErrnoException & { stderr?: string };
 			if (err.code === 'ENOENT') {
-				return { status: { type: 'no-pf' }, actions: [], menus: [] };
+				return { status: { type: 'no-pf' }, actions: [], menus: [], order: [], suggestions: [] };
 			}
 			if (/unknown command/i.test(err.stderr ?? '')) {
-				return { status: { type: 'old-pf' }, actions: [], menus: [] };
+				return { status: { type: 'old-pf' }, actions: [], menus: [], order: [], suggestions: [] };
 			}
 			const detail = (err.stderr ?? '').trim().split('\n').pop() || err.message;
-			return { status: { type: 'error', reason: detail }, actions: [], menus: [] };
+			return { status: { type: 'error', reason: detail }, actions: [], menus: [], order: [], suggestions: [] };
 		}
 	}
 
@@ -329,8 +343,8 @@ export class ActionsService implements vscode.Disposable {
 	}
 
 	/**
-	 * Puts an action in a menu, or takes it out (`menu` `''`). Uses feature or unfeature so the featured flag
-	 * stays as it is, and `--menu` is pf's own write. Queued with the other pulpfixer.json writes.
+	 * Puts an action in a menu, or takes it out (`menu` `''`). `pf actions move --menu` keeps the featured
+	 * flag and updates the button order. Queued with the other pulpfixer.json writes.
 	 */
 	setActionMenu(id: string, menu: string): Promise<string | undefined> {
 		const result = this.writes.then(() => this.writeActionMenu(id, menu));
@@ -351,7 +365,59 @@ export class ActionsService implements vscode.Disposable {
 			return 'the workspace is not trusted';
 		}
 		try {
-			await this.runPf(['actions', action.featured ? 'feature' : 'unfeature', id, '--menu', menu], folder.uri.fsPath);
+			await this.runPf(['actions', 'move', id, '--menu', menu], folder.uri.fsPath);
+		} catch (e) {
+			const err = e as Error & { stderr?: string };
+			return (err.stderr ?? '').trim().split('\n').pop() || err.message;
+		}
+		await this.refresh();
+		return undefined;
+	}
+
+	/** Moves a parent or an action up or down (`pf actions move`). */
+	moveAction(id: string, dir: 'up' | 'down'): Promise<string | undefined> {
+		const result = this.writes.then(() => this.runActionWrite(['actions', 'move', id, dir === 'up' ? '--up' : '--down'], id));
+		this.writes = result.then(() => undefined);
+		return result;
+	}
+
+	/** Turns a parent's "one visible child is that action" flag on or off. */
+	setPromoteSingle(id: string, promote: boolean): Promise<string | undefined> {
+		const flag = promote ? '--promote-single' : '--no-promote-single';
+		const result = this.writes.then(() => this.runActionWrite(['actions', 'menu', id, flag], id));
+		this.writes = result.then(() => undefined);
+		return result;
+	}
+
+	/** Drops a parent and leaves its actions as their own buttons (`pf actions menu remove --release`). */
+	removeMenu(id: string): Promise<string | undefined> {
+		const result = this.writes.then(() => this.runActionWrite(['actions', 'menu', 'remove', id, '--release'], id));
+		this.writes = result.then(() => undefined);
+		return result;
+	}
+
+	/** Applies one suggested group (`pf actions suggest apply`). */
+	applySuggestion(id: string): Promise<string | undefined> {
+		const result = this.writes.then(() => this.runActionWrite(['actions', 'suggest', 'apply', id], id));
+		this.writes = result.then(() => undefined);
+		return result;
+	}
+
+	/** Runs one pf write that names an id the page already showed, then reloads. */
+	private async runActionWrite(args: string[], id: string): Promise<string | undefined> {
+		const folder = primaryFolder();
+		const known =
+			this.all.some(action => action.id === id || action.menu === id) ||
+			this.menuList.some(menu => menu.id === id) ||
+			this.suggestionList.some(suggestion => suggestion.id === id);
+		if (!folder || !known) {
+			return undefined;
+		}
+		if (!vscode.workspace.isTrusted) {
+			return 'the workspace is not trusted';
+		}
+		try {
+			await this.runPf(args, folder.uri.fsPath);
 		} catch (e) {
 			const err = e as Error & { stderr?: string };
 			return (err.stderr ?? '').trim().split('\n').pop() || err.message;

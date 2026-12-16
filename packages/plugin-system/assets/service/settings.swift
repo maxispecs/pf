@@ -1,7 +1,7 @@
 // The Settings window of the pulpfixer service: a small window (a sidebar of categories on the left and one page on the right)
 // that the menu bar item "Settings..." and `pf service open` show. Each category is a tab: Create (the main screen: make a scratch,
 // a pipe or a query, locally or in a new repo, and open it in Cursor; `create.swift`), Library (the scratch actions made here, the
-// repos pf remembers and the packages imported from the registry), and what pf already keeps: General (the hotkey and the new-repos folder), Modules,
+// scratch, pipe and query repos, and the packages imported from the registry), and what pf already keeps: General (the hotkey and the new-repos folder), Modules,
 // Permissions, Updates and Service.
 //
 // Rules (the same as the rest of the service): this file holds mechanism only. Values, defaults, descriptions and validation come
@@ -319,7 +319,7 @@ enum SettingsPage: CaseIterable {
     var summary: String {
         switch self {
         case .create: return "Start a scratch, a pipe or a query, locally or in a new repo, and open it in Cursor."
-        case .library: return "The scratch actions you made, the repos pf remembers, and the packages imported from the registry."
+        case .library: return "The scratch actions you made, the scratch, pipe and query repos, and the packages imported from the registry."
         case .general: return "How pulpfixer behaves and where it puts things."
         case .modules: return "What the service does in the background."
         case .permissions: return "What macOS has to allow for pulpfixer to work."

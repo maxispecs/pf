@@ -244,6 +244,21 @@ label.check .text { display: flex; flex-direction: column; }
 .action-group + .action-row { border-top: none; }
 .action-row .codicon { font-size: 16px; flex: none; }
 .action-row .text { flex: 1; min-width: 0; }
+.action-row.child { padding-left: 28px; }
+.action-row button.icon { padding: 3px 6px; line-height: 1; flex: none; }
+.action-row button.icon .codicon { font-size: 14px; }
+.action-row label.promote { flex: none; }
+.action-group.minor { margin-top: 8px; opacity: 0.6; }
+.suggest {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 10px;
+	margin: 0 0 8px;
+	border-radius: 6px;
+	background: var(--vscode-textBlockQuote-background, rgba(127, 127, 127, 0.12));
+}
+.suggest .text { flex: 1; min-width: 0; }
 
 /* Versions tab */
 select {

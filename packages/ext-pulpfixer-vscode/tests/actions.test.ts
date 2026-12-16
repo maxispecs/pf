@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionKind, ACTION_KINDS, compareStack, conditionHolds, evaluateWhen, groupActionButtons, parsePfInfo, type ActionFacts, type RepoAction, buttonArgv, commandLine, diffFeatured, isMissingInterpreter, mergePath, parseAction, parseActions, quoteArg, statusNotice } from '../src/actions.ts';
+import { actionKind, ACTION_KINDS, buttonLayout, compareStack, conditionHolds, evaluateWhen, groupActionButtons, parseMenus, parsePfInfo, type ActionFacts, type RepoAction, buttonArgv, commandLine, diffFeatured, isMissingInterpreter, mergePath, parseAction, parseActions, quoteArg, statusNotice } from '../src/actions.ts';
 
 const doc = (actions: unknown[], over: Record<string, unknown> = {}) =>
 	JSON.stringify({ schema: 1, repo: 'arbiter', actions, ...over });
@@ -244,4 +244,78 @@ test('groupActionButtons collapses a shared menu and keeps a single child inside
 	assert.equal(parent?.icon, 'list-tree');
 	assert.deepEqual(parent?.items?.map(i => i.id), ['admin', 'frontend']);
 	assert.equal(grouped.some(b => b.id === 'admin'), false);
+});
+
+test('parseMenus keeps items and promoteSingle, and drops a bad item', () => {
+	assert.deepEqual(parseMenus([
+		{ id: 'git', label: 'Git', icon: 'source-control', items: ['repo:commit', 'Nope', 'git:push', 'repo:commit'], promoteSingle: true },
+		{ id: 'apps', items: [], promoteSingle: 'yes' },
+		{ id: 'docs', promoteSingle: false },
+	]), [
+		{ id: 'git', label: 'Git', icon: 'source-control', items: ['repo:commit', 'git:push'], promoteSingle: true },
+		{ id: 'apps', label: 'apps', icon: 'list-tree' },
+		{ id: 'docs', label: 'docs', icon: 'list-tree' },
+	]);
+});
+
+test('parseActions reads order and suggestions, and an older document has neither', () => {
+	const r = parseActions(doc([dev], {
+		order: ['doc', 'Bad', 'git', 'doc'],
+		suggestions: [
+			{ id: 'git', label: 'Git', icon: 'source-control', summary: 'Group commit and push.', actions: ['repo:commit', 'nope name', 'git:push'], promoteSingle: true },
+			{ id: 'apps', actions: [] },
+		],
+	}));
+	assert.ok(r.ok);
+	assert.deepEqual(r.order, ['doc', 'git']);
+	assert.deepEqual(r.suggestions, [{
+		id: 'git',
+		label: 'Git',
+		icon: 'source-control',
+		summary: 'Group commit and push.',
+		actions: ['repo:commit', 'git:push'],
+		promoteSingle: true,
+	}]);
+	const older = parseActions(doc([dev]));
+	assert.ok(older.ok);
+	assert.deepEqual(older.order, []);
+	assert.deepEqual(older.suggestions, []);
+});
+
+test('groupActionButtons draws one promoteSingle child as that action', () => {
+	const menus = [{ id: 'git', label: 'Git', icon: 'source-control', promoteSingle: true }];
+	const commit = action('repo:commit', { icon: 'git-commit', menu: 'git', when: ['changes'] });
+	const push = action('git:push', { icon: 'repo-push', menu: 'git', when: ['unpushed'] });
+	const facts = { changes: 0, unpushed: 0, repoStack: '', pfStack: '1.0' };
+	const onlyPush = [commit, push].filter(a => evaluateWhen(a.when, { ...facts, unpushed: 2 }));
+	assert.deepEqual(groupActionButtons(onlyPush, menus), [
+		{ id: 'git:push', label: 'git:push', icon: 'repo-push', kind: 'push' },
+	]);
+	const both = [commit, push].filter(a => evaluateWhen(a.when, { ...facts, changes: 1, unpushed: 2 }));
+	assert.deepEqual(groupActionButtons(both, menus).map(b => b.id), ['git']);
+	assert.deepEqual(groupActionButtons(both, menus)[0]?.items?.map(i => i.id), ['repo:commit', 'git:push']);
+	assert.deepEqual(groupActionButtons(onlyPush, [{ id: 'git', label: 'Git', icon: 'source-control' }]).map(b => b.id), ['git']);
+});
+
+test('buttonLayout lists parents, indented children and the unticked actions', () => {
+	const actions = [
+		action('doc', { featured: true, icon: 'book' }),
+		action('admin', { menu: 'services', featured: true }),
+		action('frontend', { menu: 'services', featured: false }),
+		action('build', { featured: false }),
+	];
+	const menus = [
+		{ id: 'services', label: 'Services', icon: 'server', items: ['frontend', 'admin'] },
+		{ id: 'apps', label: 'Apps', icon: 'layers' },
+	];
+	const layout = buttonLayout(actions, menus, []);
+	assert.deepEqual(layout.buttons.map(row => [row.kind, row.id, row.depth, row.canUp, row.canDown, row.count]), [
+		['action', 'doc', 0, false, true, 0],
+		['menu', 'services', 0, true, true, 2],
+		['action', 'frontend', 1, false, true, 0],
+		['action', 'admin', 1, true, false, 0],
+		['menu', 'apps', 0, true, false, 0],
+	]);
+	assert.equal(layout.buttons[1]?.promoteSingle, false);
+	assert.deepEqual(layout.available.map(a => a.id), ['build']);
 });

@@ -1,10 +1,11 @@
-import { ICON_NAME, SHORT_NAME, setRepoConfigSection, type ActionOverride, type CustomCommand } from '@pulpfixer/kit/config';
+import { ICON_NAME, SHORT_NAME, setRepoConfigKey, setRepoConfigSection, type ActionMenu, type ActionOverride, type CustomCommand } from '@pulpfixer/kit/config';
 import type { Context } from '@pulpfixer/kit/context';
 import type { Command } from '@pulpfixer/kit/types';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag, takeOption } from '@pulpfixer/kit/util';
 import { buildStack, displayVersion, version } from '@pulpfixer/kit/version';
+import { expandActions, planApply, planAssignMenu, planMove, planRelease, suggestions, type SlotAction, type SlotMenu, type Suggestion } from '../actionlayout.js';
 import { defaultMeta, EXTRA_ACTIONS } from '../actionmeta.js';
 import { entriesFor } from '../menu.js';
 
@@ -40,6 +41,10 @@ export interface ActionMenuInfo {
   label: string;
   /** Codicon. `list-tree` when the repo named no icon. */
   icon: string;
+  /** Child action ids, in menu order. Omitted when the repo set none. */
+  items?: string[];
+  /** The card draws a single visible child as that action. Omitted when off. */
+  promoteSingle?: boolean;
 }
 
 /** Icon a parent uses when its `menus` entry sets none. The card uses the same fallback for a menu with no entry. */
@@ -103,7 +108,8 @@ export function listActions(ctx: Context): ActionInfo[] {
       ...menuOf(over, undefined),
     });
   }
-  return list;
+  // A stored button order pulls parents and actions into place. No order: the list above, unchanged.
+  return expandActions(list, ctx.config.menus ?? {}, ctx.config.buttonOrder);
 }
 
 /** The menu an action belongs to: the override wins, and `""` there means it is not in one. */
@@ -118,6 +124,8 @@ export function listMenus(ctx: Context): ActionMenuInfo[] {
     id,
     label: m.label ?? id,
     icon: m.icon ?? DEFAULT_MENU_ICON,
+    ...(m.items?.length ? { items: [...m.items] } : {}),
+    ...(m.promoteSingle ? { promoteSingle: true } : {}),
   }));
 }
 
@@ -126,13 +134,16 @@ export function actionsDocument(
   ctx: Context,
   all: boolean,
   pf: PfInfo = { version: version(), stack: buildStack() },
-): { schema: number; repo: string | null; pf: PfInfo; menus?: ActionMenuInfo[]; actions: ActionInfo[] } {
+): { schema: number; repo: string | null; pf: PfInfo; order?: string[]; suggestions?: Suggestion[]; menus?: ActionMenuInfo[]; actions: ActionInfo[] } {
   const actions = listActions(ctx);
   const menus = listMenus(ctx);
+  const suggested = all ? suggestions(actions.map(toSlot)) : [];
   return {
     schema: ACTIONS_SCHEMA,
     repo: ctx.repo?.name ?? null,
     pf,
+    ...(ctx.config.buttonOrder?.length ? { order: ctx.config.buttonOrder } : {}),
+    ...(suggested.length ? { suggestions: suggested } : {}),
     ...(menus.length ? { menus } : {}),
     actions: all ? actions : actions.filter((a) => a.featured),
   };
@@ -198,14 +209,15 @@ export function setFeatured(ctx: Context, ids: string[], featured: boolean, opts
   return 0;
 }
 
-/** Write or remove one parent icon in the `menus` section. Removing it leaves each action's `menu` as it is. */
-export function setMenu(ctx: Context, name: string, opts: { icon?: string; label?: string; remove?: boolean; dryRun?: boolean } = {}): number {
+/** Write or remove one parent icon in the `menus` section. Removing it leaves each action's `menu` as it is, unless `release`. */
+export function setMenu(ctx: Context, name: string, opts: { icon?: string; label?: string; promoteSingle?: boolean; remove?: boolean; release?: boolean; dryRun?: boolean } = {}): number {
   if (!ctx.repo) return fail('pf actions needs a repo. Run it inside a project directory.');
   if (!SHORT_NAME.test(name)) return fail(`"${name}" is not a menu name (a letter, then lowercase letters, digits and dashes, e.g. services).`);
   if (opts.icon !== undefined && !ICON_NAME.test(opts.icon)) return fail(`"${opts.icon}" is not a codicon name (lowercase letters, digits and dashes, e.g. server).`);
   if (opts.label !== undefined && (opts.label.trim() === '' || /[\u0000-\u001f\u007f]/.test(opts.label))) return fail('a menu label is plain text.');
   const c = err();
   if (opts.remove) {
+    if (opts.release) return releaseMenu(ctx, name, opts.dryRun);
     if (!ctx.config.menus || !Object.hasOwn(ctx.config.menus, name)) return fail(`no such menu: ${name}.`);
     const r = setRepoConfigSection(ctx.repo.root, 'menus', { [name]: undefined }, { dryRun: opts.dryRun });
     if (!r.ok) return fail(r.error);
@@ -213,7 +225,12 @@ export function setMenu(ctx: Context, name: string, opts: { icon?: string; label
     return 0;
   }
   const current = ctx.config.menus?.[name] ?? {};
-  const next = { ...current, ...(opts.label !== undefined ? { label: opts.label.trim() } : {}), ...(opts.icon ? { icon: opts.icon } : {}) };
+  const next: ActionMenu = {
+    ...current,
+    ...(opts.label !== undefined ? { label: opts.label.trim() } : {}),
+    ...(opts.icon ? { icon: opts.icon } : {}),
+    ...(opts.promoteSingle !== undefined ? { promoteSingle: opts.promoteSingle } : {}),
+  };
   const r = setRepoConfigSection(ctx.repo.root, 'menus', { [name]: next }, { dryRun: opts.dryRun });
   if (!r.ok) return fail(r.error);
   process.stderr.write(
@@ -224,34 +241,187 @@ export function setMenu(ctx: Context, name: string, opts: { icon?: string; label
   return 0;
 }
 
-/** `pf actions menu <name>` writes the parent; `pf actions menu remove <name>` drops it. */
-function runMenu(ctx: Context, args: string[], opts: { icon?: string; label?: string; dryRun?: boolean }): number {
-  const [name, ...rest] = args;
+/** `pf actions menu <name>` writes the parent; `pf actions menu remove <name>` drops it. `--release` also ungroups its actions. */
+function runMenu(ctx: Context, args: string[], opts: { icon?: string; label?: string; promoteSingle?: boolean; dryRun?: boolean }): number {
+  const rest = [...args];
+  const release = takeFlag(rest, '--release');
+  const [name, ...more] = rest;
   if (name === 'remove') {
-    const [id, ...more] = rest;
-    if (!id || more.length) return fail(`name the menu: pf actions menu remove <name>.`);
-    return setMenu(ctx, id, { remove: true, dryRun: opts.dryRun });
+    const [id, ...extra] = more;
+    if (!id || extra.length) return fail(`name the menu: pf actions menu remove <name>.`);
+    return setMenu(ctx, id, { remove: true, release, dryRun: opts.dryRun });
   }
-  if (!name || rest.length) return fail(`usage: pf actions menu <name> [--icon <codicon>] [--label <text>] | pf actions menu remove <name>`);
+  if (release) return fail('--release is only for pf actions menu remove <name>.');
+  if (!name || more.length) return fail(`usage: pf actions menu <name> [--icon <codicon>] [--label <text>] [--promote-single] | pf actions menu remove <name> [--release]`);
   return setMenu(ctx, name, opts);
+}
+
+function toSlot(action: ActionInfo): SlotAction {
+  return { id: action.id, label: action.label, featured: action.featured, ...(action.menu ? { menu: action.menu } : {}) };
+}
+
+function slotMenus(ctx: Context): Record<string, SlotMenu> {
+  const out: Record<string, SlotMenu> = {};
+  for (const [id, menu] of Object.entries(ctx.config.menus ?? {})) {
+    out[id] = { ...(menu.items ? { items: menu.items } : {}), ...(menu.promoteSingle !== undefined ? { promoteSingle: menu.promoteSingle } : {}) };
+  }
+  return out;
+}
+
+/** Write `buttonOrder`, then menu `items`, then action patches. Each section is written once. */
+function writeLayout(
+  ctx: Context,
+  layout: { buttonOrder?: string[]; items?: Record<string, string[]>; actions?: Record<string, { menu?: string; featured?: boolean }> },
+  dryRun?: boolean,
+): number | undefined {
+  const root = ctx.repo!.root;
+  if (layout.buttonOrder) {
+    const order = setRepoConfigKey(root, 'buttonOrder', layout.buttonOrder, { dryRun });
+    if (!order.ok) return fail(order.error);
+  }
+  if (layout.items && Object.keys(layout.items).length) {
+    const values: Record<string, unknown> = {};
+    for (const [id, items] of Object.entries(layout.items)) {
+      values[id] = { ...(ctx.config.menus?.[id] ?? {}), items };
+    }
+    const menus = setRepoConfigSection(root, 'menus', values, { dryRun });
+    if (!menus.ok) return fail(menus.error);
+  }
+  if (layout.actions && Object.keys(layout.actions).length) {
+    const values: Record<string, unknown> = {};
+    for (const [id, patch] of Object.entries(layout.actions)) {
+      const { menu, featured } = patch;
+      values[id] = { ...(ctx.config.actions?.[id] ?? {}), ...(featured !== undefined ? { featured } : {}), ...(menu !== undefined ? { menu } : {}) };
+    }
+    const actions = setRepoConfigSection(root, 'actions', values, { dryRun });
+    if (!actions.ok) return fail(actions.error);
+  }
+  return undefined;
+}
+
+function releaseMenu(ctx: Context, name: string, dryRun?: boolean): number {
+  const actions = listActions(ctx).map(toSlot);
+  const plan = planRelease(actions, slotMenus(ctx), ctx.config.buttonOrder, name);
+  if (!plan.ok) return fail(plan.error);
+  const patches: Record<string, { menu: string }> = {};
+  for (const id of plan.clear) patches[id] = { menu: '' };
+  const wrote = writeLayout(ctx, { buttonOrder: plan.buttonOrder, actions: patches }, dryRun);
+  if (wrote !== undefined) return wrote;
+  const removed = setRepoConfigSection(ctx.repo!.root, 'menus', { [name]: undefined }, { dryRun });
+  if (!removed.ok) return fail(removed.error);
+  const c = err();
+  process.stderr.write(`${dryRun ? 'would remove' : 'removed'} menu ${c.bold(name)} and left its actions as their own buttons\n`);
+  return 0;
+}
+
+function runMove(ctx: Context, args: string[], opts: { up: boolean; down: boolean; menu?: string; dryRun?: boolean }): number {
+  if (!ctx.repo) return fail('pf actions needs a repo. Run it inside a project directory.');
+  const [id, ...rest] = args;
+  if (!id || rest.length) return fail('usage: pf actions move <id> (--up | --down | --menu <name>)');
+  if (opts.up === opts.down && opts.menu === undefined) return fail('say which way: pf actions move <id> --up, --down, or --menu <name>.');
+  if ((opts.up || opts.down) && opts.menu !== undefined) return fail('move one way at a time: --up, --down, or --menu.');
+  if (opts.menu !== undefined && opts.menu !== '' && !SHORT_NAME.test(opts.menu)) return fail(`"${opts.menu}" is not a menu name (a letter, then lowercase letters, digits and dashes, e.g. services).`);
+  const actions = listActions(ctx).map(toSlot);
+  const menus = slotMenus(ctx);
+  const c = err();
+  if (opts.menu !== undefined) {
+    const plan = planAssignMenu(actions, menus, ctx.config.buttonOrder, id, opts.menu);
+    if (!plan.ok) return fail(plan.error);
+    if (!plan.changed) {
+      process.stderr.write(`${c.bold(id)} is already ${opts.menu ? `in menu ${opts.menu}` : 'not in a menu'}\n`);
+      return 0;
+    }
+    const wrote = writeLayout(ctx, { buttonOrder: plan.buttonOrder, items: plan.items, actions: { [id]: { menu: plan.menu } } }, opts.dryRun);
+    if (wrote !== undefined) return wrote;
+    process.stderr.write(`${opts.dryRun ? 'would move' : 'moved'} ${c.bold(id)} ${opts.menu ? `into menu ${opts.menu}` : 'out of its menu'}\n`);
+    return 0;
+  }
+  const plan = planMove(actions, menus, ctx.config.buttonOrder, id, opts.up ? 'up' : 'down');
+  if (!plan.ok) return fail(plan.error);
+  if (plan.changed) {
+    const wrote = writeLayout(ctx, { buttonOrder: plan.buttonOrder, items: plan.items }, opts.dryRun);
+    if (wrote !== undefined) return wrote;
+  }
+  if (!plan.placed) {
+    process.stderr.write(`${c.bold(id)} is already ${opts.up ? 'first' : 'last'}\n`);
+    return 0;
+  }
+  process.stderr.write(`${opts.dryRun ? 'would move' : 'moved'} ${c.bold(id)} ${opts.up ? 'up' : 'down'}\n`);
+  return 0;
+}
+
+function runSuggest(ctx: Context, args: string[], opts: { json: boolean; dryRun?: boolean }): number {
+  if (!ctx.repo) return fail('pf actions needs a repo. Run it inside a project directory.');
+  const [sub, ...ids] = args;
+  const actions = listActions(ctx).map(toSlot);
+  if (sub === 'apply') return applySuggestions(ctx, actions, ids, opts.dryRun);
+  if (sub) return fail(`unknown argument "${sub}". Usage: pf actions suggest [--json] | pf actions suggest apply <id...>`);
+  const list = suggestions(actions);
+  if (opts.json) {
+    w(JSON.stringify({ suggestions: list }));
+    return 0;
+  }
+  if (!list.length) {
+    w('No groups to suggest.');
+    return 0;
+  }
+  for (const suggestion of list) w(`${suggestion.id}  ${suggestion.summary}  (${suggestion.actions.join(', ')})`);
+  return 0;
+}
+
+function applySuggestions(ctx: Context, actions: SlotAction[], ids: string[], dryRun?: boolean): number {
+  const plan = planApply(actions, slotMenus(ctx), ctx.config.buttonOrder, ids);
+  if (!plan.ok) return fail(plan.error);
+  const menuValues: Record<string, unknown> = {};
+  const actionValues: Record<string, { menu: string; featured: boolean }> = {};
+  for (const suggestion of plan.suggestions) {
+    const current = ctx.config.menus?.[suggestion.id] ?? {};
+    menuValues[suggestion.id] = {
+      ...current,
+      label: suggestion.label,
+      icon: suggestion.icon,
+      items: suggestion.actions,
+      ...(suggestion.promoteSingle ? { promoteSingle: true } : {}),
+    };
+    for (const id of suggestion.actions) actionValues[id] = { menu: suggestion.id, featured: true };
+  }
+  const root = ctx.repo!.root;
+  const menus = setRepoConfigSection(root, 'menus', menuValues, { dryRun });
+  if (!menus.ok) return fail(menus.error);
+  const wrote = writeLayout(ctx, { buttonOrder: plan.buttonOrder, actions: actionValues }, dryRun);
+  if (wrote !== undefined) return wrote;
+  const c = err();
+  process.stderr.write(`${dryRun ? 'would group' : 'grouped'} ${plan.suggestions.map((s) => c.bold(s.id)).join(', ')}\n`);
+  return 0;
 }
 
 export const actionsCommand: Command = {
   name: 'actions',
   summary: 'List the repo actions editors show as buttons, and choose which are featured',
   group: 'Tools',
-  usage: 'pf actions [--all] [--json] | pf actions feature|unfeature <id...> [--icon <codicon>] [--menu <name>] [--dry-run] | pf actions menu <name> [--icon <codicon>] [--label <text>] [--dry-run] | pf actions menu remove <name> [--dry-run]',
+  usage:
+    'pf actions [--all] [--json] | pf actions feature|unfeature <id...> [--icon <codicon>] [--menu <name>] [--dry-run] | pf actions move <id> (--up | --down | --menu <name>) [--dry-run] | pf actions menu <name> [--icon <codicon>] [--label <text>] [--promote-single | --no-promote-single] [--dry-run] | pf actions menu remove <name> [--release] [--dry-run] | pf actions suggest [--json] | pf actions suggest apply <id...> [--dry-run]',
   async run(ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
     const all = takeFlag(rest, '--all', '-a');
     const dryRun = takeFlag(rest, '--dry-run', '-n');
+    const up = takeFlag(rest, '--up');
+    const down = takeFlag(rest, '--down');
+    const promote = takeFlag(rest, '--promote-single');
+    const noPromote = takeFlag(rest, '--no-promote-single');
     const icon = takeOption(rest, '--icon');
     const menu = takeOption(rest, '--menu');
     const label = takeOption(rest, '--label');
     const [sub, ...ids] = rest;
+    if (promote && noPromote) return fail('pass either --promote-single or --no-promote-single.');
+    if ((up || down || menu !== undefined) && sub !== 'move' && sub !== 'feature' && sub !== 'unfeature') return fail(`unknown argument. Usage: ${actionsCommand.usage}`);
+    if ((up || down) && sub !== 'move') return fail('--up and --down are for pf actions move <id>.');
+    if ((promote || noPromote) && sub !== 'menu') return fail('--promote-single is for pf actions menu <name>.');
     if (sub === 'feature' || sub === 'unfeature') return setFeatured(ctx, ids, sub === 'feature', { icon, menu, dryRun });
-    if (sub === 'menu') return runMenu(ctx, ids, { icon, label, dryRun });
+    if (sub === 'move') return runMove(ctx, ids, { up, down, menu, dryRun });
+    if (sub === 'menu') return runMenu(ctx, ids, { icon, label, ...(promote ? { promoteSingle: true } : {}), ...(noPromote ? { promoteSingle: false } : {}), dryRun });
+    if (sub === 'suggest') return runSuggest(ctx, ids, { json, dryRun });
     if (sub) return fail(`unknown argument "${sub}". Usage: ${actionsCommand.usage}`);
     if (json) {
       w(JSON.stringify(actionsDocument(ctx, all)));

@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadRepoConfig } from '@pulpfixer/kit/config';
 import { buildContext } from '@pulpfixer/kit/context';
+import { suggestions } from '../src/actionlayout.js';
 import { actionsDocument, listActions, listMenus, pfLine, setFeatured, setMenu } from '../src/commands/actions.js';
 import { json, mkRepo } from './helpers.js';
 
@@ -267,6 +268,56 @@ test('pf actions menu writes the parent, and remove drops only that parent', () 
   assert.equal(setMenu(buildContext(dir), 'services', { label: 'Still services' }), 0);
   assert.equal(loadRepoConfig(dir).menus?.services?.label, 'Still services');
   assert.equal(loadRepoConfig(dir).menus?.services?.icon, 'server');
+});
+
+test('pf actions move records buttonOrder, and --menu moves an action into a parent', () => {
+  const dir = repo({ commands: { admin: { run: 'x', description: 'Admin', featured: true, menu: 'services' } }, menus: { services: { label: 'Services' } } });
+  const moved = pf(dir, 'actions', 'move', 'doc', '--down');
+  assert.equal(moved.code, 0);
+  assert.match(moved.err, /moved/);
+  const order = loadRepoConfig(dir).buttonOrder ?? [];
+  assert.ok(order.indexOf('deploy:staging') < order.indexOf('doc'));
+  assert.equal(pf(dir, 'actions', 'move', 'build', '--menu', 'services').code, 0);
+  assert.equal(listActions(buildContext(dir)).find((a) => a.id === 'build')?.menu, 'services');
+  assert.deepEqual(loadRepoConfig(dir).menus?.services?.items, ['admin', 'build']);
+  assert.equal(pf(dir, 'actions', 'move', 'missing', '--up').code, 1);
+  assert.equal(pf(dir, 'actions', 'move', 'doc').code, 1);
+});
+
+test('pf actions menu --promote-single and remove --release', () => {
+  const dir = repo({ commands: { admin: { run: 'x', description: 'Admin', featured: true, menu: 'services' } } });
+  assert.equal(pf(dir, 'actions', 'menu', 'services', '--promote-single', '--label', 'Services').code, 0);
+  assert.equal(loadRepoConfig(dir).menus?.services?.promoteSingle, true);
+  assert.equal(loadRepoConfig(dir).menus?.services?.label, 'Services');
+  assert.equal(pf(dir, 'actions', 'menu', 'services', '--no-promote-single').code, 0);
+  assert.equal(loadRepoConfig(dir).menus?.services?.promoteSingle, false);
+  assert.equal(pf(dir, 'actions', 'menu', 'remove', 'services', '--release').code, 0);
+  assert.equal(loadRepoConfig(dir).menus?.services, undefined);
+  assert.equal(loadRepoConfig(dir).actions?.admin?.menu, '');
+  assert.ok(loadRepoConfig(dir).buttonOrder?.includes('admin'));
+});
+
+test('pf actions suggest lists git when commit and push exist, and apply writes the group', () => {
+  const dir = mkRepo({ 'package.json': json({ name: 'demo', scripts: { dev: 'node app.js', docs: 'echo docs' } }), 'pnpm-lock.yaml': '' });
+  spawnSync('git', ['init', '-b', 'main'], { cwd: dir, encoding: 'utf8' });
+  const before = suggestions(listActions(buildContext(dir)).map((a) => ({ id: a.id, label: a.label, featured: a.featured, ...(a.menu ? { menu: a.menu } : {}) })));
+  assert.ok(before.some((s) => s.id === 'git' && s.promoteSingle && s.actions.includes('repo:commit') && s.actions.includes('git:push')));
+  const listed = pf(dir, 'actions', 'suggest', '--json');
+  assert.equal(listed.code, 0);
+  assert.ok(JSON.parse(listed.out).suggestions.some((s: { id: string }) => s.id === 'git'));
+  assert.equal(pf(dir, 'actions', 'suggest', 'apply', 'git').code, 0);
+  const cfg = loadRepoConfig(dir);
+  assert.equal(cfg.menus?.git?.promoteSingle, true);
+  assert.equal(cfg.menus?.git?.icon, 'source-control');
+  assert.deepEqual(cfg.actions?.['repo:commit'], { featured: true, menu: 'git' });
+  assert.equal(cfg.actions?.['git:push']?.menu, 'git');
+  assert.equal(cfg.actions?.['git:push']?.featured, true);
+  assert.ok(cfg.buttonOrder?.includes('git'));
+  assert.equal(cfg.buttonOrder?.includes('repo:commit'), false);
+  const doc = actionsDocument(buildContext(dir), true);
+  assert.equal(doc.schema, 1);
+  assert.equal(doc.suggestions?.some((s) => s.id === 'git') ?? false, false);
+  assert.equal(pf(dir, 'actions', 'suggest', 'apply', 'git').code, 1);
 });
 
 test('the actions document names the pf that printed it, with its build stack', () => {

@@ -30,6 +30,13 @@ export interface ActionMenu {
   label?: string;
   /** Codicon of the parent icon. Absent: `list-tree`. */
   icon?: string;
+  /**
+   * Child action ids, in menu order. Membership stays on each action's `menu`: an id here that does not
+   * belong to this menu is ignored, and a member missing from the list is shown after these.
+   */
+  items?: string[];
+  /** When exactly one child is visible, the card draws that action instead of this parent. */
+  promoteSingle?: boolean;
 }
 
 /** Per-action overrides in the `actions` section of `pulpfixer.json`, keyed by action id (`install`, `deploy:staging`, a custom command's name). */
@@ -171,6 +178,17 @@ export interface ShortcutDef {
 /** A shortcut or action name: lowercase letters, digits and dashes, starting with a letter. */
 export const SHORT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
+/**
+ * An action id (`dev`, `git:push`, `name:pipe:dry-run`) or a menu id, as `buttonOrder` and a menu's `items` store them.
+ * A letter, then letters, digits, and single `-` or `:` separators. At most 120 characters.
+ */
+export const SLOT_ID = /^[a-z][a-z0-9]*(?:[-:][a-z0-9]+)*$/;
+
+/** True for a slot id. `__proto__` and a trailing separator never are. */
+export function isSlotId(id: string): boolean {
+  return id.length <= 120 && id !== '__proto__' && SLOT_ID.test(id);
+}
+
 /** The repo config file at the repo root. */
 export const REPO_CONFIG = 'pulpfixer.json';
 /** The name older pf versions wrote. Still read while no pulpfixer.json exists; `pf rp` converts it. */
@@ -230,6 +248,11 @@ export interface RepoConfig {
   actions?: Record<string, ActionOverride>;
   /** Parent icons the Repo Identity card opens as a menu (`pf actions menu`). Keyed by menu id. */
   menus?: Record<string, ActionMenu>;
+  /**
+   * Top-level button slots (action ids and menu ids) in the order the card shows them (`pf actions move`).
+   * Absent: pf's own order. Ids not listed follow that order after these.
+   */
+  buttonOrder?: string[];
   /** Shortcuts this repo adds (`pf shortcut add --repo`): `pf <name>` runs `pf <target...>`. */
   shortcuts?: Record<string, ShortcutDef>;
   /** Name of the user's profile this repo uses. */
@@ -413,9 +436,25 @@ export function parseActionOverrides(v: unknown): Record<string, ActionOverride>
   return Object.keys(out).length ? out : undefined;
 }
 
+/** Slot ids from an array. A bad entry is dropped, duplicates too; undefined when nothing usable remains. */
+export function parseButtonOrder(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of v) {
+    if (typeof item !== 'string') continue;
+    const id = item.trim();
+    if (!isSlotId(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out.length ? out : undefined;
+}
+
 /**
  * Keep only well-formed entries of the `menus` section. A bad id or a value that is not an object is dropped.
  * An entry may be empty: the card then uses the id as the label and `list-tree` as the icon.
+ * `items` keeps slot ids only. `promoteSingle` is kept only when it is a boolean.
  */
 export function parseMenus(v: unknown): Record<string, ActionMenu> | undefined {
   if (!isObj(v)) return undefined;
@@ -425,7 +464,14 @@ export function parseMenus(v: unknown): Record<string, ActionMenu> | undefined {
     // A label with a control character is dropped; the id is still a menu.
     const label = typeof o.label === 'string' && o.label.trim() && !/[\u0000-\u001f\u007f]/.test(o.label) ? o.label.trim() : undefined;
     const icon = typeof o.icon === 'string' && ICON_NAME.test(o.icon) ? o.icon : undefined;
-    out[id] = { ...(label ? { label } : {}), ...(icon ? { icon } : {}) };
+    const items = parseButtonOrder(o.items);
+    const promoteSingle = typeof o.promoteSingle === 'boolean' ? o.promoteSingle : undefined;
+    out[id] = {
+      ...(label ? { label } : {}),
+      ...(icon ? { icon } : {}),
+      ...(items ? { items } : {}),
+      ...(promoteSingle !== undefined ? { promoteSingle } : {}),
+    };
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -451,7 +497,7 @@ export function parseShortcuts(v: unknown): Record<string, ShortcutDef> | undefi
 }
 
 export function loadRepoConfig(root: string): RepoConfig {
-  const raw = readJson<{ id?: unknown; name?: unknown; commands?: unknown; actions?: unknown; menus?: unknown; shortcuts?: unknown; profile?: unknown; agent?: unknown; bgTone?: unknown }>(repoConfigPath(root));
+  const raw = readJson<{ id?: unknown; name?: unknown; commands?: unknown; actions?: unknown; menus?: unknown; buttonOrder?: unknown; shortcuts?: unknown; profile?: unknown; agent?: unknown; bgTone?: unknown }>(repoConfigPath(root));
   const commands: Record<string, CustomCommand> = {};
   if (raw && raw.commands && typeof raw.commands === 'object') {
     for (const [name, v] of Object.entries(raw.commands as Record<string, unknown>)) {
@@ -477,6 +523,7 @@ export function loadRepoConfig(root: string): RepoConfig {
   }
   const actions = parseActionOverrides(raw?.actions);
   const menus = parseMenus(raw?.menus);
+  const buttonOrder = parseButtonOrder(raw?.buttonOrder);
   const shortcuts = parseShortcuts(raw?.shortcuts);
   const scope = isObj(raw?.agent) ? parseAgentAwsScope(raw.agent.aws) : undefined;
   return {
@@ -485,6 +532,7 @@ export function loadRepoConfig(root: string): RepoConfig {
     commands,
     ...(actions ? { actions } : {}),
     ...(menus ? { menus } : {}),
+    ...(buttonOrder ? { buttonOrder } : {}),
     ...(shortcuts ? { shortcuts } : {}),
     ...(typeof raw?.profile === 'string' && raw.profile.trim() ? { profile: raw.profile.trim() } : {}),
     ...(scope ? { agent: { aws: scope } } : {}),
@@ -527,6 +575,44 @@ export function setRepoConfigSection(root: string, section: string, values: Reco
   if (!changed) return { ok: true, changed: false };
   if (opts.dryRun) return { ok: true, changed: true };
   doc[section] = next;
+  const indent = text ? (/^([ \t]+)"/m.exec(text)?.[1] ?? 2) : 2;
+  try {
+    fs.writeFileSync(file, JSON.stringify(doc, null, indent) + (text === null || text.trim() === '' || text.endsWith('\n') ? '\n' : ''));
+    return { ok: true, changed: true };
+  } catch (e) {
+    return { ok: false, error: `could not write ${name}: ${(e as Error).message}` };
+  }
+}
+
+/**
+ * Set or remove one top-level key of the repo config (`buttonOrder`). A value of `undefined` removes the key.
+ * Same file rules as `setRepoConfigSection`: a file that is not a JSON object is never overwritten.
+ */
+export function setRepoConfigKey(root: string, key: string, value: unknown, opts: { dryRun?: boolean } = {}): SectionWrite {
+  if (!/^[A-Za-z][A-Za-z0-9]*$/.test(key) || key === '__proto__') return { ok: false, error: `bad config key "${key}"` };
+  const file = repoConfigPath(root);
+  const name = path.basename(file);
+  const text = readText(file);
+  let doc: Record<string, unknown> = {};
+  if (text !== null && text.trim() !== '') {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (!isObj(parsed)) return { ok: false, error: `${name} is not a JSON object` };
+      doc = parsed;
+    } catch {
+      return { ok: false, error: `${name} is not valid JSON` };
+    }
+  }
+  const has = Object.hasOwn(doc, key);
+  if (value === undefined) {
+    if (!has) return { ok: true, changed: false };
+    delete doc[key];
+  } else if (has && JSON.stringify(doc[key]) === JSON.stringify(value)) {
+    return { ok: true, changed: false };
+  } else {
+    doc[key] = value;
+  }
+  if (opts.dryRun) return { ok: true, changed: true };
   const indent = text ? (/^([ \t]+)"/m.exec(text)?.[1] ?? 2) : 2;
   try {
     fs.writeFileSync(file, JSON.stringify(doc, null, indent) + (text === null || text.trim() === '' || text.endsWith('\n') ? '\n' : ''));

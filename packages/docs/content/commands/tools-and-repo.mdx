@@ -31,7 +31,12 @@ pf actions feature admin frontend --menu services
 pf actions unfeature install:local
 pf actions feature build --dry-run
 pf actions menu services --icon server --label Services
-pf actions menu remove services
+pf actions menu services --promote-single
+pf actions menu remove services --release
+pf actions move doc --down
+pf actions move admin --menu services
+pf actions suggest
+pf actions suggest apply git
 ```
 
 | Id | Runs | Icon | Featured by default |
@@ -67,7 +72,7 @@ Only what the repo really has is listed, so a repo without a staging target has 
 
 Each action also has a **`when`** list: conditions that must all hold before an editor shows its button (the table above notes the defaults). `changes` means there are uncommitted files, `unpushed` means local commits no remote has, and `pfBehind` means the installed pf was built from an older stack version than the repo's `versions.json`. The JSON carries `when` for each action and a top-level `pf` block (`version`, and `stack`, the stack version this pf was built from; `null` for a build with no stamp). The table output ends with the same facts (`pf 7.19 (3.57)`: the pf version, then the stack it was built from, both as major.minor), and `pf versions` shows the same stack. Set `when` in [pulpfixer.json](/concepts/pulpfixer-json#actions).
 
-An action can also name a **`menu`**. Featured actions that share one become a single parent icon on the Repo Identity card, and the table marks them `[menu services]`. The JSON adds `menu` on those actions and, when the repo defines any, a top-level `menus` array (`id`, `label`, `icon`; a missing label is the id and a missing icon is `list-tree`). Both are optional and `schema` stays 1, so an older editor keeps showing those actions as separate buttons. `pf actions feature <id...> --menu <name>` writes the menu into the `actions` section (`--menu ""` takes them out) and a later `feature` without `--menu` keeps it. `pf actions menu <name> [--icon <codicon>] [--label <text>]` writes the parent; `pf actions menu remove <name>` drops that parent only. See [menus](/concepts/pulpfixer-json#menus).
+An action can also name a **`menu`**. Featured actions that share one become a single parent icon on the Repo Identity card, and the table marks them `[menu services]`. The JSON adds `menu` on those actions and, when the repo defines any, a top-level `menus` array (`id`, `label`, `icon`, and optional `items` and `promoteSingle`; a missing label is the id and a missing icon is `list-tree`). `items` is that parent's child order. `promoteSingle` is set only when it is a boolean; with it, one child left visible is drawn as that action, and without it the child stays in the menu. An optional top-level `order` (only when `buttonOrder` is set) is the card's slot order, and `--all --json` adds `suggestions` while a group still applies. All of these are optional and `schema` stays 1, so an older editor keeps showing those actions as separate buttons. `pf actions feature <id...> --menu <name>` writes the menu into the `actions` section (`--menu ""` takes them out) and a later `feature` without `--menu` keeps it. `pf actions move <id> --menu <name>` does the same and updates `buttonOrder` (`""` takes the action out and leaves it where the parent was). `pf actions move <id> --up` or `--down` moves a parent, or an action among its siblings; the first move writes `buttonOrder` from the current list. `pf actions menu <name> [--icon <codicon>] [--label <text>] [--promote-single|--no-promote-single]` writes the parent; `pf actions menu remove <name>` drops that parent only, and `--release` also clears `menu` on its actions. `pf actions suggest` lists three groups when they still apply, and `pf actions suggest apply <id...>` writes them: **git** (`repo:commit` and `git:push`, icon `source-control`, `promoteSingle`), **apps** (an id or label that is `frontend` / `front-end` and one that is `backend` / `back-end`, icon `layers`) and **docs** (`doc` or `docs`, and `showcase`, `ui-showcase`, `storybook` or `gallery`, icon `book`). A member that already has a menu skips the whole suggestion. See [menus](/concepts/pulpfixer-json#menus).
 
 ## pf git
 

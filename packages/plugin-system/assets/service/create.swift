@@ -2,7 +2,7 @@
 //
 // Create is the main screen: pick what to make (a scratch, a pipe or a query), where (locally, as a scratch action under
 // ~/.pf/actions, or in a new repo) and a name, and pf makes it (`pf sdk create`); the app then opens the new folder in Cursor.
-// Library lists what exists: the scratch actions made on this machine, the repos pf remembers and the packages imported
+// Library lists what exists: the scratch actions made on this machine, the scratch, pipe and query repos, and the packages imported
 // from the registry (`pf sdk library --json`). Adding a folder runs `pf sdk library add`.
 //
 // Mechanism only, like the rest of the service: what can be made, where each choice lands, the databases a query repo starts
@@ -58,20 +58,13 @@ struct LibraryCommand {
     let summary: String
 }
 
-/// A repo in the repos folder, or a remembered checkout shown the same way.
+/// A scratch, pipe or query repo, from `made` in `pf sdk library --json`.
 struct LibraryRepo {
     let name: String
     let dir: String
+    /// `scratch`, `pipe` or `query`.
     let kind: String
     let package: String?
-    let commands: [LibraryCommand]
-}
-
-/// A repo `pf repo` linked, from `remembered` in `pf sdk library --json`.
-struct LibraryRemembered {
-    let id: String
-    let name: String
-    let dir: String
     let commands: [LibraryCommand]
 }
 
@@ -99,26 +92,13 @@ final class CreateModel {
     var scratches: [LibraryScratch] = []
     var problems: [(dir: String, error: String)] = []
     var imported: [LibraryImported] = []
-    var repos: [LibraryRepo] = []
-    var remembered: [LibraryRemembered] = []
+    /// Scratch, pipe and query repos only.
+    var made: [LibraryRepo] = []
     var libraryFailure: String?
     var libraryLoaded = false
     var adding = false
     /// Why the last Add to library failed.
     var addFailure: String?
-
-    /// Repos in the repos folder, then remembered checkouts that are not already in that list.
-    var shownRepos: [LibraryRepo] {
-        var seen = Set(repos.map { ($0.dir as NSString).standardizingPath })
-        var rows = repos
-        for item in remembered {
-            let dir = (item.dir as NSString).standardizingPath
-            if seen.contains(dir) { continue }
-            seen.insert(dir)
-            rows.append(LibraryRepo(name: item.name, dir: item.dir, kind: "commands", package: nil, commands: item.commands))
-        }
-        return rows
-    }
 
     var choice: CreateChoice? { choices.first { $0.what == what && $0.place == place } }
 
@@ -183,15 +163,9 @@ final class CreateModel {
                 kind: row["kind"] as? String ?? "plugin", dir: dir, loaded: row["loaded"] as? Bool ?? true,
                 error: row["error"] as? String)
         }
-        repos = ((obj["repos"] as? [[String: Any]]) ?? []).compactMap { row in
-            guard let name = row["name"] as? String, let dir = row["dir"] as? String else { return nil }
-            return LibraryRepo(
-                name: name, dir: dir, kind: row["kind"] as? String ?? "commands",
-                package: row["package"] as? String, commands: commands(row["commands"]))
-        }
-        remembered = ((obj["remembered"] as? [[String: Any]]) ?? []).compactMap { row in
-            guard let id = row["id"] as? String, let name = row["name"] as? String, let dir = row["dir"] as? String else { return nil }
-            return LibraryRemembered(id: id, name: name, dir: dir, commands: commands(row["commands"]))
+        made = ((obj["made"] as? [[String: Any]]) ?? []).compactMap { row in
+            guard let name = row["name"] as? String, let dir = row["dir"] as? String, let what = row["what"] as? String else { return nil }
+            return LibraryRepo(name: name, dir: dir, kind: what, package: row["package"] as? String, commands: commands(row["commands"]))
         }
     }
 
@@ -410,7 +384,7 @@ extension SettingsWindowController {
         }
         add(card("Scratches", scratchRows))
 
-        var repoRows: [NSView] = create.shownRepos.map { repoRow($0) }
+        var repoRows: [NSView] = create.made.map { repoRow($0) }
         if repoRows.isEmpty {
             repoRows.append(row("No repos yet", "A scratch, pipe or query made as a new repo shows up here.", [
                 ActionButton("Create one") { [weak self] in self?.select(.create) },
@@ -418,7 +392,7 @@ extension SettingsWindowController {
         }
         let addButton = ActionButton(create.adding ? "Adding..." : "Add to library...") { [weak self] in self?.addToLibrary() }
         addButton.isEnabled = !create.adding
-        repoRows.append(row("Add a repo", "A folder pf should remember. It runs pf repo there.", [addButton]))
+        repoRows.append(row("Add a repo", "A scratch, pipe or query folder. It runs pf repo there.", [addButton]))
         if let why = create.addFailure {
             repoRows.append(row("Could not add it", why, []))
         }
@@ -434,6 +408,9 @@ extension SettingsWindowController {
     private func kindLabel(_ kind: String) -> String {
         switch kind {
         case "script": return "Script"
+        case "scratch": return "Scratch"
+        case "pipe": return "Pipes"
+        case "query": return "Queries"
         case "pipes": return "Pipes"
         case "queries": return "Queries"
         case "pipes+queries": return "Pipes and queries"

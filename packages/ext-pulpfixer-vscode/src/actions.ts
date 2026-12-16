@@ -31,6 +31,20 @@ export interface RepoMenu {
 	id: string;
 	label: string;
 	icon: string;
+	/** Child action ids, in menu order. Absent: the order of the action list. */
+	items?: string[];
+	/** When exactly one child is visible, the card draws that action instead of this parent. */
+	promoteSingle?: boolean;
+}
+
+/** A group `pf actions suggest` offers. The settings page shows it until it is applied. */
+export interface ActionSuggestion {
+	id: string;
+	label: string;
+	icon: string;
+	summary: string;
+	actions: string[];
+	promoteSingle: boolean;
 }
 
 /** The pf that printed the list: its version and the stack version it was built from (null: no stamp, an older pf). */
@@ -40,7 +54,7 @@ export interface PfInfo {
 }
 
 export type ParsedActions =
-	| { ok: true; repo: string | null; pf: PfInfo | null; menus: RepoMenu[]; actions: RepoAction[] }
+	| { ok: true; repo: string | null; pf: PfInfo | null; menus: RepoMenu[]; actions: RepoAction[]; order: string[]; suggestions: ActionSuggestion[] }
 	| { ok: false; reason: string };
 
 /** What a `when` condition is checked against. `null` / `undefined` means "could not be read". */
@@ -114,6 +128,13 @@ const MENU_ID = /^[a-z][a-z0-9-]{0,39}$/;
 export function isMenuId(value: string): boolean {
 	return MENU_ID.test(value);
 }
+
+/** An action id or a menu id, as `buttonOrder` and a menu's `items` store them. */
+const SLOT_ID = /^[a-z][a-z0-9]*(?:[-:][a-z0-9]+)*$/;
+
+function slotId(value: unknown): string | undefined {
+	return typeof value === 'string' && value.length <= 120 && SLOT_ID.test(value) ? value : undefined;
+}
 /** Icon a parent uses when pf named none, and when an action names a menu pf did not define. */
 export const DEFAULT_MENU_ICON = 'list-tree';
 // eslint-disable-next-line no-control-regex
@@ -172,10 +193,14 @@ export function parseMenus(raw: unknown): RepoMenu[] {
 			continue;
 		}
 		seen.add(item.id);
+		const itemIds = Array.isArray(item.items) ? item.items.map(slotId).filter((id): id is string => id !== undefined) : [];
+		const items = itemIds.filter((id, index) => itemIds.indexOf(id) === index);
 		menus.push({
 			id: item.id,
 			label: cleanText(item.label) ?? item.id,
 			icon: typeof item.icon === 'string' && ICON_NAME.test(item.icon) ? item.icon : DEFAULT_MENU_ICON,
+			...(items?.length ? { items } : {}),
+			...(item.promoteSingle === true ? { promoteSingle: true } : {}),
 		});
 	}
 	return menus;
@@ -209,7 +234,61 @@ export function parseActions(stdout: string): ParsedActions {
 			actions.push(action);
 		}
 	}
-	return { ok: true, repo: typeof doc.repo === 'string' ? doc.repo : null, pf: parsePfInfo(doc.pf), menus: parseMenus(doc.menus), actions };
+	return {
+		ok: true,
+		repo: typeof doc.repo === 'string' ? doc.repo : null,
+		pf: parsePfInfo(doc.pf),
+		menus: parseMenus(doc.menus),
+		actions,
+		order: parseOrder(doc.order),
+		suggestions: parseSuggestions(doc.suggestions),
+	};
+}
+
+/** The stored top-level order. A bad entry is dropped; a missing array is none (an older pf). */
+function parseOrder(raw: unknown): string[] {
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	const seen = new Set<string>();
+	const order: string[] = [];
+	for (const item of raw) {
+		const id = slotId(item);
+		if (!id || seen.has(id)) {
+			continue;
+		}
+		seen.add(id);
+		order.push(id);
+	}
+	return order;
+}
+
+/** Groups pf suggests. A bad entry is dropped; a missing array is none. */
+function parseSuggestions(raw: unknown): ActionSuggestion[] {
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	const suggestions: ActionSuggestion[] = [];
+	const seen = new Set<string>();
+	for (const item of raw) {
+		if (!isObject(item) || !isMenuId(typeof item.id === 'string' ? item.id : '') || seen.has(item.id as string)) {
+			continue;
+		}
+		const actions = Array.isArray(item.actions) ? item.actions.map(slotId).filter((id): id is string => id !== undefined) : [];
+		if (!actions.length) {
+			continue;
+		}
+		seen.add(item.id as string);
+		suggestions.push({
+			id: item.id as string,
+			label: cleanText(item.label) ?? (item.id as string),
+			icon: typeof item.icon === 'string' && ICON_NAME.test(item.icon) ? item.icon : DEFAULT_MENU_ICON,
+			summary: cleanText(item.summary) ?? '',
+			actions,
+			promoteSingle: item.promoteSingle === true,
+		});
+	}
+	return suggestions;
 }
 
 /** The `pf` block of the document; null when an older pf did not print one. A missing stack stays null (no stamp). */
@@ -310,7 +389,7 @@ export interface ActionButton {
  * Featured actions that pass `when`, in pf's order, collapsed by menu. An action with no menu stays a button.
  * The first action of a menu becomes one parent in that slot; later siblings are its items and are not also
  * buttons. A menu pf did not define uses the id as the label and `list-tree` as the icon. One remaining child
- * stays inside the menu, so the icon does not change shape as `when` hides the others.
+ * stays inside the menu, unless the menu sets `promoteSingle`: then that child is the button.
  */
 export function groupActionButtons(actions: readonly RepoAction[], menus: readonly RepoMenu[]): ActionButton[] {
 	const defined = new Map(menus.map(m => [m.id, m]));
@@ -343,6 +422,10 @@ export function groupActionButtons(actions: readonly RepoAction[], menus: readon
 			continue;
 		}
 		const menu = defined.get(action.menu);
+		if (menu?.promoteSingle && items.length === 1) {
+			out.push(asButton(items[0]!));
+			continue;
+		}
 		const icon = menu && ICON_NAME.test(menu.icon) ? menu.icon : DEFAULT_MENU_ICON;
 		out.push({
 			id: action.menu,
@@ -353,6 +436,148 @@ export function groupActionButtons(actions: readonly RepoAction[], menus: readon
 		});
 	}
 	return out;
+}
+
+/** One row of the Actions tab: a parent, a top-level action, or an action under a parent. */
+export interface LayoutButton {
+	kind: 'action' | 'menu';
+	id: string;
+	label: string;
+	icon: string;
+	/** 0 on the card's row, 1 for an action inside a parent. */
+	depth: 0 | 1;
+	featured: boolean;
+	command: string;
+	when: string[];
+	group: string;
+	promoteSingle: boolean;
+	canUp: boolean;
+	canDown: boolean;
+	/** Actions in a parent. 0 for an action row. */
+	count: number;
+}
+
+/**
+ * The Actions tab's two lists. Buttons are the card's order: parents (including an empty one) and the featured
+ * actions that are not in a parent, with every member of a parent indented under it. Available is the unticked
+ * actions that have no parent. `order` is pf's `buttonOrder`; empty means derive it from the action list.
+ */
+export function buttonLayout(actions: readonly RepoAction[], menus: readonly RepoMenu[], order: readonly string[]): { buttons: LayoutButton[]; available: RepoAction[] } {
+	const menuById = new Map(menus.map(menu => [menu.id, menu]));
+	const menuNames = new Set(menus.map(menu => menu.id));
+	for (const action of actions) {
+		if (action.menu) {
+			menuNames.add(action.menu);
+		}
+	}
+	const actionById = new Map(actions.map(action => [action.id, action]));
+	const slots: string[] = [];
+	const seen = new Set<string>();
+	const add = (id: string) => {
+		if (!seen.has(id) && (menuNames.has(id) || actionById.has(id))) {
+			seen.add(id);
+			slots.push(id);
+		}
+	};
+	for (const id of order) {
+		add(id);
+	}
+	if (!order.length) {
+		for (const action of actions) {
+			add(action.menu ?? action.id);
+		}
+	} else {
+		for (const action of actions) {
+			if (!action.menu) {
+				add(action.id);
+			}
+		}
+	}
+	for (const id of menuNames) {
+		add(id);
+	}
+	const top: { kind: 'action' | 'menu'; id: string }[] = [];
+	for (const slot of slots) {
+		if (menuNames.has(slot)) {
+			top.push({ kind: 'menu', id: slot });
+			continue;
+		}
+		const action = actionById.get(slot);
+		if (action?.featured && !action.menu) {
+			top.push({ kind: 'action', id: slot });
+		}
+	}
+	const buttons: LayoutButton[] = [];
+	top.forEach((slot, index) => {
+		const canUp = index > 0;
+		const canDown = index < top.length - 1;
+		if (slot.kind === 'action') {
+			buttons.push(layoutAction(actionById.get(slot.id)!, 0, canUp, canDown));
+			return;
+		}
+		const menu = menuById.get(slot.id);
+		const children = childrenOf(actions, slot.id, menu?.items);
+		buttons.push({
+			kind: 'menu',
+			id: slot.id,
+			label: menu?.label || slot.id,
+			icon: menu?.icon || DEFAULT_MENU_ICON,
+			depth: 0,
+			featured: false,
+			command: '',
+			when: [],
+			group: '',
+			promoteSingle: menu?.promoteSingle === true,
+			canUp,
+			canDown,
+			count: children.length,
+		});
+		children.forEach((child, childIndex) => {
+			buttons.push(layoutAction(child, 1, childIndex > 0, childIndex < children.length - 1));
+		});
+	});
+	return { buttons, available: actions.filter(action => !action.featured && !action.menu) };
+}
+
+function childrenOf(actions: readonly RepoAction[], menuId: string, items: readonly string[] | undefined): RepoAction[] {
+	const members = actions.filter(action => action.menu === menuId);
+	if (!items?.length) {
+		return members;
+	}
+	const byId = new Map(members.map(action => [action.id, action]));
+	const out: RepoAction[] = [];
+	const seen = new Set<string>();
+	for (const id of items) {
+		const action = byId.get(id);
+		if (action && !seen.has(id)) {
+			seen.add(id);
+			out.push(action);
+		}
+	}
+	for (const action of members) {
+		if (!seen.has(action.id)) {
+			out.push(action);
+		}
+	}
+	return out;
+}
+
+function layoutAction(action: RepoAction, depth: 0 | 1, canUp: boolean, canDown: boolean): LayoutButton {
+	return {
+		kind: 'action',
+		id: action.id,
+		label: action.label,
+		icon: action.icon,
+		depth,
+		featured: action.featured,
+		command: `pf ${action.argv.join(' ')}`,
+		when: action.when,
+		group: action.group ?? '',
+		promoteSingle: false,
+		canUp,
+		canDown,
+		count: 0,
+	};
 }
 
 /** The pf arguments a button click runs: the action's argv plus its non-interactive flag, once. */

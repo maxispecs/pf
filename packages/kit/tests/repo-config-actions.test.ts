@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ICON_NAME, loadRepoConfig, parseActionOverrides, parseMenuRef, parseMenus, parseWhen } from '../src/config.js';
+import { ICON_NAME, isSlotId, loadRepoConfig, parseActionOverrides, parseButtonOrder, parseMenuRef, parseMenus, parseWhen } from '../src/config.js';
 import { buildStack, parseBuildStack } from '../src/version.js';
 import { json, mkRepo } from './helpers.js';
 
@@ -85,6 +85,34 @@ test('menu is a short name; an override of "" leaves the menu, a bad name is ign
   });
   assert.equal(parseMenus([]), undefined);
   assert.equal(parseMenus({}), undefined);
+});
+
+test('menus keep items and promoteSingle, and buttonOrder drops a bad id', () => {
+  assert.equal(isSlotId('repo:commit'), true);
+  assert.equal(isSlotId('name:pipe:dry-run'), true);
+  assert.equal(isSlotId('Bad'), false);
+  assert.equal(isSlotId('a--b'), false);
+  assert.equal(isSlotId('a:'), false);
+  assert.deepEqual(parseButtonOrder(['dev', 'nope name', 'dev', 'git:push', 3, 'git']), ['dev', 'git:push', 'git']);
+  assert.equal(parseButtonOrder([]), undefined);
+  assert.equal(parseButtonOrder('dev'), undefined);
+  const root = mkRepo({
+    'pulpfixer.json': json({
+      buttonOrder: ['build', 'Bad', 'doc'],
+      menus: {
+        git: { label: 'Git', icon: 'source-control', items: ['repo:commit', 'nope', 'git:push'], promoteSingle: true },
+        apps: { promoteSingle: 'yes', items: [] },
+        docs: { promoteSingle: false },
+      },
+    }),
+  });
+  const cfg = loadRepoConfig(root);
+  assert.deepEqual(cfg.buttonOrder, ['build', 'doc']);
+  assert.deepEqual(cfg.menus, {
+      git: { label: 'Git', icon: 'source-control', items: ['repo:commit', 'nope', 'git:push'], promoteSingle: true },
+    apps: {},
+    docs: { promoteSingle: false },
+  });
 });
 
 test('no actions section means no actions key', () => {

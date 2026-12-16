@@ -4,7 +4,7 @@ import { themeKindName } from './apply.ts';
 import { mergePalette, normalizeHex, parsePalette } from './presets.ts';
 import { LogoService, pickLogoPath, webviewLogoSrc } from './logoService.ts';
 import { readConfig, repoName, resetBgTone, updateBgTone } from './settings.ts';
-import { isMenuId, statusNotice } from './actions.ts';
+import { buttonLayout, isMenuId, statusNotice } from './actions.ts';
 import type { ActionsService } from './actionsService.ts';
 import { configFilePath, onDidChangeRepoConfig, primaryFolder } from './store.ts';
 import { CATEGORY_PALETTE, categoriesPage, categoryEditFromMessage } from './categories.ts';
@@ -28,7 +28,12 @@ type InboundMessage =
 	| { type: 'clearTone' }
 	| { type: 'reset' }
 	| { type: 'setFeatured'; id: unknown; featured: unknown }
-	| { type: 'editMenu'; id: unknown }
+	| { type: 'editMenu'; id: unknown; menu?: unknown }
+	| { type: 'moveAction'; id: unknown; dir: unknown }
+	| { type: 'promoteMenu'; id: unknown; promote: unknown }
+	| { type: 'removeMenu'; id: unknown }
+	| { type: 'addMenu' }
+	| { type: 'applySuggestion'; id: unknown }
 	| { type: 'refreshActions' }
 	| { type: 'categoryEdit'; edit: unknown }
 	| { type: 'setCategory'; target: unknown; category: unknown }
@@ -268,22 +273,53 @@ export class SettingsPanel implements vscode.Disposable {
 				canEdit: vscode.workspace.isTrusted,
 				palette: CATEGORY_PALETTE,
 			},
-			actions: {
-				status: this.actions.status.type,
-				notice: statusNotice(this.actions.status),
-				items: this.actions.actions.map(({ id, label, icon, featured, when, argv, group, menu }) => ({
-					id,
-					group: group ?? '',
-					label,
-					icon,
-					featured,
-					when,
-					menu: menu ?? '',
-					command: `pf ${argv.join(' ')}`,
-				})),
-				menus: this.actions.menus.map(({ id, label }) => ({ id, label })),
-			},
+			actions: this.actionsState(),
 		};
+	}
+
+	/** What the Actions tab draws: the ordered buttons, the unticked actions, and the groups pf suggests. */
+	private actionsState() {
+		const layout = buttonLayout(this.actions.actions, this.actions.menus, this.actions.order);
+		const row = ({ id, group, label, icon, featured, when, argv, menu }: { id: string; group?: string; label: string; icon: string; featured: boolean; when: string[]; argv: string[]; menu?: string }) => ({
+			id,
+			group: group ?? '',
+			label,
+			icon,
+			featured,
+			when,
+			menu: menu ?? '',
+			command: `pf ${argv.join(' ')}`,
+		});
+		return {
+			status: this.actions.status.type,
+			notice: statusNotice(this.actions.status),
+			canEdit: vscode.workspace.isTrusted && this.actions.status.type === 'ready',
+			buttons: layout.buttons,
+			available: layout.available.map(row),
+			suggestions: this.actions.suggestions.map(({ id, label, icon, summary }) => ({ id, label, icon, summary })),
+		};
+	}
+
+	/** Asks for a new parent's name, label and icon, then writes it with `pf actions menu`. */
+	private async addMenu(): Promise<void> {
+		const name = await vscode.window.showInputBox({
+			title: 'New parent icon',
+			prompt: 'A short name, such as services',
+			placeHolder: 'services',
+			validateInput: value => (isMenuId(value.trim()) ? undefined : 'A letter, then lowercase letters, digits and dashes'),
+		});
+		if (name === undefined) {
+			return;
+		}
+		const id = name.trim();
+		if (this.actions.menus.some(menu => menu.id === id) || this.actions.actions.some(action => action.menu === id)) {
+			void vscode.window.showWarningMessage(`pulpfixer: ${id} is already a parent icon.`);
+			return;
+		}
+		const defined = await this.defineNewMenu(id);
+		if (!defined) {
+			return;
+		}
 	}
 
 	/** Asks for the new parent's label and icon, then writes it with `pf actions menu`. False when cancelled or the write failed. */
@@ -409,10 +445,75 @@ export class SettingsPanel implements vscode.Disposable {
 				}
 				return;
 			}
+			case 'moveAction': {
+				const id = message.id;
+				const dir = message.dir;
+				if (typeof id !== 'string' || (dir !== 'up' && dir !== 'down')) {
+					this.postState();
+					return;
+				}
+				const failure = await this.actions.moveAction(id, dir);
+				if (failure) {
+					void vscode.window.showErrorMessage(`pulpfixer: could not move the action. ${failure}`);
+					this.postState();
+				}
+				return;
+			}
+			case 'promoteMenu': {
+				const id = message.id;
+				if (typeof id !== 'string' || typeof message.promote !== 'boolean') {
+					this.postState();
+					return;
+				}
+				const failure = await this.actions.setPromoteSingle(id, message.promote);
+				if (failure) {
+					void vscode.window.showErrorMessage(`pulpfixer: could not update the parent. ${failure}`);
+					this.postState();
+				}
+				return;
+			}
+			case 'removeMenu': {
+				const id = message.id;
+				if (typeof id !== 'string') {
+					this.postState();
+					return;
+				}
+				const failure = await this.actions.removeMenu(id);
+				if (failure) {
+					void vscode.window.showErrorMessage(`pulpfixer: could not remove the parent. ${failure}`);
+					this.postState();
+				}
+				return;
+			}
+			case 'addMenu':
+				await this.addMenu();
+				return;
+			case 'applySuggestion': {
+				const id = message.id;
+				if (typeof id !== 'string' || !this.actions.suggestions.some(suggestion => suggestion.id === id)) {
+					this.postState();
+					return;
+				}
+				const failure = await this.actions.applySuggestion(id);
+				if (failure) {
+					void vscode.window.showErrorMessage(`pulpfixer: could not group the actions. ${failure}`);
+					this.postState();
+				}
+				return;
+			}
 			case 'editMenu': {
 				// Only an action id comes from the page. The menu, its label and its icon are chosen here.
+				// `menu: ''` takes the action out without a picker (the "Not in a menu" button).
 				const id = message.id;
 				const action = typeof id === 'string' ? this.actions.actions.find(a => a.id === id) : undefined;
+				if (action && message.menu === '') {
+					const failure = await this.actions.setActionMenu(action.id, '');
+					if (failure) {
+						void vscode.window.showErrorMessage(`pulpfixer: could not save the menu. ${failure}`);
+						this.postState();
+					}
+					return;
+				}
 				if (!action) {
 					this.postState();
 					return;

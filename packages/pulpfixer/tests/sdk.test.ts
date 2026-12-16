@@ -298,9 +298,13 @@ test('pf sdk create makes a repo from the template without a question, and says 
     assert.equal(scratchCfg.commands.list.run, 'pnpm ask');
     assert.equal(scratchCfg.actions.repo.featured, true);
     assert.ok(fs.existsSync(path.join(home, 'repos', `${scratchCfg.id}.json`)));
-    const linked = parseJson((await run(cwd, 'library', '--json')).stdout) as { repos: { name: string }[]; remembered: { dir: string; id: string }[] };
+    const linked = parseJson((await run(cwd, 'library', '--json')).stdout) as { repos: { name: string }[]; remembered: { dir: string; id: string }[]; made: { name: string; what: string }[] };
     assert.ok(linked.repos.some((item) => item.name === 'my-scratch'));
     assert.ok(linked.remembered.some((item) => item.dir === path.join(repos, 'my-scratch') && item.id === scratchCfg.id));
+    assert.deepEqual(
+      linked.made.map((item) => [item.name, item.what]).sort(),
+      [['my-scratch', 'scratch'], ['pipe-my-pipe', 'pipe'], ['query-my-query', 'query']].sort(),
+    );
     // a query package starts from the database it was given, sqlite when none
     assert.match(fs.readFileSync(path.join(repos, 'query-my-query', 'src', 'index.ts'), 'utf8'), /driver: 'sqlite'/);
     const pg = await run(cwd, 'create', 'pg', '--what', 'query', '--where', 'repo', '--driver', 'postgres', '--offline', '--no-git', '--json');
@@ -369,6 +373,7 @@ test('pf sdk library lists the repos folder: repos with commands of their own an
     const doc = JSON.parse((await run(mkRepo(), 'library', '--json')).stdout) as {
       repos: { name: string; kind: string; package: string | null; current: boolean; commands: { name: string; summary: string }[] }[];
       remembered: unknown[];
+      made: { name: string; what: string }[];
     };
     assert.deepEqual(doc.repos.map((r) => [r.name, r.kind, r.package]), [
       ['pipe-billing', 'pipes', 'billing'],
@@ -378,12 +383,17 @@ test('pf sdk library lists the repos folder: repos with commands of their own an
     assert.deepEqual(doc.repos[2]!.commands, [{ name: 'hello', summary: 'Say hi' }, { name: 'build', summary: 'make' }]);
     assert.ok(doc.repos.every((r) => r.current === false));
     assert.deepEqual(doc.remembered, []);
+    assert.deepEqual(doc.made.map((r) => [r.name, r.what]), [
+      ['pipe-billing', 'pipe'],
+      ['query-rev', 'query'],
+    ]);
     assert.match((await run(mkRepo(), 'library')).stdout, /Repos[\s\S]*tool/);
     assert.match((await run(mkRepo(), 'library')).stdout, /Remembered[\s\S]*none yet/);
+    assert.match((await run(mkRepo(), 'library')).stdout, /Scratch, pipe and query[\s\S]*pipe-billing/);
   });
 });
 
-test('pf sdk library add remembers a folder, and refuses what is not one', async () => {
+test('pf sdk library add remembers a scratch, pipe or query, and refuses anything else', async () => {
   const home = mkRepo();
   const outside = mkRepo({ 'package.json': JSON.stringify({ name: 'side', version: '0.1.0' }), '.git/HEAD': 'ref: refs/heads/main\n' });
   await withEnv({ PF_HOME: home, PF_REPOS_DIR: mkRepo() }, async () => {
@@ -398,17 +408,26 @@ test('pf sdk library add remembers a folder, and refuses what is not one', async
     assert.equal((await run(cwd, 'library', 'add')).code, 2);
     assert.equal((await run(cwd, 'library', 'add', outside, 'extra')).code, 2);
 
+    const other = await run(cwd, 'library', 'add', outside, '--json');
+    assert.equal(other.code, 1);
+    assert.match(other.stderr, /not a scratch, pipe or query/);
+    assert.equal(fs.existsSync(path.join(home, 'repos')), false, 'a folder that is not a scratch, pipe or query writes no record');
+    assert.equal(fs.existsSync(path.join(outside, 'pulpfixer.json')), false);
+
+    fs.writeFileSync(path.join(outside, 'pulpfixer.json'), JSON.stringify({ name: 'side', commands: { hello: { run: 'pnpm --silent start hello', description: 'Run the sample command' } } }));
     const added = await run(cwd, 'library', 'add', outside, '--json');
     assert.equal(added.code, 0, added.stderr);
-    const made = parseJson(added.stdout) as { schema: number; dir: string; id: string; name: string };
+    const made = parseJson(added.stdout) as { schema: number; dir: string; id: string; name: string; what: string };
     assert.equal(made.schema, 1);
     assert.equal(made.dir, outside);
     assert.equal(made.name, 'side');
+    assert.equal(made.what, 'scratch');
     assert.match(made.id, /^[a-z0-9][a-z0-9-]+$/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(outside, 'pulpfixer.json'), 'utf8')).id, made.id);
-    const doc = parseJson((await run(cwd, 'library', '--json')).stdout) as { repos: { dir: string }[]; remembered: { id: string; dir: string; name: string }[] };
+    const doc = parseJson((await run(cwd, 'library', '--json')).stdout) as { repos: { dir: string }[]; remembered: { id: string; dir: string; name: string }[]; made: { what: string; dir: string; name: string }[] };
     assert.deepEqual(doc.repos, []);
     assert.deepEqual(doc.remembered.map((r) => [r.id, r.dir, r.name]), [[made.id, outside, 'side']]);
+    assert.deepEqual(doc.made.map((r) => [r.what, r.dir, r.name]), [['scratch', outside, 'side']]);
   });
 });
 

@@ -47,13 +47,17 @@ Built-in names (`dev`, `build`, `test`, `lint`, `install`) override detection. `
 }
 ```
 
-Overrides for the repo's buttons by action id (`dev`, `deploy:staging`, `publish:staging`, `doc`, `build`, `install:local`, a custom command's name, and in a pipe or query package checkout `<name>:<pipe>` and `<name>:<pipe>:dry-run`, ...). `featured` shows or hides the button, `icon` is a codicon name, `menu` puts the button under a parent icon, `when` limits when it shows (`changes`: uncommitted files, `unpushed`: commits no remote has, `pfBehind`: the installed pf is older than the repo's stack; a string or a list, all must hold, `[]` for always). Defaults: `git:push` needs `unpushed`, `repo:commit` needs `changes`, `cycle` needs `pfBehind`. They beat a custom command's own `icon` / `featured` / `menu` / `when`, which beat the defaults. `"menu": ""` takes the action out of a menu its command named. An unknown condition name is ignored. `pf actions --all` lists the ids; `pf actions feature <id>` and `unfeature <id>` write this section (`--menu <name>` sets the menu at the same time, and a later feature keeps it). A bad icon name or a bad menu name is ignored.
+Overrides for the repo's buttons by action id (`dev`, `deploy:staging`, `publish:staging`, `doc`, `build`, `install:local`, a custom command's name, and in a pipe or query package checkout `<name>:<pipe>` and `<name>:<pipe>:dry-run`, ...). `featured` shows or hides the button, `icon` is a codicon name, `menu` puts the button under a parent icon, `when` limits when it shows (`changes`: uncommitted files, `unpushed`: commits no remote has, `pfBehind`: the installed pf is older than the repo's stack; a string or a list, all must hold, `[]` for always). Defaults: `git:push` needs `unpushed`, `repo:commit` needs `changes`, `cycle` needs `pfBehind`. They beat a custom command's own `icon` / `featured` / `menu` / `when`, which beat the defaults. `"menu": ""` takes the action out of a menu its command named. An unknown condition name is ignored. `pf actions --all` lists the ids; `pf actions feature <id>` and `unfeature <id>` write this section (`--menu <name>` sets the menu at the same time, and a later feature keeps it). `pf actions move <id> --menu <name>` does the same and updates [`buttonOrder`](/concepts/pulpfixer-json#menus). A bad icon name or a bad menu name is ignored.
 
 ## menus
 
 ```json
 {
-  "menus": { "services": { "label": "Services", "icon": "server" } },
+  "buttonOrder": ["git", "services", "doc"],
+  "menus": {
+    "services": { "label": "Services", "icon": "server", "items": ["admin", "frontend"] },
+    "git": { "label": "Git", "icon": "source-control", "items": ["repo:commit", "git:push"], "promoteSingle": true }
+  },
   "commands": {
     "admin": { "run": "pnpm --filter admin dev", "description": "Admin", "featured": true, "menu": "services" },
     "frontend": { "run": "pnpm --filter web dev", "description": "Frontend", "featured": true, "menu": "services" }
@@ -61,7 +65,11 @@ Overrides for the repo's buttons by action id (`dev`, `deploy:staging`, `publish
 }
 ```
 
-Parent icons for the Repo Identity card, keyed by a short name. Featured actions that share a `menu` become one button; a click opens the list, and choosing an entry runs that action. `label` is the tooltip (the name, when omitted) and `icon` is a codicon (the default is `list-tree`). An action can name a menu that has no entry here: it still groups, with those defaults. `pf actions menu <name> [--icon <codicon>] [--label <text>]` writes an entry. `pf actions menu remove <name>` drops the parent and leaves each action's `menu` as it is. A bad name is ignored.
+Parent icons for the Repo Identity card, keyed by a short name. Featured actions that share a `menu` become one button; a click opens the list, and choosing an entry runs that action. `label` is the tooltip (the name, when omitted) and `icon` is a codicon (the default is `list-tree`). `items` is the order of that parent's actions. Membership stays on each action's `menu`: an id in `items` that does not have this menu is ignored, and a member missing from `items` is appended. `promoteSingle` (`true` or `false`) changes only the card. With it, a parent that currently has exactly one child passing `when` is drawn as that action. Without it, one child stays inside the menu, so the icon does not change shape as `when` hides the others.
+
+`buttonOrder` is the order of the card's top-level slots, each an action id (`doc`) or a menu id (`git`). Ids it does not list keep pf's order after the listed ones. Absent, the card uses pf's own order. Both fields are optional, and `pf actions --json` schema stays 1.
+
+An action can name a menu that has no entry here: it still groups, with the default label and icon. `pf actions menu <name> [--icon <codicon>] [--label <text>] [--promote-single|--no-promote-single]` writes an entry. `pf actions move <id> --up|--down` moves a parent or, for an action inside a menu, that action among its siblings. `pf actions move <id> --menu <name>` puts it in a parent (`""` takes it out and leaves it where the parent was). `pf actions menu remove <name>` drops the parent and leaves each action's `menu` as it is; `--release` also clears those menus so the actions become their own buttons. `pf actions suggest` lists groups that still apply (git: `repo:commit` and `git:push`; apps: a `frontend` / `front-end` action and a `backend` / `back-end` action; docs: `doc` or `docs` and `showcase`, `ui-showcase`, `storybook` or `gallery`). `pf actions suggest apply <id...>` creates the menu, features those actions and inserts the parent where the earliest of them sits. A suggestion is skipped when any member already has a menu. A bad name is ignored.
 
 ## shortcuts
 
