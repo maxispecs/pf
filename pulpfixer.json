@@ -6,7 +6,7 @@
   },
   "actions": {
     "cycle": {
-      "featured": true
+      "featured": false
     },
     "doc": {
       "featured": true
