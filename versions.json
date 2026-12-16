@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "7.4",
+    "version": "7.5",
     "since": "2026-12-15"
   },
   "categories": {
@@ -85,7 +85,7 @@
       "category": "io"
     },
     "packages/kit": {
-      "version": "7.1",
+      "version": "7.2",
       "since": "2026-12-15",
       "type": "node",
       "category": "sdk"
@@ -165,7 +165,7 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.43",
+      "version": "1.44",
       "since": "2026-12-15",
       "type": "node",
       "category": "system",
@@ -190,7 +190,7 @@
       "category": "system"
     },
     "packages/pulpfixer": {
-      "version": "9.4",
+      "version": "9.5",
       "since": "2026-12-15",
       "type": "node",
       "featured": "main"
