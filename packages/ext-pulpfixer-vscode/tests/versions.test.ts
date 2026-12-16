@@ -191,7 +191,7 @@ test('feature levels order the rows: main, stack, promoted, then each category w
 		['aws', undefined],
 		['db', undefined],
 	]);
-	assert.deepEqual(mainPackages(file), [{ label: 'zed', version: '3.1' }]);
+	assert.deepEqual(mainPackages(file), [{ label: 'zed', version: '3.1', target: 'packages/zed' }]);
 	assert.deepEqual(mainPackages(parseVersionsFile(FILE)), []);
 	assert.deepEqual(mainPackages(undefined), []);
 	// Without categories the regular packages still come first among the rest.
@@ -232,7 +232,7 @@ test('a legacy featured array is read as promoted and a write drops it; odd valu
 	// Several mains are allowed: all of them lead the list and the card.
 	const two = parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"a":{"version":"1.0","featured":"main"},"b":{"version":"2.0","featured":"main"},"c":{"version":"1.0"}}}')!;
 	assert.deepEqual(two.featured, { a: 'main', b: 'main' });
-	assert.deepEqual(mainPackages(two), [{ label: 'a', version: '1.0' }, { label: 'b', version: '2.0' }]);
+	assert.deepEqual(mainPackages(two), [{ label: 'a', version: '1.0', target: 'a' }, { label: 'b', version: '2.0', target: 'b' }]);
 	assert.deepEqual(versionsState(two, { stackDone: false, canBump: true }).rows.map(r => [r.label, r.level]), [['a', 'main'], ['b', 'main'], ['stack', undefined], ['c', undefined]]);
 	// The card lists them in the pane's order (by path), whatever order the file has them in.
 	const swapped = parseVersionsFile('{"stack":{"version":"1.0"},"packages":{"b":{"version":"2.0","featured":"main"},"a":{"version":"1.0","featured":"main"}}}')!;

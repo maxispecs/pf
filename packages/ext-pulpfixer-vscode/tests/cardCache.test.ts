@@ -6,6 +6,7 @@ import { NO_VERSIONS } from '../src/versions.ts';
 const cached: CardSnapshot = {
 	name: 'old',
 	version: '3.5',
+	canBump: true,
 	mains: [],
 	changes: 4,
 	changeLines: { added: 10, removed: 2 },
@@ -40,6 +41,8 @@ test('composeSnapshot keeps the cached parts that have not loaded yet', () => {
 	const s = composeSnapshot({ name: 'new', version: '3.6', mains: [], changes: undefined, color: '#222222', logo: undefined, icon: '', agents: undefined, commits: undefined, actions: undefined, versions: undefined }, cached);
 	assert.equal(s.name, 'new');
 	assert.equal(s.version, '3.6');
+	// Trust is read fresh: a cached card does not keep a clickable version.
+	assert.equal(s.canBump, false);
 	assert.equal(s.changes, 4);
 	assert.deepEqual(s.changeLines, { added: 10, removed: 2 });
 	assert.equal(s.color, '#222222');
@@ -61,7 +64,7 @@ test('composeSnapshot: a loaded "nothing" replaces the cache', () => {
 
 test('composeSnapshot without a cache falls back to empty parts', () => {
 	const s = composeSnapshot({ name: 'n', version: '', mains: [], changes: null, color: '', logo: undefined, icon: '', agents: undefined, commits: undefined, actions: undefined, versions: undefined }, undefined);
-	assert.deepEqual(s, { name: 'n', version: '', mains: [], changes: null, changeLines: null, color: '', logo: null, icon: '', agents: [], commits: [], actions: NO_ACTIONS, versions: NO_VERSIONS });
+	assert.deepEqual(s, { name: 'n', version: '', canBump: false, mains: [], changes: null, changeLines: null, color: '', logo: null, icon: '', agents: [], commits: [], actions: NO_ACTIONS, versions: NO_VERSIONS });
 });
 
 test('the main packages are taken from the fresh state (never the cache) and survives a round trip', () => {
@@ -78,6 +81,11 @@ test('the main packages are taken from the fresh state (never the cache) and sur
 	assert.deepEqual(
 		parseSnapshot({ ...withMain, mains: [{ label: 'a', version: '1.0' }, { label: 'b', version: '2.1' }] })?.mains,
 		[{ label: 'a', version: '1.0' }, { label: 'b', version: '2.1' }],
+	);
+	// The path a click bumps is kept; a control character is dropped and the version still shows.
+	assert.deepEqual(
+		parseSnapshot({ ...withMain, mains: [{ label: 'a', version: '1.0', target: 'packages/a' }, { label: 'b', version: '2.0', target: 'bad\npath' }] })?.mains,
+		[{ label: 'a', version: '1.0', target: 'packages/a' }, { label: 'b', version: '2.0' }],
 	);
 });
 
@@ -102,6 +110,9 @@ test('parseSnapshot accepts a stored snapshot and rejects anything else', () => 
 	const { version: _version, changes: _changes, ...old } = cached;
 	assert.equal(parseSnapshot(old)?.version, '');
 	assert.equal(parseSnapshot(old)?.changes, null);
+	// A card saved before version links were clickable is not clickable until the next refresh.
+	const { canBump: _canBump, ...noBump } = cached;
+	assert.equal(parseSnapshot(noBump)?.canBump, false);
 	assert.equal(parseSnapshot({ ...cached, changes: -1 })?.changes, null);
 	// ...nor line counts.
 	const { changeLines: _changeLines, ...noLines } = cached;

@@ -341,6 +341,61 @@
 		return el ? ' (' + el.title + ')' : '';
 	}
 
+	/** Long enough that a normal double-click arrives before the single click bumps. */
+	const VERSION_CLICK_MS = 400;
+
+	/** A package path or `stack`. Anything else is not sent (the bump checks it against versions.json anyway). */
+	function versionTarget(value) {
+		return typeof value === 'string' && value.length > 0 && value.length <= 300 && !/[\u0000-\u001f]/.test(value) ? value : '';
+	}
+
+	/**
+	 * One version on the line under the repo name. A click bumps minor and a double-click bumps major, when the
+	 * workspace is trusted and the target is known. Otherwise it stays text.
+	 */
+	function versionLink(className, text, title, target, canBump) {
+		const safe = versionTarget(target);
+		const link = canBump === true && safe;
+		const hint = link
+			? title + '. Click to bump minor, double-click to bump major'
+			: canBump === false
+				? title + '. Trust this workspace to bump versions'
+				: title;
+		if (!link) {
+			const el = h('span', className, text);
+			el.title = hint;
+			return el;
+		}
+		const button = h('button', className, text);
+		button.type = 'button';
+		button.title = hint;
+		button.dataset.hint = hint;
+		button.setAttribute('aria-label', hint);
+		let wait = 0;
+		button.addEventListener('click', event => {
+			// The second click of a double-click has detail 2. A later click of the same series is ignored.
+			if (event.detail > 1) {
+				clearTimeout(wait);
+				wait = 0;
+				if (event.detail === 2) {
+					vscode.postMessage({ type: 'bump', target: safe, part: 'major' });
+				}
+				return;
+			}
+			// Keyboard activation (detail 0) has no double-click, so it bumps minor at once.
+			if (event.detail === 0) {
+				vscode.postMessage({ type: 'bump', target: safe, part: 'minor' });
+				return;
+			}
+			clearTimeout(wait);
+			wait = setTimeout(() => {
+				wait = 0;
+				vscode.postMessage({ type: 'bump', target: safe, part: 'minor' });
+			}, VERSION_CLICK_MS);
+		});
+		return button;
+	}
+
 	let stateKey = '';
 
 	function render(state) {
@@ -364,25 +419,21 @@
 		// The line below the name: the version and, beside it, the files with uncommitted changes. The versions are
 		// the main packages' when the repo has any (the stack version then sits beside them in a badge; with several
 		// mains only the versions are shown, in the versions pane's order, the package name in each tooltip), else the stack's.
+		// Each version is a link: one click bumps minor, a double-click bumps major. The first click waits so the
+		// second can take its place. Only the target and the part leave the page; the extension checks both.
 		const hasChanges = typeof state.changes === 'number' && state.changes > 0;
 		const mains = (Array.isArray(state.mains) ? state.mains : []).filter(m => m && typeof m.label === 'string' && typeof m.version === 'string' && m.version);
 		if (mains.length || state.version || hasChanges) {
 			const meta = h('div', 'meta');
 			if (mains.length) {
 				for (const main of mains) {
-					const version = h('span', 'version', 'v' + main.version);
-					version.title = main.label + ' version ' + main.version;
-					meta.append(version);
+					meta.append(versionLink('version', 'v' + main.version, main.label + ' version ' + main.version, main.target, state.canBump));
 				}
 			} else if (state.version) {
-				const version = h('span', 'version', 'v' + state.version);
-				version.title = 'Stack version ' + state.version;
-				meta.append(version);
+				meta.append(versionLink('version', 'v' + state.version, 'Stack version ' + state.version, 'stack', state.canBump));
 			}
 			if (mains.length && state.version) {
-				const badge = h('span', 'stack-badge', state.version);
-				badge.title = 'Stack version ' + state.version;
-				meta.append(badge);
+				meta.append(versionLink('stack-badge', state.version, 'Stack version ' + state.version, 'stack', state.canBump));
 			}
 			if (hasChanges) {
 				const label = state.changes + (state.changes === 1 ? ' uncommitted file' : ' uncommitted files') + linesText(state.changeLines) + ' - click to commit them';

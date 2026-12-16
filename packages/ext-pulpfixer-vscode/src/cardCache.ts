@@ -57,6 +57,8 @@ export interface CardSnapshot {
 	name: string;
 	/** The repo's stack version (`versions.json`), shown small beside the name; empty when the repo has none. */
 	version: string;
+	/** A click on a version may bump it. False in an untrusted workspace, and on a card saved before version links. */
+	canBump: boolean;
 	/**
 	 * The main packages (`versions.json`, the `main` feature level), possibly none. With any, the card leads with
 	 * their versions and shows the stack version (`version`) in a badge beside them.
@@ -82,6 +84,8 @@ export interface CardSnapshot {
 export interface FreshCard {
 	name: string;
 	version: string;
+	/** Known with the version (workspace trust). Left out only by a caller that has not decided; that reads as false. */
+	canBump?: boolean;
 	mains: MainPackage[];
 	changes: number | null | undefined;
 	/** Loaded together with `changes`; left out where the count is. */
@@ -102,6 +106,7 @@ export function composeSnapshot(fresh: FreshCard, cached: CardSnapshot | undefin
 	return {
 		name: fresh.name,
 		version: fresh.version,
+		canBump: fresh.canBump === true,
 		mains: fresh.mains,
 		changes: fresh.changes !== undefined ? fresh.changes : cached?.changes ?? null,
 		changeLines: fresh.changes !== undefined ? fresh.changeLines ?? null : cached?.changeLines ?? null,
@@ -115,13 +120,22 @@ export function composeSnapshot(fresh: FreshCard, cached: CardSnapshot | undefin
 	};
 }
 
+/** A package path a click may send. Control characters are refused; the bump still checks the path against the file. */
+function parseMainTarget(value: unknown): string | undefined {
+	if (typeof value !== 'string' || value.length === 0 || value.length > 300 || /[\u0000-\u001f]/.test(value)) {
+		return undefined;
+	}
+	return value;
+}
+
 /** The well-formed entries of a list of main packages (a label and a version, both text). */
 function parseMains(raw: unknown[]): MainPackage[] {
 	const out: MainPackage[] = [];
 	for (const item of raw) {
 		const m = item as Partial<MainPackage> | null;
 		if (m && typeof m.label === 'string' && m.label && typeof m.version === 'string' && m.version) {
-			out.push({ label: m.label, version: m.version });
+			const target = parseMainTarget(m.target);
+			out.push({ label: m.label, version: m.version, ...(target ? { target } : {}) });
 		}
 	}
 	return out;
@@ -142,6 +156,7 @@ export function parseSnapshot(raw: unknown): CardSnapshot | undefined {
 			? { uri: s.logo.uri, mtime: s.logo.mtime, fit: normalizeLogoFit(s.logo.fit), align: normalizeLogoAlign(s.logo.align) }
 			: null;
 	const version = typeof s.version === 'string' ? s.version : '';
+	const canBump = s.canBump === true;
 	const changes = typeof s.changes === 'number' && Number.isInteger(s.changes) && s.changes >= 0 ? s.changes : null;
 	const commits = Array.isArray(s.commits) ? s.commits : [];
 	// A snapshot from before the main packages existed has none; one from before there could be several has `main`.
@@ -153,6 +168,7 @@ export function parseSnapshot(raw: unknown): CardSnapshot | undefined {
 	return {
 		name: s.name,
 		version,
+		canBump,
 		mains,
 		changes,
 		changeLines,

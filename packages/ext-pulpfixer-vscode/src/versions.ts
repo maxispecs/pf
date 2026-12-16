@@ -177,6 +177,11 @@ export function parseVersionsFile(text: string | null): VersionsFile | undefined
 export interface MainPackage {
 	label: string;
 	version: string;
+	/**
+	 * The package path in `versions.json`. A click on the card bumps this package. Missing on a card saved before
+	 * version links, which then shows the version and does not bump.
+	 */
+	target?: string;
 }
 
 /** Every main package of the file (by path), or an empty list when no package has the `main` level. */
@@ -187,7 +192,7 @@ export function mainPackages(file: VersionsFile | undefined): MainPackage[] {
 	// Same order as the main rows at the top of the versions pane (alphabetical by path).
 	const paths = Object.keys(file.featured).filter(p => file.featured[p] === 'main' && file.packages[p]).sort((a, b) => a.localeCompare(b));
 	const labels = shortLabels(paths);
-	return paths.map(path => ({ label: labels.get(path) ?? path, version: file.packages[path].version }));
+	return paths.map(path => ({ label: labels.get(path) ?? path, version: file.packages[path].version, target: path }));
 }
 
 /** `major.minor` after a bump: major gives `X+1.0`, minor gives `X.Y+1`. */

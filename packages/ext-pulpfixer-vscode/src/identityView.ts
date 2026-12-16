@@ -465,6 +465,7 @@ export class IdentityCardProvider implements vscode.WebviewViewProvider, vscode.
 			{
 				name: repoName(),
 				version: stackVersion(),
+				canBump: vscode.workspace.isTrusted,
 				mains: mainVersions(),
 				changes,
 				changeLines,
