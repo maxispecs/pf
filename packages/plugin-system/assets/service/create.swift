@@ -85,8 +85,8 @@ final class CreateModel {
     var creating = false
     /// The last failure, shown in red under the button.
     var failure: String?
-    /// The last thing that was made: its folder and the file worth opening first.
-    var made: (name: String, dir: String, entry: String?)?
+    /// The last thing created on this screen. Not `made`: that name is the library's repo list.
+    var lastMade: (name: String, dir: String, entry: String?)?
     var createButton: NSButton?
 
     var scratches: [LibraryScratch] = []
@@ -282,7 +282,7 @@ extension SettingsWindowController {
             add(makeLabel(why, size: 12, color: .systemRed, wraps: true))
         }
 
-        if let made = create.made {
+        if let made = create.lastMade {
             let what = made.name
             add(card("Last made", [
                 row(what, shortPath(made.dir), [
@@ -345,7 +345,7 @@ extension SettingsWindowController {
                    let obj = (try? JSONSerialization.jsonObject(with: result.stdout)) as? [String: Any],
                    let dir = obj["dir"] as? String, dir.hasPrefix("/") {
                     let entry = obj["entry"] as? String
-                    self.create.made = (name, dir, entry)
+                    self.create.lastMade = (name, dir, entry)
                     self.create.failure = nil
                     self.drafts[self.nameKey] = nil
                     self.drafts[self.summaryKey] = nil

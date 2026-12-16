@@ -507,6 +507,8 @@ test('the Create and Library screens run pf, never a shell, and open only a path
   assert.match(screen, /ListButton/);
   assert.match(screen, /"made"/);
   assert.match(screen, /create\.made/);
+  // the thing just created is its own property: `made` is the library's repo list
+  assert.match(screen, /create\.lastMade/);
   for (const flag of ['--what', '--where', '--summary', '--driver', '--json']) assert.ok(screen.includes(`"${flag}"`), flag);
   // a value pf would read as a flag is refused; only an absolute path is opened, in Cursor or Finder, with no shell
   assert.match(screen, /hasPrefix\("-"\)/);
