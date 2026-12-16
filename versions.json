@@ -1,6 +1,6 @@
 {
   "stack": {
-    "version": "7.3",
+    "version": "7.4",
     "since": "2026-12-15"
   },
   "categories": {
@@ -72,7 +72,7 @@
       "category": "integrations"
     },
     "packages/ext-pulpfixer-vscode": {
-      "version": "2.40",
+      "version": "3.0",
       "since": "2026-12-15",
       "type": "node",
       "category": "integrations",
