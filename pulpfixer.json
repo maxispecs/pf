@@ -19,7 +19,7 @@
       "menu": "git"
     },
     "git:push": {
-      "featured": true,
+      "featured": false,
       "menu": "git"
     }
   },
