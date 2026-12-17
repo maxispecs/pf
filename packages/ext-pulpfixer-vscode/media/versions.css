@@ -23,6 +23,62 @@ body:has(.versions:not(.versions-card)) {
 /* A repo with many packages: the card section scrolls instead of growing without end. */
 .versions-card .versions-list { max-height: 260px; overflow-y: auto; }
 
+/* The Versions view's name filter. It sticks to the top of the pane so it stays put while the rows scroll,
+   and the negative margin covers the body's padding so rows cannot show through beside it. The field itself
+   keeps the input colors; the sticky wrapper is the sidebar color. */
+.versions:not(.versions-card) .ver-filter-stick {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	margin: -4px -8px 6px;
+	padding: 4px 8px 6px;
+	background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+}
+.ver-filter-bar {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 0 6px;
+	border: 1px solid var(--vscode-input-border, transparent);
+	border-radius: 2px;
+	background: var(--vscode-input-background);
+	color: var(--vscode-input-placeholderForeground);
+}
+.ver-filter-bar:focus-within { border-color: var(--vscode-focusBorder); }
+.ver-filter-bar .codicon { flex: none; font-size: 14px; }
+.ver-filter {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	padding: 2px 0;
+	border: none;
+	outline: none;
+	-webkit-appearance: none;
+	appearance: none;
+	background: transparent;
+	color: var(--vscode-input-foreground);
+	font: inherit;
+}
+.ver-filter::placeholder { color: var(--vscode-input-placeholderForeground); }
+.ver-filter-clear {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+	border-radius: 3px;
+	background: transparent;
+	color: var(--vscode-input-placeholderForeground);
+	cursor: pointer;
+}
+.ver-filter-clear .codicon { font-size: 12px; }
+.ver-filter-clear:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-input-foreground); }
+.ver-filter-clear[hidden] { display: none; }
+.versions-empty { margin: 2px 2px 6px; font-size: 0.9em; color: var(--vscode-descriptionForeground); }
+
 .ver-row {
 	display: flex;
 	align-items: center;

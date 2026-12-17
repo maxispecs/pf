@@ -130,6 +130,97 @@
 		return el;
 	}
 
+	/** The Versions view's filter. Kept here so a redraw (the view refreshes on a timer) puts the same text back. */
+	let filterQuery = '';
+
+	/**
+	 * Show the rows whose name contains the query, and a group header only when a row under it is still shown.
+	 * An empty query shows everything. Matching ignores case and surrounding spaces.
+	 */
+	function applyNameFilter(list, empty, query) {
+		const q = query.trim().toLowerCase();
+		let shown = 0;
+		let header = null;
+		let headerShown = 0;
+		const closeHeader = () => {
+			if (header) {
+				header.hidden = q !== '' && headerShown === 0;
+			}
+		};
+		for (const child of list.children) {
+			if (child.classList.contains('ver-group')) {
+				closeHeader();
+				header = child;
+				headerShown = 0;
+				continue;
+			}
+			if (!child.classList.contains('ver-row')) {
+				continue;
+			}
+			const name = (child.dataset.name || '').toLowerCase();
+			const match = q === '' || name.includes(q);
+			child.hidden = !match;
+			if (match) {
+				shown += 1;
+				headerShown += 1;
+			}
+		}
+		closeHeader();
+		empty.hidden = q === '' || shown > 0;
+	}
+
+	/** The filter box at the top of the Versions view. The card's list has none. */
+	function nameFilter(list, empty) {
+		const stick = h('div', 'ver-filter-stick');
+		const bar = h('div', 'ver-filter-bar');
+		const icon = h('span', 'codicon codicon-search');
+		icon.setAttribute('aria-hidden', 'true');
+		const input = h('input', 'ver-filter');
+		input.type = 'search';
+		input.placeholder = 'Filter by name';
+		input.setAttribute('aria-label', 'Filter versions by name');
+		input.setAttribute('aria-controls', 'versions-rows');
+		input.spellcheck = false;
+		input.autocomplete = 'off';
+		input.value = filterQuery;
+		const clear = h('button', 'ver-filter-clear');
+		clear.type = 'button';
+		clear.title = 'Clear filter';
+		clear.setAttribute('aria-label', 'Clear filter');
+		clear.append(h('span', 'codicon codicon-close'));
+		const apply = () => {
+			applyNameFilter(list, empty, filterQuery);
+			clear.hidden = input.value === '';
+		};
+		input.addEventListener('input', () => {
+			filterQuery = input.value;
+			apply();
+			// The matches collapse to the top; stay there so the first one is on screen.
+			if (typeof window.scrollTo === 'function') {
+				window.scrollTo(0, 0);
+			}
+		});
+		const clearQuery = () => {
+			input.value = '';
+			filterQuery = '';
+			apply();
+		};
+		input.addEventListener('keydown', event => {
+			// First Escape clears a query; a second one (the box already empty) leaves the field.
+			if (event.key === 'Escape' && input.value) {
+				event.preventDefault();
+				clearQuery();
+			}
+		});
+		clear.addEventListener('click', () => {
+			clearQuery();
+			input.focus();
+		});
+		bar.append(icon, input, clear);
+		stick.append(bar);
+		return { bar: stick, input, apply };
+	}
+
 	let key = '';
 	let element = null;
 
@@ -143,6 +234,10 @@
 		if (next === key) {
 			return element;
 		}
+		// A refresh rebuilds the rows. If the filter box had the keyboard, give it back once the new one is on the page.
+		const previousFilter = element && element.querySelector('.ver-filter');
+		const keepFocus = !!(previousFilter && document.activeElement === previousFilter);
+		const selection = keepFocus ? [previousFilter.selectionStart || 0, previousFilter.selectionEnd || 0] : null;
 		key = next;
 		if (!v.rows.length) {
 			element = null;
@@ -165,7 +260,20 @@
 			section.append(commit);
 		}
 		const list = h('div', 'versions-list');
+		list.id = 'versions-rows';
 		list.setAttribute('role', 'list');
+		const empty = h('div', 'versions-empty', 'No matching versions');
+		empty.hidden = true;
+		empty.setAttribute('role', 'status');
+		// The filter is the Versions view only. The card's list is short and already has a title row.
+		let filterInput = null;
+		let refilter = null;
+		if (!inCard) {
+			const filter = nameFilter(list, empty);
+			filterInput = filter.input;
+			refilter = filter.apply;
+			section.append(filter.bar, empty);
+		}
 		// With categories, a header starts each group of rows: the promoted block (whatever the category), each
 		// category, then the packages with none. Rows come in that order already (see versionsState): the main
 		// package and the stack come first without a header, a category lists its regular featured rows first.
@@ -183,6 +291,7 @@
 			}
 			const tint = tintOf(row.color);
 			const el = h('div', 'ver-row' + (row.target === 'stack' ? ' ver-stack' : '') + (kind ? ' ver-featured ver-level-' + kind : '') + (tint ? ' ver-tinted' : ''));
+			el.dataset.name = typeof row.label === 'string' ? row.label : '';
 			el.setAttribute('role', 'listitem');
 			if (tint) {
 				el.style.setProperty('--ver-cat', tint);
@@ -212,8 +321,25 @@
 			list.append(el);
 		}
 		section.append(list);
+		if (refilter) {
+			refilter();
+		}
 		if (v.hint) {
 			section.append(h('div', 'versions-hint', v.hint));
+		}
+		if (filterInput && keepFocus) {
+			const field = filterInput;
+			const range = selection;
+			queueMicrotask(() => {
+				field.focus();
+				if (range && typeof field.setSelectionRange === 'function') {
+					try {
+						field.setSelectionRange(range[0], range[1]);
+					} catch {
+						// A search field can refuse a range; the text is already restored.
+					}
+				}
+			});
 		}
 		element = section;
 		return section;
