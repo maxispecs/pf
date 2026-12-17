@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 /** A small DOM, enough to run the versions list script and its name filter. */
 class El {
@@ -60,6 +59,15 @@ class El {
 	}
 }
 
+/** The list script, from the repo root (the suite's test runner) or this package. */
+function versionsListScript(): string {
+	for (const file of ['packages/ext-pulpfixer-vscode/media/versions-list.js', 'media/versions-list.js']) {
+		const full = path.resolve(file);
+		if (existsSync(full)) return full;
+	}
+	throw new Error('versions-list.js was not found');
+}
+
 function load() {
 	const document: { activeElement: El | null; createElement(tag: string): El } = {
 		activeElement: null,
@@ -75,8 +83,7 @@ function load() {
 		scrolls += 1;
 	};
 	const context = vm.createContext({ document, window, queueMicrotask });
-	const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '../media/versions-list.js');
-	vm.runInContext(readFileSync(file, 'utf8'), context);
+	vm.runInContext(readFileSync(versionsListScript(), 'utf8'), context);
 	const render = window.bgToneVersions!.render;
 	return {
 		render,
