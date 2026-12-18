@@ -1,0 +1,51 @@
+# mxspec
+
+**mxspec** is pf's language for declaring how rows of data are shaped. It covers converting rows from one form to another and anonymizing them. An mxspec document is a JSON file, and computed values are written in **mxspec formulas**, a small expression language inside it. A pipe package loads the file, `pf io check` validates it, and `pf io convert` runs it over a file.
+
+```json
+{
+  "kind": "conversion",
+  "version": 1,
+  "fields": {
+    "id": "invoice_id",
+    "customer": "=trim(first) & ' ' & trim(last)",
+    "total": { "type": "decimal", "from": "amount_cents", "shift": -2 },
+    "status": { "type": "oneOf", "values": ["open", "paid"], "optional": true }
+  }
+}
+```
+
+```bash
+pf io check specs/invoices.mxspec.json           # valid? what does each field do?
+pf io convert specs/invoices.mxspec.json in.csv  # try it on a file
+```
+
+There are two kinds of document:
+
+| `kind` | What it declares | Page |
+|--------|------------------|------|
+| `conversion` | each output field: a column, a formula or a typed field | [Conversions](/mxspec/conversion) |
+| `anonymization` | a rule for every column of every table, under a secret key | [Anonymization policies](/mxspec/anonymization) |
+
+Formulas are described in [Formulas](/mxspec/formulas), loading, schemas and the command line in [Using mxspec](/mxspec/using). In TypeScript the same things are `convert` / `field` and `anonymization` / `anon` (see [IO plugin](/plugins/io#conversions) and [Anonymization](/plugins/anonymization)): an mxspec document compiles to exactly those objects.
+
+Name spec files `<name>.mxspec.json` and keep them in a `specs/` folder of the pipe package. The name is a convention, which pf does not require.
+
+## Principles
+
+These are the rules mxspec is built on. Follow them when you extend mxspec or design another declarative format for pf, and when you, or an agent, write a spec.
+
+1. **Data, not code.** A spec is declarative JSON. A formula is parsed and checked, never evaluated as JavaScript: there is no `eval`, no loops, no regular expressions, and nothing reachable but the row.
+2. **The spec looks like what it produces.** The keys of `fields` are the output row, in order, and nested objects nest.
+3. **Strict, no guessing.** An empty value is an error unless the field says `optional` or `default`. Text is not silently a number or a date beyond the documented coercions, and money is exact (`decimal`).
+4. **Fail closed.** An unknown key, type, rule or function is refused. In an anonymization policy every column needs a rule, and a rule for a column that is not there stops the run.
+5. **Errors point at the place.** A problem names the JSON path (`fields.amount.shift`), offers a did-you-mean, and for a formula gives the character. An error never repeats a data value, because the data can be personal.
+6. **Deterministic.** There is no clock and no randomness. The same input and key give the same output on every run, and anonymized fakes are keyed so joins still match.
+7. **Order-independent.** Each key has one meaning, and modifiers apply in one documented order whatever their order in the file.
+8. **A versioned header.** Every document says its `kind` and `version`. A newer version is refused with a message to update pf, and an older pf never guesses.
+9. **The same objects as code.** A spec compiles to `convert(...)` or `anonymization(...)`, so everything that works with those works with a spec. What mxspec cannot say stays in code (`anon.custom`, your own formula functions).
+10. **A small, closed vocabulary.** Types, rules and functions grow only with pf releases, or locally through code options. A JSON Schema and tests keep the docs, the schema and the code listing the same names.
+
+## No agent tools
+
+There are no agent or MCP tools that run mxspec: specs run over rows that can hold user data. The bundled `mxspec` skill teaches an agent to write and review specs from the column names you give it, and to check them with `pf io check`. Running a spec over real data is yours to do.

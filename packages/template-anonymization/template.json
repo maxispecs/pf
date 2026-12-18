@@ -1,0 +1,28 @@
+{
+  "summary": "An anonymization project: connections to databases and S3 buckets, mxspec policies and conversions, and sets of jobs that run in parallel processes",
+  "dir": "{{name}}",
+  "params": {
+    "name": {
+      "prompt": "Project name",
+      "help": "pf <name> runs it, and it names the key and the sample connections; lowercase letters, digits and dashes, starting with a letter",
+      "pattern": "[a-z][a-z0-9]*(-[a-z0-9]+)*"
+    },
+    "summary": {
+      "prompt": "One-line summary",
+      "default": "Anonymized copies of the {{name}} data"
+    }
+  },
+  "rename": {
+    "_package.json": "package.json",
+    "_gitignore": ".gitignore",
+    "_npmrc": ".npmrc"
+  },
+  "next": [
+    "cd {{name}} && pnpm install",
+    "pf io key create {{name}}   (the secret key of the policy; it never goes into the repo)",
+    "pf db add {{name}}-source   and   pf db add {{name}}-target   (the connections; secrets stay in pf)",
+    "edit anon.project.json and specs/*.mxspec.json   (or pf a: the agent follows AGENTS.md and the mxspec skill)",
+    "pf {{name}} check   (validates the project and its specs; reads no data)",
+    "pf {{name}} run --dry-run   (shows what would run; writes nothing)"
+  ]
+}

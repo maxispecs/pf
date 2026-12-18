@@ -13,7 +13,20 @@ export const BUILTIN_ARTS: Record<string, MascotName> = {
   'octopus-repo': 'repo',
   'octopus-update': 'update',
   'octopus-agent': 'agent',
+  'octopus-commit': 'commit',
 };
+
+/**
+ * Pictures keyed by something that is not a command of its own: `pf g` and `pf repo commit` are both "commit"
+ * (so `art.json` can say `"commit": "none"`), and `pf repo commit` does not also get the `repo` picture.
+ */
+export const VIRTUAL_ACTIONS = ['commit'];
+
+/** The `art.json` key for what is being run. */
+export function artKey(command: string, args: string[] = []): string {
+  if (command === 'g' || (command === 'repo' && args[0] === 'commit')) return 'commit';
+  return command;
+}
 
 /** Arguments that mean a command is not doing its usual job, so its picture stays away. */
 const QUIET_ARGS: Record<string, string[]> = { update: ['--repo-only'], agent: ['use'] };
@@ -78,7 +91,7 @@ export function artFor(command: string, dirs = artDirs()): { lines: string[]; wi
   const builtin = BUILTIN_ARTS[name];
   if (builtin) {
     const text = renderMascot(builtin, out());
-    const size = mascotSize(halfBlocks());
+    const size = mascotSize(halfBlocks(), builtin);
     return text ? { lines: text.split('\n'), ...size, height: size.height + 1 } : null;
   }
   const file = ansiFile(name, dirs);
@@ -91,7 +104,7 @@ export function artFor(command: string, dirs = artDirs()): { lines: string[]; wi
 export function printActionArt(command: string, args: string[] = []): void {
   if (process.env.PF_NO_TRAVOLTA || process.env.PF_NO_MASCOT || !process.stderr.isTTY || !out().on) return;
   if (QUIET_ARGS[command]?.some((a) => args.includes(a))) return;
-  const art = artFor(command);
+  const art = artFor(artKey(command, args));
   if (!art) return;
   if ((process.stderr.columns ?? 0) < art.width + 3 || (process.stderr.rows ?? 0) < art.height + 6) return;
   process.stderr.write(art.lines.join('\n') + '\n');

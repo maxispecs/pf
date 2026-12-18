@@ -146,6 +146,44 @@ test('a write sink hands each batch to your function inside the transaction', as
   assert.deepEqual(d.log.map((q) => q.text), ['BEGIN', 'UPDATE totals SET n = n + $1 WHERE k = $2', 'UPDATE totals SET n = n + $1 WHERE k = $2', 'COMMIT']);
 });
 
+test('transaction: false holds no transaction: every statement commits by itself and a failed pipe keeps it', async () => {
+  const d = setup();
+  const sink = await dbAdapter.sink!({ connection: 'main', table: 'orders', transaction: false }, io());
+  await sink.write([{ id: 1 }, { id: 2 }]);
+  await sink.write([{ id: 3 }]);
+  await sink.close(false);
+  assert.deepEqual(d.log.map((q) => q.text), ['INSERT INTO "orders" ("id") VALUES ($1), ($2)', 'INSERT INTO "orders" ("id") VALUES ($1)']);
+  assert.equal(d.closed, 1);
+});
+
+test('transaction: false lets a write open its own short transactions', async () => {
+  const d = setup();
+  const sink = await dbAdapter.sink!(
+    {
+      connection: 'main',
+      transaction: false,
+      write: async (db, rows) => {
+        for (const r of rows) await db.transaction(async (tx) => void (await tx.exec(sql`DELETE FROM t WHERE a = ${r.id as number}`)));
+      },
+    },
+    io(),
+  );
+  await sink.write(table(2));
+  await sink.close(true);
+  assert.deepEqual(d.log.map((q) => q.text), ['BEGIN', 'DELETE FROM t WHERE a = $1', 'COMMIT', 'BEGIN', 'DELETE FROM t WHERE a = $1', 'COMMIT']);
+});
+
+test('transaction: false keeps the dry run as it is, and a non-boolean is refused', async () => {
+  const d = setup();
+  const logs: string[] = [];
+  const sink = await dbAdapter.sink!({ connection: 'main', table: 'orders', transaction: false }, io({ dryRun: true, log: (l) => logs.push(l) }));
+  await sink.write(table(3));
+  await sink.close(true);
+  assert.deepEqual(d.log, []);
+  assert.deepEqual(logs, ['would insert 3 rows into orders']);
+  await assert.rejects(dbAdapter.sink!({ connection: 'main', table: 't', transaction: 'no' as never }, io()), /true or false/);
+});
+
 test('a dry run writes nothing: no transaction, no insert, and it says what it would do', async () => {
   const d = setup();
   const logs: string[] = [];

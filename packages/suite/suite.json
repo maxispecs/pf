@@ -1,0 +1,17 @@
+{
+  "summary": "The pulpfixer suite: system additions that go with pf",
+  "features": [
+    {
+      "id": "cursor",
+      "summary": "The standard Cursor setup plus the pulpfixer extension (Background Tone, Repo Identity, actions, versions)",
+      "preset": "cursor",
+      "packages": ["@pulpfixer/ext-pulpfixer-vscode"]
+    },
+    {
+      "id": "obsidian",
+      "summary": "Obsidian: core plugins, community plugin settings, theme and hotkeys for a vault",
+      "preset": "obsidian",
+      "optional": true
+    }
+  ]
+}

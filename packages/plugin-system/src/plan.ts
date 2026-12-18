@@ -21,7 +21,17 @@ export interface VsixChange {
   file: string;
 }
 
-/** What applying a preset would change. Additive only: nothing is uninstalled, other settings stay. */
+/** An installed extension that a suite extension replaces (`pf.extension.replaces`): uninstalled once `by` is in. */
+export interface RetireChange {
+  id: string;
+  /** The suite extension that takes its place. */
+  by: string;
+}
+
+/**
+ * What applying a preset would change. Additive: other settings stay and nothing is uninstalled, except an
+ * extension a suite extension says it replaces (a renamed extension), which goes once its successor is installed.
+ */
 export interface Plan {
   /** Extensions from the preset that are not installed. */
   install: string[];
@@ -29,6 +39,8 @@ export interface Plan {
   settings: SettingChange[];
   /** Extension packages whose `.vsix` is missing or older than the registry's. */
   vsix: VsixChange[];
+  /** Installed extensions that a suite extension replaces. */
+  retire: RetireChange[];
   /** Extension packages already at the registry's version (or newer), for the summary line. */
   vsixOk: number;
   /** Counts that already match, for the summary line. */
@@ -36,10 +48,14 @@ export interface Plan {
   settingsOk: number;
 }
 
+/** The extensions `p` replaces that are installed (`have` holds lowercased ids). */
+export const replacedInstalled = (p: Pick<ExtensionInfo, 'replaces'>, have: Set<string>): string[] => (p.replaces ?? []).filter((r) => have.has(r.toLowerCase()));
+
 /**
  * Compare a preset with what an app has now. `extensions` null (unreadable) plans no installs.
  * `packages` are the fetched extension packages of the preset: each is installed when missing and
- * updated when the app has an older version (a newer one is left alone).
+ * updated when the app has an older version (a newer one is left alone); the installed extensions it
+ * replaces are retired.
  */
 export function planPreset(
   preset: Preset,
@@ -56,9 +72,11 @@ export function planPreset(
     else settings.push({ key, from, to });
   }
   const vsix: VsixChange[] = [];
+  const retire: RetireChange[] = [];
   let vsixOk = 0;
   if (state.extensions !== null) {
     for (const p of packages) {
+      for (const id of replacedInstalled(p, have)) retire.push({ id, by: p.id });
       const key = p.id.toLowerCase();
       const installed = state.extensionVersions?.[key];
       // Installed with no readable version: leave it alone rather than reinstall on every run.
@@ -71,13 +89,14 @@ export function planPreset(
     install,
     settings,
     vsix,
+    retire,
     vsixOk,
     extensionsOk: state.extensions === null ? 0 : preset.extensions.length - install.length,
     settingsOk,
   };
 }
 
-export const isEmptyPlan = (p: Plan): boolean => p.install.length === 0 && p.settings.length === 0 && p.vsix.length === 0;
+export const isEmptyPlan = (p: Plan): boolean => p.install.length === 0 && p.settings.length === 0 && p.vsix.length === 0 && p.retire.length === 0;
 
 /** The settings the plan changes, as the object to write. */
 export function settingsToWrite(plan: Plan): Record<string, unknown> {
@@ -112,6 +131,10 @@ export function describePlan(plan: Plan, c: Palette): string[] {
           : `  ${c.yellow('~')} ${v.id} ${c.dim(`v${v.installed} ->`)} v${v.latest}`,
       );
     }
+  }
+  if (plan.retire.length) {
+    lines.push(c.bold(`Replaced extensions to uninstall (${plan.retire.length})`));
+    for (const r of plan.retire) lines.push(`  ${c.red('-')} ${r.id} ${c.dim(`(replaced by ${r.by})`)}`);
   }
   const ok = [
     plan.vsixOk ? `${plan.vsixOk} suite extension${plan.vsixOk === 1 ? '' : 's'}` : '',

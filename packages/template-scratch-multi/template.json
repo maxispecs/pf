@@ -1,0 +1,25 @@
+{
+  "summary": "A multi-level scratch repo to try things in: tools grouped in toolsets (pf data fetch list, pf data clean, pf data pack), a tested library and a TypeScript CLI, never published",
+  "dir": "{{name}}",
+  "params": {
+    "name": {
+      "prompt": "Scratch name",
+      "help": "the folder and the package name; lowercase letters, digits and dashes",
+      "pattern": "[a-z0-9][a-z0-9-]*"
+    },
+    "summary": {
+      "prompt": "One-line summary",
+      "default": "Scratch repo {{name}}"
+    }
+  },
+  "rename": {
+    "_package.json": "package.json",
+    "_gitignore": ".gitignore"
+  },
+  "next": [
+    "pnpm install",
+    "pf data              (the toolset menu; pf data fetch opens the nested one)",
+    "pnpm test",
+    "pf a                 (ask the agent to build on it: it follows AGENTS.md)"
+  ]
+}

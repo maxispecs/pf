@@ -1,8 +1,10 @@
 import { err, type Palette } from './palette.js';
-import { halfBlocks, sgr, trueColor } from './lost.js';
+import { halfBlocks, paintCells, sgr, trueColor } from './lost.js';
+import { OCTOPUS_BG, OCTOPUS_CHARS, OCTOPUS_FG, OCTOPUS_HALF_BG, OCTOPUS_HALF_CHARS, OCTOPUS_HALF_FG } from './octopus-art.js';
 
-/** The small octopus that decorates a few commands: original pixel art, one picture per command. */
-export type MascotName = 'repo' | 'update' | 'agent';
+/** The small octopuses: `repo`, `update` and `agent` are tiny pixel art built below; `commit` is a detailed picture of its own. */
+export type PixelMascot = 'repo' | 'update' | 'agent';
+export type MascotName = PixelMascot | 'commit';
 
 const COLORS: Record<string, string> = {
   o: 'f08a30', // body
@@ -36,14 +38,14 @@ const BODY = [
 ];
 
 /** What sits above the head, 6 pixels wide, bottom aligned. */
-const ACCESSORY: Record<MascotName, string[]> = {
+const ACCESSORY: Record<PixelMascot, string[]> = {
   repo: ['yyy...', 'yyyyyy', 'yYYYYy', 'yyyyyy', 'yyyyyy'],
   update: ['..gg..', '.gggg.', 'gggggg', '..gg..', '..gg..', '..gg..'],
   agent: ['..rr..', '..rr..', '..kk..', '..kk..'],
 };
 
 /** The picture as pixel rows (`.` is transparent), made even in height so it fills whole terminal rows. */
-export function mascotPixels(name: MascotName): string[] {
+export function mascotPixels(name: PixelMascot): string[] {
   const acc = ACCESSORY[name];
   const left = (W - 6) / 2;
   const rows: string[] = [];
@@ -86,7 +88,9 @@ function cell(quad: (number[] | null)[]): { ch: string; fg?: string; bg?: string
 }
 
 /** Width in characters and height in rows of the picture, for the quadrant and the flat version. */
-export function mascotSize(flat: boolean): { width: number; height: number } {
+export function mascotSize(flat: boolean, name: MascotName = 'repo'): { width: number; height: number } {
+  // The detailed octopus is one character per 2x2 pixels either way (its flat version is one pixel per character).
+  if (name === 'commit') return { width: OCTOPUS_CHARS[0]!.length, height: OCTOPUS_CHARS.length };
   const rows = mascotPixels('repo').length;
   return flat ? { width: W * 2, height: rows } : { width: W / 2, height: rows / 2 };
 }
@@ -98,6 +102,10 @@ export function mascotSize(flat: boolean): { width: number; height: number } {
  */
 export function renderMascot(name: MascotName, c: Palette = err(), full = trueColor(), flat = halfBlocks()): string {
   if (!c.on) return '';
+  if (name === 'commit') {
+    const [chars, fgs, bgs] = flat ? [OCTOPUS_HALF_CHARS, OCTOPUS_HALF_FG, OCTOPUS_HALF_BG] : [OCTOPUS_CHARS, OCTOPUS_FG, OCTOPUS_BG];
+    return ['', ...chars.map((row, i) => `  ${paintCells(row, fgs[i]!, bgs[i]!, full)}`)].join('\n');
+  }
   const px = mascotPixels(name).map((row) => [...row].map((ch) => (COLORS[ch] ? rgb(COLORS[ch]!) : null)));
   const lines: string[] = [];
   if (flat) {
@@ -122,7 +130,7 @@ export function renderMascot(name: MascotName, c: Palette = err(), full = trueCo
 /** Print the picture to stderr, only on a color terminal big enough for it (never into logs or pipes). */
 export function printMascot(name: MascotName): void {
   if (process.env.PF_NO_TRAVOLTA || process.env.PF_NO_MASCOT || !process.stderr.isTTY) return;
-  const { width, height } = mascotSize(halfBlocks());
+  const { width, height } = mascotSize(halfBlocks(), name);
   if ((process.stderr.columns ?? 0) < width + 2 || (process.stderr.rows ?? 0) < height + 6) return;
   const art = renderMascot(name);
   if (art) process.stderr.write(art + '\n');

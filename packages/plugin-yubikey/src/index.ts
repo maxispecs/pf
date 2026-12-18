@@ -4,6 +4,8 @@ import { otpCommand } from './commands/otp.js';
 import { ykCommand } from './commands/yk.js';
 import { hasYkman } from './ykman.js';
 
+export { confirmOathTouch, type YkRun } from './ykman.js';
+
 /**
  * YubiKey helpers on top of the `ykman` CLI: OATH codes (`pf otp`) and a read-only security check
  * plus the per-application info views (`pf yk`). pf never reads or stores secrets: ykman holds the

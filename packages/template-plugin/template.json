@@ -1,0 +1,27 @@
+{
+  "summary": "A registry plugin: @pf-plugins/<name>, new pf commands (and menu entries or agent tools) installed with pf plugin install, published to cellars",
+  "dir": "plugin-{{name}}",
+  "params": {
+    "name": {
+      "prompt": "Plugin name",
+      "help": "the plugin name and its first command (pf <name>); lowercase letters, digits and dashes, not a built-in command",
+      "pattern": "[a-z][a-z0-9]*(-[a-z0-9]+)*"
+    },
+    "summary": {
+      "prompt": "One-line summary",
+      "default": "The {{name}} plugin for pf"
+    }
+  },
+  "rename": {
+    "_package.json": "package.json",
+    "_gitignore": ".gitignore",
+    "_npmrc": ".npmrc"
+  },
+  "next": [
+    "pnpm install",
+    "pf a   (ask the agent to write the plugin: it follows AGENTS.md and the plugin skill)",
+    "pnpm test",
+    "pf ps  (publish @pf-plugins/{{name}} to cellars; asks first)",
+    "pf plugin install {{name}}   (on a machine that should have it)"
+  ]
+}

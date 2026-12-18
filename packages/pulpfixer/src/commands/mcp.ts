@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { serve } from '../agent/mcp.js';
+import { serve, type ServeOptions } from '../agent/mcp.js';
+import { loadRoleContext, selectRoleTools } from '../agent/roles.js';
 import { buildContext } from '@pulpfixer/kit/context';
 import { loadHostConfig } from '../host/config.js';
 import { hostTools } from '../host/tools.js';
@@ -22,7 +23,7 @@ export const mcpCommand: Command = {
   name: 'mcp',
   summary: 'Serve pf tools and skills to an agent CLI over MCP (stdio)',
   group: 'Agent',
-  usage: 'pf mcp [--cwd <dir>] [--profile <name>] [--require-elicitation] [--host [--apply]]',
+  usage: 'pf mcp [--cwd <dir>] [--profile <name>] [--role <name>] [--require-elicitation] [--host [--apply]]',
   hidden: true,
   async run(ctx, args) {
     // `pf host fix` serves the host tools; write tools change the host only when it passed --apply.
@@ -32,8 +33,32 @@ export const mcpCommand: Command = {
     // This process serves one agent session, so the profile it was started with stands in for PF_PROFILE.
     const profile = takeOption(rest, '--profile');
     if (profile) process.env.PF_PROFILE = profile;
+    const roleName = takeOption(rest, '--role');
     const dir = mcpWorkdir(rest, ctx.cwd);
     const served = dir === ctx.cwd ? ctx : buildContext(dir);
-    return serve(served, process.stdin, process.stdout, agentTools(served), { requireElicitation });
+    let tools = agentTools(served);
+    const serveOpts: ServeOptions = { requireElicitation };
+    if (roleName) {
+      const role = served.user.agentRoles?.[roleName];
+      if (!role) {
+        process.stderr.write(`no agent role named "${roleName}".\n`);
+        return 2;
+      }
+      const notes = loadRoleContext(roleName, role.context, served.repo?.root);
+      if (!notes.ok) {
+        process.stderr.write(`${notes.reason}\n`);
+        return 2;
+      }
+      const selected = selectRoleTools(tools, role, roleName);
+      if (!selected.ok) {
+        process.stderr.write(`role "${roleName}" lists ${selected.unknown.join(', ')}, which is not a tool\n`);
+        return 2;
+      }
+      tools = selected.tools;
+      serveOpts.approval = role.approval;
+      if (role.yubikeyAccount) serveOpts.yubikeyAccount = role.yubikeyAccount;
+      if (role.skills) serveOpts.skills = role.skills;
+    }
+    return serve(served, process.stdin, process.stdout, tools, serveOpts);
   },
 };

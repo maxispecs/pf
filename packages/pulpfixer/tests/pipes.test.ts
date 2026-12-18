@@ -8,6 +8,7 @@ import { clearDbDrivers } from '@pulpfixer/kit/db';
 import { clearIoAdapters } from '@pulpfixer/kit/io';
 import { csvSink, csvSource } from '@pulpfixer/plugin-csv/api';
 import { dbSink, dbSource, sql, withDb } from '@pulpfixer/plugin-db/api';
+import { jsonSink, jsonSource } from '@pulpfixer/plugin-json/api';
 import { definePipes } from '@pulpfixer/plugin-io/api';
 import { BUILTIN_PLUGINS } from '../src/plugins/index.js';
 import { registerPluginContributions } from '../src/plugins/loader.js';
@@ -178,4 +179,106 @@ test('a pipe naming a connection that does not exist says how to add it', { skip
   assert.equal(code, 1);
   assert.match(err.join(''), /no database connection "nope"/);
   assert.match(err.join(''), /pf db add nope/);
+});
+
+// ---- the json adapter, through the same runner ----
+
+const jsonPlugin = definePipes({
+  name: 'json-etl',
+  summary: 'JSON files in and out',
+  pipes: {
+    'to-csv': {
+      summary: 'A JSON array file to CSV (the nested part is flattened by the transform)',
+      params: { file: { required: true }, out: { required: true } },
+      inputs: ({ file }) => ({ users: jsonSource({ path: file }) }),
+      outputs: ({ out }) => ({ file: csvSink({ path: out }) }),
+      transform: (row) => ({ id: row.id, name: row.name, city: (row.address as { city?: string } | undefined)?.city ?? '' }),
+    },
+    'to-lines': {
+      summary: 'A CSV file to JSON Lines, converting the numbers',
+      params: { file: { required: true }, out: { required: true }, failAt: { type: 'number' } },
+      inputs: ({ file }) => ({ rows: csvSource({ path: file }) }),
+      outputs: ({ out }) => ({ lines: jsonSink({ path: out, mode: 'overwrite' }) }),
+      transform: (row, { failAt }) => {
+        if (failAt !== undefined && row.id === String(failAt)) throw new Error(`bad row ${failAt}`);
+        return { id: Number(row.id), name: row.name };
+      },
+    },
+    orders: {
+      summary: 'Orders to a JSON array file',
+      params: { out: { required: true } },
+      inputs: { orders: dbSource({ connection: 'shop', query: sql`SELECT id, name, cents FROM orders ORDER BY id` }) },
+      outputs: ({ out }) => ({ file: jsonSink({ path: out }) }),
+    },
+  },
+});
+const jsonCommand = jsonPlugin.commands[0]!;
+
+async function pfJson(...args: string[]): Promise<{ code: number; stderr: string }> {
+  const err: string[] = [];
+  const se = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((s: string | Uint8Array) => (typeof s === 'string' ? err.push(s) : se(s), true)) as typeof process.stderr.write;
+  try {
+    const code = await jsonCommand.run(ctx, args);
+    return { code, stderr: err.join('') };
+  } finally {
+    process.stderr.write = se;
+  }
+}
+
+const USERS = [
+  { id: 1, name: 'Ann', address: { city: 'Oslo' } },
+  { id: 2, name: 'Bo' },
+  { id: 3, name: 'Cy', address: { city: 'Rome', zip: '00100' } },
+];
+
+test('JSON to CSV to JSON Lines, through the real adapters', async () => {
+  const file = path.join(work, 'users.json');
+  const csv = path.join(work, 'users.csv');
+  const lines = path.join(work, 'users.jsonl');
+  fs.writeFileSync(file, JSON.stringify(USERS));
+
+  const toCsv = await pfJson('to-csv', '--file', file, '--out', csv, '--yes', '--batch-size', '2');
+  assert.equal(toCsv.code, 0, toCsv.stderr);
+  assert.match(toCsv.stderr, /reads users: json file .*users\.json/);
+  assert.match(toCsv.stderr, /writes file: csv file .*users\.csv/);
+  assert.equal(fs.readFileSync(csv, 'utf8'), 'id,name,city\n1,Ann,Oslo\n2,Bo,\n3,Cy,Rome\n');
+
+  const toLines = await pfJson('to-lines', '--file', csv, '--out', lines, '--yes');
+  assert.equal(toLines.code, 0, toLines.stderr);
+  assert.equal(fs.readFileSync(lines, 'utf8'), '{"id":1,"name":"Ann"}\n{"id":2,"name":"Bo"}\n{"id":3,"name":"Cy"}\n');
+});
+
+test('a dry run reads the JSON and writes nothing; without --yes and a terminal nothing is written either', async () => {
+  const file = path.join(work, 'dry-users.json');
+  const out = path.join(work, 'dry-users.csv');
+  fs.writeFileSync(file, JSON.stringify(USERS));
+  const dry = await pfJson('to-csv', '--file', file, '--out', out, '--dry-run');
+  assert.equal(dry.code, 0, dry.stderr);
+  assert.match(dry.stderr, /would write 3 rows to .*dry-users\.csv/);
+  assert.equal(fs.existsSync(out), false);
+  const asked = await pfJson('to-csv', '--file', file, '--out', out);
+  assert.notEqual(asked.code, 0);
+  assert.equal(fs.existsSync(out), false);
+});
+
+test('a pipe that fails half way leaves an existing JSON Lines file exactly as it was', async () => {
+  const csv = path.join(work, 'fail.csv');
+  const out = path.join(work, 'fail.jsonl');
+  fs.writeFileSync(csv, 'id,name\n1,a\n2,b\n3,c\n');
+  fs.writeFileSync(out, '{"keep":true}\n');
+  const failed = await pfJson('to-lines', '--file', csv, '--out', out, '--fail-at', '3', '--yes', '--batch-size', '1');
+  assert.equal(failed.code, 1, failed.stderr);
+  assert.match(failed.stderr, /bad row 3/);
+  assert.equal(fs.readFileSync(out, 'utf8'), '{"keep":true}\n');
+  assert.deepEqual(names(work).filter((n) => n.endsWith('.tmp')), []);
+});
+
+test('a database table to a JSON array file', { skip: !hasSqlite && 'needs Node 22.13+' }, async () => {
+  const out = path.join(work, 'orders.json');
+  const r = await pfJson('orders', '--out', out, '--yes');
+  assert.equal(r.code, 0, r.stderr);
+  const back = JSON.parse(fs.readFileSync(out, 'utf8')) as Array<Record<string, unknown>>;
+  assert.equal(back.length, 7);
+  assert.deepEqual(back[1], { id: 2, name: 'order, 2', cents: 300 });
 });

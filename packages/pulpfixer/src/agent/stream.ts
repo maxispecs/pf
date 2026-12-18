@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { badge } from '@pulpfixer/kit/ui/text';
 import { err, type Palette } from '@pulpfixer/kit/ui/palette';
 import { SERVER_NAME } from './mcp.js';
+import { appendUsage, describeUsage, parseUsage, type TokenUsage, type UsageRecord } from './usage.js';
 
 /**
  * Print mode (`claude -p`, `cursor-agent -p`) prints nothing until the task is done. With
@@ -45,6 +46,10 @@ export interface StreamState {
   startedAt: number;
   /** Paths under it are shown relative. */
   cwd?: string;
+  /** From the init event. */
+  model?: string;
+  /** From the result event: the run's totals, once it ended. */
+  result?: { usage: TokenUsage | null; turns?: number; costUsd?: number; durationMs?: number; ok: boolean };
 }
 
 export function newStreamState(cwd?: string): StreamState {
@@ -68,8 +73,18 @@ function finish(e: Obj, state: StreamState, c: Palette): string[] {
   const secs = Math.round((typeof e.duration_ms === 'number' ? e.duration_ms : Date.now() - state.startedAt) / 1000);
   const parts = [`${secs}s`];
   if (typeof e.num_turns === 'number') parts.push(`${e.num_turns} turns`);
+  const usage = parseUsage(e.usage);
+  if (usage) parts.push(describeUsage(usage));
   if (typeof e.total_cost_usd === 'number') parts.push(`$${e.total_cost_usd.toFixed(2)}`);
-  if (e.is_error === true || (typeof e.subtype === 'string' && e.subtype !== 'success')) {
+  const failed = e.is_error === true || (typeof e.subtype === 'string' && e.subtype !== 'success');
+  state.result = {
+    usage,
+    ok: !failed,
+    ...(typeof e.num_turns === 'number' ? { turns: e.num_turns } : {}),
+    ...(typeof e.total_cost_usd === 'number' ? { costUsd: e.total_cost_usd } : {}),
+    durationMs: typeof e.duration_ms === 'number' ? e.duration_ms : Date.now() - state.startedAt,
+  };
+  if (failed) {
     return [badge.error(`agent stopped (${str(e.subtype) ?? 'error'}) after ${parts.join(', ')}`, c)];
   }
   return [`${c.green('✔')} ${c.dim(`agent finished in ${parts.join(', ')}`)}`];
@@ -89,6 +104,7 @@ export function renderEvent(line: string, state: StreamState, c: Palette): strin
 
   if (e.type === 'system' && e.subtype === 'init') {
     const model = str(e.model);
+    if (model) state.model = model;
     const servers = Array.isArray(e.mcp_servers) ? e.mcp_servers.filter(isObj) : [];
     const ours = servers.find((s) => s.name === SERVER_NAME);
     const out = [c.dim(`agent started${model ? ` (${model})` : ''}`)];
@@ -139,11 +155,29 @@ export function renderEvent(line: string, state: StreamState, c: Palette): strin
   return [];
 }
 
+/** The log line for a finished run, or null when its result event carried no token counts. */
+export function usageRecord(state: StreamState, agent: string, cwd: string, now = new Date()): UsageRecord | null {
+  const r = state.result;
+  if (!r?.usage) return null;
+  return {
+    ...r.usage,
+    at: now.toISOString(),
+    agent,
+    cwd,
+    ok: r.ok,
+    ...(state.model ? { model: state.model } : {}),
+    ...(r.turns !== undefined ? { turns: r.turns } : {}),
+    ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}),
+    ...(r.durationMs !== undefined ? { durationMs: r.durationMs } : {}),
+  };
+}
+
 /**
  * Run an agent CLI that writes stream-json on stdout and print its progress to stderr. stdin and
- * stderr stay the terminal's. Resolves with the exit code, like `runCmd`.
+ * stderr stay the terminal's. Resolves with the exit code, like `runCmd`. A run that reported token
+ * counts is added to the usage log (`agent` names the CLI in it).
  */
-export function runStreaming(argv: string[], cwd: string): Promise<number> {
+export function runStreaming(argv: string[], cwd: string, agent = argv[0] ?? 'agent'): Promise<number> {
   const c = err();
   const state = newStreamState(cwd);
   const print = (line: string) => {
@@ -170,6 +204,8 @@ export function runStreaming(argv: string[], cwd: string): Promise<number> {
     child.on('close', (code, signal) => {
       process.removeListener('SIGINT', ignore);
       print(buffered);
+      const record = usageRecord(state, agent, cwd);
+      if (record) appendUsage(record);
       resolve(code ?? (signal ? 130 : 1));
     });
   });

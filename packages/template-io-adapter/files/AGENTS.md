@@ -22,7 +22,7 @@ An **IO adapter add-on** for pf: a plugin that teaches pf pipes a new kind of in
 An adapter is `{ id, label, describe(config), source?(config, io), sink?(config, io), harmless? }`. Give it a `source` to be read from, a `sink` to be written to, or both.
 
 1. **Stream.** `source(...).batches()` is an async iterable of row arrays of at most `io.batchSize` rows. Never read a whole input into memory when the backend can page.
-2. **Rows are plain objects** (`Record<string, unknown>`): column name to value. Convert at the edge (dates, big numbers) and document it.
+2. **Rows are plain objects** (`Record<string, unknown>`): column name to value. Convert at the edge (dates, big numbers) and document it. Yield plain values (text, numbers, booleans, `Date`, null, or bigint / exact text for big numbers), never class instances or the backend's own types: pipes reshape rows with conversions and mxspec specs (pf's JSON language for conversions, see the `mxspec` skill), which read exactly those.
 3. **All or nothing.** A sink receives `write(batch)` in order and then `close(ok)`. Make nothing visible before `close(true)` when the backend allows it (temp file then rename, a transaction, a staged upload) and discard everything on `close(false)`. `close` must also release every handle, whatever `ok` is.
 4. **Dry run.** When `io.dryRun` is true a sink changes nothing and reports what it would do with `io.log(...)`. Reads are fine.
 5. **`describe` is one safe line** for the confirmation question (`{{name}} file /x/y`). Never put a secret, a token or a password in it, or in any `io.log` line or error message.

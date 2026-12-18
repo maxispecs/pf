@@ -1,0 +1,15 @@
+{
+  "name": "workbench",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Ad-hoc and repeatable tools, with their inputs and outputs kept out of git",
+  "dependencies": {
+    "@pulpfixer/db-dynamodb": "workspace:*",
+    "@pulpfixer/kit": "workspace:*",
+    "@pulpfixer/plugin-db": "workspace:*"
+  },
+  "keywords": [
+    "cellars:category=sdk"
+  ]
+}

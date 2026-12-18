@@ -1,4 +1,4 @@
-import { objectSchema, type Tool, type ToolResult, type ToolSession } from '@pulpfixer/kit/agent-tool';
+import { objectSchema, type ElicitResult, type Tool, type ToolResult, type ToolSession } from '@pulpfixer/kit/agent-tool';
 import type { Context } from '@pulpfixer/kit/context';
 import { formatCmd } from '@pulpfixer/kit/exec';
 import { ACTIONS, actionKey, checkAction, checkOperation, DEFAULT_TTL, paramArgv, redactJson, redactText, SCOPE_NAMES, scopeOf } from './access.js';
@@ -22,7 +22,34 @@ function scopeLines(names: string[]): string[] {
 }
 
 function grantLine(g: Grant): string {
-  return `active grant: scopes ${g.scopes.join(', ')}; regions ${g.regions ? g.regions.join(', ') : 'any'}; ${minutesLeft(g)} min left; approved by ${g.approvedBy === 'dialog' ? 'the user in pf\'s dialog' : 'the user in the agent CLI\'s prompt'}`;
+  const by =
+    g.approvedBy === 'dialog'
+      ? "the user in pf's dialog"
+      : g.approvedBy === 'terminal'
+        ? 'the user in another terminal (pf approve)'
+        : g.approvedBy === 'yubikey'
+          ? 'the user with a YubiKey touch (pf approve)'
+          : "the user in the agent CLI's prompt";
+  return `active grant: scopes ${g.scopes.join(', ')}; regions ${g.regions ? g.regions.join(', ') : 'any'}; ${minutesLeft(g)} min left; approved by ${by}`;
+}
+
+/** Prefer the role's approval channel. The result never includes a YubiKey account or code. */
+async function askUser(session: ToolSession, message: string, schema: Record<string, unknown>): Promise<ElicitResult> {
+  const ask = session.approve ?? session.elicit;
+  if (!ask) throw new Error('no approval channel');
+  return ask(message, schema);
+}
+
+function outside(answer: ElicitResult): boolean {
+  return answer.via === 'terminal' || answer.via === 'yubikey';
+}
+
+/** Why an ask was not a yes. Null when the user accepted. */
+function refused(answer: ElicitResult, declined: string): string | null {
+  if (answer.action === 'accept' && answer.content?.approve === true) return null;
+  if (outside(answer) && answer.action === 'cancel') return 'Timed out waiting for approval. Tell the user to run pf approve in another terminal. Do not try to approve it yourself.';
+  if (outside(answer)) return 'The user declined this in another terminal. Do not ask again unless they tell you to.';
+  return declined;
 }
 
 /** Shorten long output from the front, so the agent still sees valid-looking JSON and a note. */
@@ -102,7 +129,7 @@ const profileTool: Tool = {
 const requestTool: Tool = {
   name: 'pf_aws_request_access',
   description:
-    'Ask the user for time-limited, read-only AWS access for this session. pf shows them a dialog with the profile, account, scopes, regions and your reason; nothing is granted unless they approve. Ask for the fewest scopes the task needs.',
+    'Ask the user for time-limited, read-only AWS access for this session. pf shows them the profile, account, scopes, regions and your reason (a dialog, or pf approve in another terminal when the role says so); nothing is granted unless they approve. Ask for the fewest scopes the task needs.',
   inputSchema: objectSchema(
     {
       scopes: { type: 'array', items: { type: 'string', enum: SCOPE_NAMES }, description: 'Scopes to read (see pf_aws_profile). identity is always included.' },
@@ -152,10 +179,10 @@ const requestTool: Tool = {
     session.audit({ event: 'aws-request', profile: p.profile.name, scopes, regions, ttlMinutes: ttl, reason });
 
     let approvedBy: Grant['approvedBy'];
-    if (session.elicit) {
+    if (session.approve || session.elicit) {
       let answer;
       try {
-        answer = await session.elicit(summary, {
+        answer = await askUser(session, summary, {
           type: 'object',
           properties: { approve: { type: 'boolean', title: 'Grant this access', description: `Read-only, ${ttl} minutes, this session only`, default: false } },
           required: ['approve'],
@@ -164,10 +191,10 @@ const requestTool: Tool = {
         session.audit({ event: 'aws-decision', profile: p.profile.name, approved: false, error: e instanceof Error ? e.message : String(e) });
         return fail(`pf could not show the approval dialog: ${e instanceof Error ? e.message : String(e)}`);
       }
-      const approved = answer.action === 'accept' && answer.content?.approve === true;
-      session.audit({ event: 'aws-decision', profile: p.profile.name, approved, action: answer.action });
-      if (!approved) return fail('The user did not approve AWS access. Do not ask again unless they tell you to; continue without AWS or explain what you would need.');
-      approvedBy = 'dialog';
+      session.audit({ event: 'aws-decision', profile: p.profile.name, approved: answer.action === 'accept' && answer.content?.approve === true, action: answer.action, ...(answer.via ? { by: answer.via } : {}) });
+      const no = refused(answer, 'The user did not approve AWS access. Do not ask again unless they tell you to; continue without AWS or explain what you would need.');
+      if (no) return fail(no);
+      approvedBy = answer.via === 'terminal' || answer.via === 'yubikey' ? answer.via : 'dialog';
     } else if (session.trustClientPrompt) {
       approvedBy = 'agent-cli-prompt';
       session.audit({ event: 'aws-decision', profile: p.profile.name, approved: true, by: approvedBy });
@@ -300,13 +327,13 @@ const contextTool: Tool = {
 const linkTool: Tool = {
   name: 'pf_aws_link_profile',
   description:
-    'Use when no pf profile applies to this repo (pf_aws_profile or pf_aws_context says so). pf matches what the repo deploys to against the profiles pf supports and the AWS profiles on this machine, and the user picks one in a dialog. pf then links it to this repo. You never see credentials, and nothing changes unless the user approves.',
+    'Use when no pf profile applies to this repo (pf_aws_profile or pf_aws_context says so). pf matches what the repo deploys to against the profiles pf supports and the AWS profiles on this machine, and the user picks one (a dialog, or pf approve in another terminal when the role says so). pf then links it to this repo. You never see credentials, and nothing changes unless the user approves.',
   inputSchema: objectSchema({ reason: { type: 'string', description: 'Why you need AWS access, shown to the user.' } }),
   readOnly: false,
   asksUser: true,
   async run(ctx, input, session) {
     if (!session) return fail('pf cannot ask the user outside an MCP session.');
-    if (!session.elicit) {
+    if (!session.approve && !session.elicit) {
       session.audit({ event: 'aws-link-decision', approved: false, error: 'no elicitation' });
       return fail('pf could not ask the user: this agent CLI does not show MCP elicitation dialogs. Ask the user to run `pf t --link` in a terminal.');
     }
@@ -332,7 +359,7 @@ const linkTool: Tool = {
     session.audit({ event: 'aws-link-request', candidates: shown.map(candidateLabel), reason });
     let answer;
     try {
-      answer = await session.elicit(message, {
+      answer = await askUser(session, message, {
         type: 'object',
         properties: {
           profile: { type: 'string', title: 'Profile for this repo', enum: [...byLabel.keys()], default: [...byLabel.keys()][0] },
@@ -346,8 +373,9 @@ const linkTool: Tool = {
     }
     const choice = typeof answer.content?.profile === 'string' ? byLabel.get(answer.content.profile) : undefined;
     const approved = answer.action === 'accept' && answer.content?.approve === true && Boolean(choice);
-    session.audit({ event: 'aws-link-decision', approved, action: answer.action, ...(choice ? { choice: candidateLabel(choice) } : {}) });
-    if (!approved || !choice) return fail('The user did not link a profile. Do not ask again unless they tell you to; continue without AWS or explain what you would need.');
+    session.audit({ event: 'aws-link-decision', approved, action: answer.action, ...(answer.via ? { by: answer.via } : {}), ...(choice ? { choice: candidateLabel(choice) } : {}) });
+    const no = refused(answer, 'The user did not link a profile. Do not ask again unless they tell you to; continue without AWS or explain what you would need.');
+    if (no || !choice) return fail(no ?? 'The user did not link a profile. Do not ask again unless they tell you to; continue without AWS or explain what you would need.');
 
     const linked = applyLink(ctx, choice);
     if (!linked.ok) return fail(`The user chose a profile, but pf could not link it: ${linked.reason}.`);
@@ -367,7 +395,7 @@ const linkTool: Tool = {
 const actTool: Tool = {
   name: 'pf_aws_act',
   description:
-    'Ask to run ONE AWS fix action (not a read): e.g. service "ecs", operation "update-service", params { "cluster": "web", "service": "api", "force-new-deployment": true }. Only actions the user enabled on the profile are accepted (pf_aws_context lists them), and every single call is shown to the user as the exact command; it runs only if they approve that call. Diagnose with pf_aws_describe first and say why the action fixes it.',
+    'Ask to run ONE AWS fix action (not a read): e.g. service "ecs", operation "update-service", params { "cluster": "web", "service": "api", "force-new-deployment": true }. Only actions the user enabled on the profile are accepted (pf_aws_context lists them), and every single call is shown to the user as the exact command; it runs only if they approve that call (a dialog, or pf approve in another terminal when the role says so). Diagnose with pf_aws_describe first and say why the action fixes it.',
   inputSchema: objectSchema(
     {
       service: { type: 'string', description: 'AWS CLI service, e.g. ecs' },
@@ -395,8 +423,8 @@ const actTool: Tool = {
       return fail(checked.reason);
     }
     if (!p.account) return fail(`Fix actions need a pinned account: the profile "${p.profile.name}" pins none. Only the user can set one, with pf profile add ${p.profile.name} --account <id>.`);
-    // An approval is only ever the user's answer in a dialog: no client prompt stands in for it.
-    if (!session.elicit) {
+    // An approval is the user's answer, in pf's dialog or through pf approve. No client prompt stands in for it.
+    if (!session.approve && !session.elicit) {
       session.audit({ event: 'aws-action-decision', service, operation, approved: false, error: 'no elicitation' });
       return fail('pf could not ask the user: fix actions need pf\'s own dialog, and this agent CLI does not show MCP elicitation dialogs. Tell the user what to run instead.');
     }
@@ -416,7 +444,7 @@ const actTool: Tool = {
     session.audit({ event: 'aws-action-request', profile: p.profile.name, service, operation, region, command, reason });
     let answer;
     try {
-      answer = await session.elicit(
+      answer = await askUser(session,
         [
           'The agent asks pulpfixer to CHANGE something on AWS.',
           `Profile: ${p.profile.name} (from ${p.profile.source}), AWS profile ${p.target.profile}, account ${p.account} (verified)`,
@@ -435,9 +463,9 @@ const actTool: Tool = {
       session.audit({ event: 'aws-action-decision', service, operation, approved: false, error: e instanceof Error ? e.message : String(e) });
       return fail(`pf could not show the approval dialog: ${e instanceof Error ? e.message : String(e)}`);
     }
-    const approved = answer.action === 'accept' && answer.content?.approve === true;
-    session.audit({ event: 'aws-action-decision', service, operation, approved, action: answer.action });
-    if (!approved) return fail('The user did not approve this action. Do not retry it unless they ask; explain what you would change instead.');
+    session.audit({ event: 'aws-action-decision', service, operation, approved: answer.action === 'accept' && answer.content?.approve === true, action: answer.action, ...(answer.via ? { by: answer.via } : {}) });
+    const no = refused(answer, 'The user did not approve this action. Do not retry it unless they ask; explain what you would change instead.');
+    if (no) return fail(no);
 
     const r = await awsRun(argv);
     session.audit({ event: 'aws-action', service, operation, region, ok: r.ok });

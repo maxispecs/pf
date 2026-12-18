@@ -1,0 +1,47 @@
+---
+title: S3 plugin
+---
+
+# S3 plugin
+
+The built-in `s3` plugin (`@pulpfixer/plugin-s3`) reads and writes objects in Amazon S3, or in any S3-compatible store (MinIO and the like). It registers the `s3` [IO adapter](/plugins/io), so a pipe can read an object (or every object under a prefix) as an input, or write an object as an output. It has no commands and no npm dependencies: the SigV4 signing, the REST calls and the multipart upload are written by hand on `node:https` and `node:crypto`.
+
+An object is a file in some format, so the adapter does not parse anything itself. It moves the object between S3 and a private temporary file and hands the file to the adapter for its format (`csv`, `json`, `excel`, `pdf`), which already streams, checks and writes the way it does for a local file. The format comes from the key's extension (`.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.xlsx`, `.pdf`) or from `format`, and `options` is that adapter's own configuration.
+
+```ts
+import { s3Sink, s3Source } from '@pulpfixer/plugin-s3/api';
+
+inputs:  { rows: s3Source({ bucket: 'prod-exports', prefix: 'orders/2026-12/', suffix: '.csv', profile: 'prod-readonly' }) },
+outputs: { file: s3Sink({ bucket: 'staging-data', key: 'anon/orders.csv', profile: 'staging', mode: 'create' }) },
+```
+
+| Option | Meaning |
+|--------|---------|
+| `bucket` | the bucket (required) |
+| `key` | a source's single object, or a sink's object (the sink needs it) |
+| `prefix` | a source reads every object under this prefix, in key order (exactly one of `key` and `prefix`) |
+| `suffix` | with `prefix`: only keys ending in this, e.g. `.csv` |
+| `format` | the adapter for the file: `csv`, `json`, `excel`, `pdf`. Default: from the extension (an unknown extension is an error that says so, before anything is downloaded) |
+| `options` | that adapter's configuration, e.g. `{ delimiter: ';' }` for a CSV. It may not set `path` |
+| `region` | default: `AWS_REGION` / `AWS_DEFAULT_REGION`, then the profile's `region` in `~/.aws/config` |
+| `profile` | an AWS profile name |
+| `endpoint` | an S3-compatible endpoint: `https://...`, or `http://localhost:9000` (loopback only) |
+| `mode` | a sink: `create` (default) refuses an object that exists, `overwrite` replaces it. There is no append: an object is written whole |
+| `maxObjects` | a source: most objects under a prefix (default 10,000; more is an error, never a silent cut) |
+| `maxBytes` | a source: largest object (default 5 GiB) |
+
+## Credentials
+
+**There are no keys in the configuration** (an `accessKeyId` or `secretAccessKey` there is refused). Credentials are resolved like the AWS CLI does, in memory only: `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` when no profile is named, then the static keys of the profile in `~/.aws/credentials`, then whatever the `aws` CLI resolves for the profile (`aws configure export-credentials`: SSO, assume-role, `credential_process`). Temporary credentials are refreshed a minute before they expire. A profile name is validated because it becomes a CLI argument.
+
+## What it does and never does
+
+- A source lists first (for a prefix) and checks every object's format before downloading the first byte, then downloads one object at a time to a temporary folder only this user can open and streams its rows. The temporary files are removed as soon as each object is read, and when the end closes.
+- A sink buffers into a temporary file and uploads when the pipe has worked. A failed pipe uploads nothing, and `--dry-run` uploads nothing (it still checks the columns, and says `would write N rows to s3://bucket/key`). A file larger than 16 MiB goes up as a multipart upload, and a failed one is aborted.
+- `create` is checked twice: before the pipe starts (a listing) and by the upload itself (`If-None-Match: *`), so two writers cannot both win.
+- Requests are signed with SigV4 and go to `bucket.s3.<region>.amazonaws.com` (path style for a bucket name with dots and for a custom endpoint). An `http:` endpoint is accepted only for `localhost` (credentials would travel in clear text anywhere else), and an endpoint with a user, password, path or query is refused.
+- Only throttling (`SlowDown`) and one expired-token answer are retried. A 5xx is never retried, because a write may have happened.
+- Errors carry the S3 code (`NoSuchKey`, `AccessDenied`, ...) and never a credential.
+- There are **no agent or MCP tools**: objects hold user data.
+
+The adapter is in the API: `s3Source`, `s3Sink`, `s3Adapter` and `S3Error`.

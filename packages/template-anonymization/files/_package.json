@@ -1,0 +1,48 @@
+{
+  "name": "@pulpfixer/pipe-{{name}}",
+  "version": "1.0.0",
+  "private": true,
+  "description": "{{summary}} (pf {{name}})",
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "check": "pf {{name}} check"
+  },
+  "scriptsInfo": {
+    "Build & check": {
+      "build": "Compile src/ to dist/ (pf does this itself when src is newer)",
+      "typecheck": "Type-check without emitting",
+      "test": "Run the project tests (no database, no bucket: local files)",
+      "check": "Validate anon.project.json and every spec it uses (reads no data and no key)"
+    }
+  },
+  "dependencies": {
+    "@pulpfixer/kit": "^{{version:@pulpfixer/kit}}",
+    "@pulpfixer/plugin-db": "^{{version:@pulpfixer/plugin-db}}",
+    "@pulpfixer/plugin-io": "^{{version:@pulpfixer/plugin-io}}",
+    "@pulpfixer/plugin-s3": "^{{version:@pulpfixer/plugin-s3}}"
+  },
+  "devDependencies": {
+    "@pulpfixer/plugin-csv": "^{{version:@pulpfixer/plugin-csv}}",
+    "@pulpfixer/plugin-json": "^{{version:@pulpfixer/plugin-json}}",
+    "@types/node": "^26.6.0",
+    "tsx": "^4.23.0",
+    "typescript": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

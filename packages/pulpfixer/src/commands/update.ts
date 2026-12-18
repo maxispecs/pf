@@ -8,10 +8,10 @@ import { out } from '@pulpfixer/kit/ui/palette';
 import { confirm, reporter } from '@pulpfixer/kit/ui/prompt';
 import { compareVersions, readJson, readText, takeFlag } from '@pulpfixer/kit/util';
 import { displayVersion } from '@pulpfixer/kit/version';
-import { fetchLatest } from '../update/check.js';
-import { updateSuiteExtensions } from '@pulpfixer/plugin-system';
+import { cachedCheckedAt, cachedLatest, fetchLatest, updateStatus, type UpdateStatus } from '../update/check.js';
+import { updateSuiteFeatures } from '@pulpfixer/plugin-system';
 import { updatePlugins } from '../plugins/manage.js';
-import { refreshStackSkills, updateSkills } from '../skills/manage.js';
+import { retireStackSkills, updateSkills } from '../skills/manage.js';
 import { TASKS_HELPER_PATHS, findVerCopies, isTasksHelper, resolveTasksHelper } from './repo.js';
 import { cliRevision, findVersionsRoot, resolveVerCli } from './ver.js';
 import type { Command } from '@pulpfixer/kit/types';
@@ -51,9 +51,8 @@ function hasRepoTools(ctx: Context): boolean {
 }
 
 /**
- * Refresh the repo's copies of the stack helpers (the /ver CLI and the /pnpm helper) from the newest
- * ones pf has: the skills in ~/.pf/skills, else the bundled files. Never installs a helper (pf repo
- * does), never touches versions.json or package.json, never commits. `check` only reports.
+ * Refresh the repo's copies of the stack helpers (the version CLI and the pnpm helper) from the ones that ship
+ * with pf (`@pulpfixer/skill-*`). Never installs a helper (pf repo does), never touches versions.json or package.json, never commits. `check` only reports.
  */
 function refreshRepoTools(ctx: Context, dryRun: boolean, check = false): number {
   const r = reporter(out());
@@ -100,36 +99,83 @@ function refreshRepoTools(ctx: Context, dryRun: boolean, check = false): number 
 }
 
 /**
- * Plugins, skills and the suite extensions in Cursor (Background Tone) follow pf: `pf update` updates them too. The stack skills
- * (ver, pnpm) are installed into ~/.pf/skills when missing; the repo refresh then copies from there.
+ * Plugins, skills and the suite extensions in Cursor (the pulpfixer extension) follow pf: `pf update` updates them too. The version and
+ * pnpm skills ship with pf (pinned packages), so an old registry install of them in ~/.pf/skills is removed and
+ * copies of them that the user installed elsewhere (`pf skill install`) are refreshed from pf.
  */
-async function refreshAddons(check: boolean, dryRun: boolean): Promise<number> {
+async function refreshAddons(check: boolean, dryRun: boolean, features = true): Promise<number> {
   const r = reporter(out());
   r.step('Plugins');
   const plugins = await updatePlugins([], { check, dryRun });
   r.step('Skills');
-  const stack = refreshStackSkills({ check, dryRun });
-  const skills = updateSkills([], { check, dryRun, skipStack: true });
-  r.step('Cursor extensions');
-  const extensions = await updateSuiteExtensions({ check, dryRun });
+  const stack = retireStackSkills({ check, dryRun });
+  const skills = updateSkills([], { check, dryRun });
+  // After `npm install -g` the running code is the old pf: the suite step is then handed to the new binary (`--features-only`),
+  // because it rebuilds the pulpfixer service from the Swift sources the *new* pf ships (and moves an old window switcher helper into it).
+  let extensions = 0;
+  if (features) {
+    r.step('Cursor extensions and suite features');
+    extensions = await updateSuiteFeatures({ check, dryRun });
+  }
   return plugins || stack || skills || extensions;
+}
+
+/**
+ * `pf update --status [--json] [--cached]`: is there a newer pf? Changes nothing. It asks the registry (and keeps the
+ * answer in `state.json`, like `pf update`), or with `--cached` only reads the last answer, which is what the pulpfixer
+ * service uses to see that an update it opened has finished. With `--json` it prints an `UpdateStatus` and exits 0
+ * whenever it could print one (an unreachable registry is the `error` field); without it, a line, and 1 on an error.
+ */
+export function updateStatusCommand(current: string, opts: { cached: boolean; json: boolean }): number {
+  let status: UpdateStatus;
+  if (opts.cached) {
+    status = updateStatus(current, cachedLatest(), cachedCheckedAt());
+  } else {
+    const found = fetchLatest();
+    const now = Date.now();
+    if (found.version) {
+      writeHomeFile('state.json', JSON.stringify({ checkedAt: now, latest: found.version }));
+      status = updateStatus(current, found.version, now);
+    } else {
+      status = updateStatus(current, cachedLatest(), cachedCheckedAt(), found.error ?? 'registry unreachable');
+    }
+  }
+  if (opts.json) {
+    process.stdout.write(JSON.stringify(status) + '\n');
+    return 0;
+  }
+  const c = out();
+  if (status.error) process.stdout.write(`${c.red('✖')} could not reach ${REGISTRY_URL}: ${status.error}\n`);
+  else if (status.available) process.stdout.write(`${c.yellow('!')} v${status.latest} is available (you have v${status.current})\n`);
+  else process.stdout.write(`${c.green('✔')} pf v${status.current} is the latest\n`);
+  return status.error ? 1 : 0;
 }
 
 export const updateCommand: Command = {
   name: 'update',
-  summary: 'Update pf, its plugins, suite extensions, the ver and pnpm skills and this repo\'s copies from cellars',
+  summary: 'Update pf, its plugins, suite extensions, installed skills and this repo\'s copies of the version and pnpm helpers from cellars',
   group: 'Tools',
-  usage: 'pf update [--check] [--yes] [--dry-run]',
+  usage: 'pf update [--check] [--yes] [--dry-run]  |  pf update --status [--json] [--cached]',
   async run(ctx, args) {
     const rest = [...args];
+    if (takeFlag(rest, '--status')) {
+      // before anything else: a status only reads, whatever other flag came with it (the service passes --check too,
+      // so a pf that predates --status reports instead of updating)
+      return updateStatusCommand(ctx.version, { cached: takeFlag(rest, '--cached'), json: takeFlag(rest, '--json') });
+    }
     const check = takeFlag(rest, '--check');
     const yes = takeFlag(rest, '--yes', '-y');
     const dryRun = takeFlag(rest, '--dry-run', '-n');
     const repoOnly = takeFlag(rest, '--repo-only');
+    const featuresOnly = takeFlag(rest, '--features-only');
     const c = out();
     const r = reporter(c);
 
     if (repoOnly) return refreshRepoTools(ctx, dryRun, check);
+    if (featuresOnly) {
+      r.step('Cursor extensions and suite features');
+      return updateSuiteFeatures({ check, dryRun });
+    }
 
     r.step('pf');
     const found = fetchLatest();
@@ -165,9 +211,11 @@ export const updateCommand: Command = {
       return code;
     }
     if (!dryRun) r.ok(`updated to v${displayVersion(found.version)}`);
-    const skills = await refreshAddons(false, dryRun);
-    if (dryRun) return skills;
-    // The repo refresh must use the new version's bundled fallback files, so hand over to the new binary.
+    const addons = await refreshAddons(false, dryRun, false);
+    if (dryRun) return addons || (await updateSuiteFeatures({ dryRun }));
+    // The suite features (the pulpfixer service) and the repo refresh must use the new version's files, so hand over to the new binary.
+    const features = await runCmd({ argv: ['pf', 'update', '--features-only', ...(yes ? ['--yes'] : [])], cwd: ctx.cwd }, { quiet: true });
+    const skills = addons || features;
     if (hasRepoTools(ctx)) return (await runCmd({ argv: ['pf', 'update', '--repo-only'], cwd: ctx.cwd }, { quiet: true })) || skills;
     return skills;
   },

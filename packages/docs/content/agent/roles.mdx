@@ -1,0 +1,93 @@
+---
+title: Roles
+---
+
+# Roles
+
+A role is a named way to start `pf agent`: which tools it may call, a few variables, and notes about how things are set up. It is not a [profile](/agent/profiles). A profile is an AWS account and the limits on it. A role can name one profile, and it cannot widen that profile.
+
+With no role, `pf agent` serves every tool and asks for approval in the agent CLI, as before. `pf t` does not use a role.
+
+## Add one
+
+```bash
+pf agent role add aws-troubleshoot \
+  --summary "Diagnose this deployment on AWS" \
+  --profile acme \
+  --tools pf_aws_context,pf_aws_profile,pf_aws_request_access,pf_aws_whoami,pf_aws_describe,pf_aws_act,pf_skill \
+  --skill troubleshoot \
+  --context docs/aws-setup.md \
+  --var cluster=web --var service=api \
+  --approval yubikey --yubikey-account "AWS:me"
+
+pf agent --role aws-troubleshoot "the api returns 502"
+```
+
+A tool name pf does not serve is refused, at `pf agent role add` and again when the session starts. `pf_role` is added for you. It returns the summary, the variables, the profile name and the text of the context files. It does not read any other file.
+
+| Field | Meaning |
+|-------|---------|
+| `summary` | One line, placed in the persona |
+| `profile` | Optional name of a `pf profile` |
+| `tools` | The only tools this session is offered, plus `pf_role` |
+| `skills` | Optional. Omitted means every skill. An empty list means none |
+| `vars` | Short one-line values (`cluster=web`). A name that looks like a secret, or a value that looks like an access key, is refused |
+| `context` | `.md` or `.txt` notes. A relative path stays inside the repo. Any other path must be a file under `~/.pf/agent/roles/<name>/` |
+| `approval` | `dialog` (the default), `terminal`, or `yubikey` |
+| `yubikeyAccount` | The OATH account `pf approve` asks when approval is `yubikey`. The agent never sees this name |
+
+A variable is something the agent is supposed to know, such as a cluster name. It is not a place to put a token.
+
+Which role `pf agent` uses, first match:
+
+1. `pf agent --role <name>`
+2. `PF_AGENT_ROLE`
+3. `defaultAgentRole`, set with `pf agent role use <name>` (`pf agent role use --unset` clears it)
+
+`pf agent --profile` and the role's profile must be the same name when both are set. The flag wins when the role names none.
+
+Cursor uses one MCP server for every window (`~/.cursor/mcp.json`), so `pf agent --role` with Cursor stops and tells you to use Claude or Codex. Those two get `--role` on that launch's `pf mcp` only.
+
+## Approval
+
+`dialog` is the dialog in the agent CLI.
+
+`terminal` and `yubikey` make the tool wait. The agent is told to ask you to run `pf approve` in another terminal. The request id is not given to the agent. `pf approve` lists what is waiting, prints the exact action, and asks. There is no `--yes`. A request expires after a few minutes.
+
+```bash
+pf approve            # the one waiting action, or a list when there are several
+pf approve <id>
+pf approve decline <id>
+```
+
+`yubikey` does the same and then asks the YubiKey for a six-digit code through `ykman`, for the account named on the role. The code is checked and dropped. It is not written to the decision, the audit log, or the tool result. A missing key or a failed touch leaves the request pending, so you can try again.
+
+This is a second step in another process. It is not a boundary against the agent itself: the agent runs as you, so it can write the approval file, and an OATH account that does not require a touch can be read by anything you run. The touch, after you have read the action in that terminal, is the factor. Use `dialog` when the answer should stay inside the agent CLI.
+
+## Commands
+
+```bash
+pf agent role                         # list
+pf agent role show [name]
+pf agent role use <name>              # default for pf agent
+pf agent role use --unset
+pf agent role remove <name>
+```
+
+The saved shape in `~/.pf/config.json`:
+
+```json
+{
+  "agentRoles": {
+    "aws-troubleshoot": {
+      "summary": "Diagnose this deployment on AWS",
+      "profile": "acme",
+      "tools": ["pf_aws_context", "pf_aws_describe"],
+      "vars": { "cluster": "web", "service": "api" },
+      "context": ["docs/aws-setup.md"],
+      "approval": "yubikey",
+      "yubikeyAccount": "AWS:me"
+    }
+  }
+}
+```

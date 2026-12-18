@@ -11,6 +11,7 @@ my-repo/
   pulpfixer.json      committed: shared
   .pf/
     config.json       this machine only
+    actions/<name>/   this repo's scratch actions
     .gitignore        contains "*"
 ```
 
@@ -19,6 +20,10 @@ my-repo/
 - `pf repo` (`pf rp`) adds `.pf/` to the repo's `.gitignore` (creating the file if needed, never twice). `pf rp --no-local` skips it.
 - The first time pf writes `.pf/`, it also creates `.pf/.gitignore` with `*`, so the folder stays out of git even in a repo where `pf rp` was never run.
 - pf never touches a `.gitignore` in a folder that has no `.git` of its own.
+
+## actions
+
+`.pf/actions/<name>/` holds the repo's [scratch actions](/commands/scratch-actions): a folder with an `action.json` each. The ones that work everywhere live in `~/.pf/actions/`.
 
 ## config.json
 

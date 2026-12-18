@@ -1,0 +1,23 @@
+{
+  "name": "@pulpfixer/template-scratch-multi",
+  "version": "1.0.0",
+  "description": "pf template: a multi-level scratch repo (a toolset of tools with a nested toolset, over a tested library), created by pf new scratch --multi <name>",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./template.json": "./template.json"
+  },
+  "files": [
+    "template.json",
+    "files"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  },
+  "keywords": [
+    "cellars:category=sdk"
+  ]
+}

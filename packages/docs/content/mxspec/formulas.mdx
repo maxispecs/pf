@@ -1,0 +1,167 @@
+# Formulas
+
+An mxspec formula is an expression that computes one value from one row. It appears in a conversion field (`"=..."` or `"expr"`), in the `expr` anonymization rule, and in TypeScript as `expr(...)`.
+
+```
+first & ' ' & last
+decimal(price * qty, 2)
+if(is_empty(nick), first, nick)
+format_date(add_days(date(created_at), 30), 'yyyy-mm-dd')
+coalesce(mobile, phone, 'unknown')
+in(status, 'open', 'pending') and total > 0
+```
+
+A formula is parsed and checked once, when the spec loads: a syntax error, an unknown function or a wrong number of values is reported then, with the position. It is never run as JavaScript.
+
+## Grammar
+
+```
+formula     = coalesce ;
+coalesce    = or { "??" or } ;
+or          = and { "or" and } ;
+and         = not { "and" not } ;
+not         = "not" not | comparison ;
+comparison  = concat { ( "=" | "!=" | "<" | "<=" | ">" | ">=" ) concat } ;
+concat      = sum { "&" sum } ;
+sum         = product { ( "+" | "-" ) product } ;
+product     = unary { ( "*" | "/" | "%" ) unary } ;
+unary       = "-" unary | primary ;
+primary     = number | text | "true" | "false" | "null"
+            | call | name | "(" formula ")" ;
+call        = identifier "(" [ formula { "," formula } ] ")" ;
+name        = identifier { "." identifier } ;
+identifier  = ( letter | "_" ) { letter | digit | "_" } ;
+number      = digits [ "." [ digits ] ] | "." digits ;
+text        = "'" { any character but "'" | "''" } "'"
+            | '"' { any character but '"' | '""' } '"' ;
+```
+
+- Every binary operator is left associative: `10 - 4 - 3` is `3`.
+- Spaces, tabs and line breaks between tokens are ignored.
+- `and`, `or`, `not`, `true`, `false` and `null` are keywords, in lower case. A column with one of those names, or with spaces or symbols, is read with `col('name')`.
+- A number has no exponent and no hex, and cannot be followed by letters (`3abc` is an error).
+- In text a doubled quote is one quote (`'it''s'`). There are no backslash escapes.
+- `||` and `!` do not exist (the error says to use `or`, `not` or `!=`), and equality is one `=`, never `==`.
+
+## Operators
+
+From loosest to tightest:
+
+| Operators | Meaning |
+|-----------|---------|
+| `??` | the left side, or the right side when the left is missing |
+| `or` | true when either side is true (the right side is not evaluated when the left is true) |
+| `and` | true when both sides are true (the right side is not evaluated when the left is false) |
+| `not` | the opposite |
+| `=`, `!=`, `<`, `<=`, `>`, `>=` | comparison |
+| `&` | join text |
+| `+`, `-` | add, subtract |
+| `*`, `/`, `%` | multiply, divide, remainder |
+| `-x` | negate |
+
+## Values and their rules
+
+- **Names.** A name is a column of the row. `customer.email` goes through nested objects and arrays (an exact column named `customer.email` wins). A column that is not there is `null`. Names read only the row's own data, so `constructor` or `__proto__` are just columns that are not there.
+- **Missing** means `null`, undefined or blank text, the same as an empty value for a typed field. `??`, `coalesce` and `is_empty` use it.
+- **Null.** In arithmetic and in a function (except `if`, `coalesce`, `is_null`, `is_empty`, `in`, `min`, `max`) a `null` value gives `null`. `&` reads `null` as empty text.
+- **Numbers.** Arithmetic is floating point. Numeric text (from a CSV) is read as a number: `price * qty` works on `"2.5"` and `"4"`. Text that is not a plain number is an error; `+` on two texts says to use `&`. Division by zero and a result that is not finite are errors. For money use `decimal(...)`, which is exact: `decimal(price * qty, 2)`.
+- **Comparison.** `=` and `!=`: `null` equals only `null`; a number and numeric text compare as numbers; two texts compare as texts (`'007' = '7'` is false: write `number(a) = number(b)`); dates compare as dates; anything else is equal only when it is the same type and value. `<` and friends compare numbers (or a number with numeric text), dates, or two texts, and give `null` when a side is `null`; any other pair is an error.
+- **Logic.** `and`, `or`, `not` and `if` read `null` and blank text as false, and `yes`, `no`, `y`, `n`, `t`, `f`, `on`, `off`, `1` and `0` like a `bool` field. Any other value is an error.
+- **Dates** are UTC. Date functions take a date or ISO text, and give a date. A date in the output of a conversion is a `Date`, which the JSON and CSV outputs write as ISO text.
+- **Determinism.** There is no clock and no randomness (no `now()`), so a formula gives the same result on every run.
+
+## Functions
+
+Arguments in `[brackets]` are optional, and `...` means any number more.
+
+### Text
+
+| Function | Result |
+|----------|--------|
+| `upper(s)`, `lower(s)` | the text in upper or lower case |
+| `trim(s)` | without spaces at both ends |
+| `left(s, n)`, `right(s, n)` | the first or last `n` characters |
+| `substr(s, start, [length])` | characters from `start` (counting from 1), all of them or `length` |
+| `replace(s, find, with)` | every `find` replaced (plain text, not a pattern) |
+| `length(s)` | the number of characters |
+| `split(s, sep, n)` | the `n`th part (from 1) of `s` split at `sep`, or `null` |
+| `pad_start(s, width, [fill])` | `s` padded on the left to `width` (at most 1000) with `fill` (one character, a space by default) |
+| `contains(s, part)`, `starts_with(s, part)`, `ends_with(s, part)` | true or false |
+| `text(x)` | `x` as text (numbers, booleans, dates as ISO) |
+
+Characters are counted as characters, not UTF-16 units: `left('🙂x', 1)` is `🙂`.
+
+### Numbers
+
+| Function | Result |
+|----------|--------|
+| `number(x)` | a number from a number or numeric text |
+| `int(x)` | a whole number, or an error |
+| `round(x, [places])` | rounded half away from zero, to 0 to 15 places |
+| `floor(x)`, `ceil(x)`, `abs(x)` | as in mathematics |
+| `min(a, ...)`, `max(a, ...)` | the smallest or largest; `null` values are skipped, all `null` gives `null` |
+| `decimal(x, [places])` | exact decimal text; with `places` padded or rounded half away from zero |
+
+### Dates
+
+| Function | Result |
+|----------|--------|
+| `date(x, [format])` | a date from ISO text (no zone means UTC), or from a number with `'epoch-s'` / `'epoch-ms'` |
+| `year(d)`, `month(d)`, `day(d)` | the parts, as numbers (`month` from 1) |
+| `add_days(d, n)` | `n` whole days later (or earlier) |
+| `days_between(a, b)` | whole days from `a` to `b` |
+| `iso(d)` | ISO text, `2026-03-04T00:00:00.000Z` |
+| `format_date(d, pattern)` | text from a pattern with `yyyy`, `mm` (month), `dd`, `HH`, `MM` (minute), `SS` |
+
+### Logic and other
+
+| Function | Result |
+|----------|--------|
+| `if(test, then, [else])` | `then` or `else` (`null` without one); only the chosen one is evaluated |
+| `coalesce(a, ...)` | the first value that is not missing; the rest are not evaluated |
+| `is_null(x)` | true for `null` only |
+| `is_empty(x)` | true for a missing value (`null` or blank text) |
+| `in(x, a, ...)` | true when `x` equals one of them, compared like `=` |
+| `json(s)` | the value of JSON text (an object is kept) |
+| `col('name')` | the column with that name, for names with spaces, symbols or a keyword |
+
+## Limits
+
+- At most 4096 characters per formula.
+- At most 64 levels of nesting (parentheses, `not`, `-`). A long chain such as `a + b + c + ...` is not nesting.
+- At most 1 MiB of text from one function or `&`.
+
+## Errors
+
+A formula that cannot be read is reported when the spec loads, with a caret:
+
+```
+orders.mxspec.json: fields.label: the formula ends too soon at character 9
+    first &
+            ^
+orders.mxspec.json: fields.a: unknown function "uper" (did you mean upper?)
+orders.mxspec.json: fields.b: left() takes 2 values, got 1
+```
+
+A value that does not fit fails the row, and names the function and the character but **never the value**:
+
+```
+row 7, field "total": number(): the first value is not a number (character 7 of "'x' & number(a)")
+```
+
+## In TypeScript
+
+```ts
+import { compileFormula, convert, expr } from '@pulpfixer/plugin-io/api';
+
+const invoice = convert({
+  label: expr("first & ' ' & last"),
+  total: expr('decimal(price * qty, 2)'),
+});
+
+const f = compileFormula("upper(first) & col('Last Name')");
+f.names; // ['first', 'Last Name']
+f.calls; // ['upper', 'col']
+```
+
+`expr(text, { functions })` and the spec loaders take your own functions by name (letters, digits and underscores, not a built-in name). Such a function gets the values as they are, `null` included, and is the place for anything the built-ins do not cover. `FORMULA_FUNCTIONS` lists the built-ins.
