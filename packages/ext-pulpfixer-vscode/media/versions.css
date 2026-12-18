@@ -68,6 +68,13 @@ body:has(.versions:not(.versions-card)) {
 	font-size: 13px;
 	line-height: 20px;
 }
+/* VS Code's webview stylesheet gives `input:focus` its own focus-ring outline (specificity 0,1,1), which beat
+   `outline: none` above and drew a second, orange ring inside the bar's. The bar draws the one ring. */
+.ver-filter-bar .ver-filter:focus,
+.ver-filter-bar .ver-filter:focus-visible {
+	outline: none;
+	box-shadow: none;
+}
 .ver-filter::placeholder { color: var(--vscode-input-placeholderForeground); }
 /* type="search" draws its own clear button in Chromium; the bar has its own. */
 .ver-filter::-webkit-search-cancel-button { display: none; }
