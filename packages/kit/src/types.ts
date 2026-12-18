@@ -24,6 +24,8 @@ export interface Entry {
   kind?: string;
   /** What running it does, e.g. the resolved command. */
   detail?: string;
+  /** Drawn one step in, under the entries before it (pf's built-in actions for a repo, after the repo's own). */
+  indent?: boolean;
   /** The command line that does the same thing, when it is not `pf <name>`. */
   cli?: string;
   /** Stable id of an action adapted from the repo (`dev`, `deploy:staging`, a custom command's name). `pf actions` lists these. */

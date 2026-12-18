@@ -164,3 +164,22 @@ test('a query checkout is announced as a query package', async () => {
   });
   assert.match(captured.stderr, /query package @pulpfixer\/query-demo: using this checkout/);
 });
+
+test('the repo\'s own commands lead the menu and the built-in repo actions follow, indented', () => {
+  const dir = mkRepo({
+    '.git/HEAD': '',
+    'package.json': JSON.stringify({ scripts: { test: 'x' } }),
+    'pnpm-lock.yaml': '',
+    'pulpfixer.json': JSON.stringify({ commands: { sample: { run: 'echo hi' } } }),
+  });
+  const list = entriesFor(buildContext(dir)).filter((e) => e.origin === 'repo');
+  const sample = list.findIndex((e) => e.name === 'sample');
+  assert.equal(sample, 0);
+  assert.equal(list[sample]!.indent, undefined);
+  const rest = list.slice(1);
+  assert.ok(rest.length > 0);
+  assert.ok(rest.every((e) => e.indent === true), 'detected actions are indented');
+
+  const bare = entriesFor(buildContext(mkRepo({ '.git/HEAD': '', 'package.json': JSON.stringify({ scripts: { test: 'x' } }), 'pnpm-lock.yaml': '' }))).filter((e) => e.origin === 'repo');
+  assert.ok(bare.length > 0 && bare.every((e) => !e.indent), 'nothing to indent under without definitions');
+});

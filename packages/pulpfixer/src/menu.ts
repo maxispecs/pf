@@ -134,7 +134,10 @@ function groupRank(g: string): number {
  */
 export function entriesFor(ctx: Context): Entry[] {
   const entries: Entry[] = [];
+  /** Detected for the repo: install, test, git, deploy, ... (shown after the repo's own definitions, indented). */
   const fromRepo: Entry[] = [];
+  /** Defined by the repo itself: its commands in pulpfixer.json and its local CLI. They lead the menu. */
+  const defined: Entry[] = [];
   /** Action metadata for an entry adapted from the repo: its id, the pf args that run it and the default icon / featured flag. */
   const action = (id: string, argv: string[], own: { icon?: string; featured?: boolean; when?: string[] } = {}) => {
     const d = defaultMeta(id);
@@ -283,7 +286,7 @@ export function entriesFor(ctx: Context): Entry[] {
     }
     for (const [name, cfg] of Object.entries(ctx.config.commands)) {
       if (BUILTIN_NAMES.has(name) || installTargetOf(name)) continue;
-      fromRepo.push({
+      defined.push({
         name,
         summary: cfg.description ?? cfg.run,
         group: cfg.group ?? 'Tools',
@@ -294,7 +297,7 @@ export function entriesFor(ctx: Context): Entry[] {
     }
     entries.push(tool(verCommand, 'Tools', findVersionsRoot(ctx.cwd) ? 'versions.json' : 'not set up yet'));
     const localCli = localCliFor(ctx);
-    if (localCli) fromRepo.push({ ...tool(toolsCommand, 'Tools', `${localCli.commands.length} in ${localCli.entry}`), ...action('tools', ['tools']) });
+    if (localCli) defined.push({ ...tool(toolsCommand, 'Tools', `${localCli.commands.length} in ${localCli.entry}`), ...action('tools', ['tools']) });
     entries.push(tool(skillCommand, 'Tools'));
     entries.push(tool(newCommand, 'Tools'));
     entries.push(tool(sdkCommand, 'Tools'));
@@ -331,9 +334,13 @@ export function entriesFor(ctx: Context): Entry[] {
   const repoGroup = ctx.repo?.name ?? '';
   // The checkout's pipes or queries lead the repo block. Their group stays `pipes` or `queries`.
   // Then the scratch actions (yours, kept apart from the repo's helpers and from pf's own tools), then pf's own.
+  // The repo's own definitions lead; the built-in actions pf found for it (install, repo commit, ...) continue
+  // indented under them. With nothing defined there is nothing to indent under.
+  const leading = ownList.length + defined.length > 0;
   return [
     ...ownList.map((e) => ({ ...e, origin: 'repo' as const })),
-    ...byGroup(fromRepo).map((e) => ({ ...e, group: repoGroup, origin: 'repo' as const })),
+    ...byGroup(defined).map((e) => ({ ...e, group: repoGroup, origin: 'repo' as const })),
+    ...byGroup(fromRepo).map((e) => ({ ...e, group: repoGroup, origin: 'repo' as const, ...(leading ? { indent: true } : {}) })),
     ...scratchEntries(ctx),
     ...byGroup(entries),
   ];
@@ -373,7 +380,7 @@ export function printList(ctx: Context, entries: Entry[] = entriesFor(ctx), head
       group = e.group;
       w(heading ? `\n${h2(group, c)}` : '');
     }
-    w(`  ${termLine(key(e), c)}${' '.repeat(width - key(e).length)}  ${e.detail ? e.summary.padEnd(sw) + c.dim('  ' + e.detail) : e.summary}`);
+    w(`  ${e.indent ? '  ' : ''}${termLine(key(e), c)}${' '.repeat(width - key(e).length)}  ${e.detail ? e.summary.padEnd(sw) + c.dim('  ' + e.detail) : e.summary}`);
   }
   w(`\n${termLine('pf help', c)} ${c.dim('shows every command and option,')} ${termLine('pf s', c)} ${c.dim('lists the shortcuts.')}`);
 }
@@ -399,6 +406,7 @@ export async function runMenu(
       label: e.name,
       hint: e.origin === 'scratch' ? `${e.summary}  [scratch]` : e.summary,
       group: e.group,
+      ...(e.indent ? { indent: true } : {}),
       ...(e.detail ? { detail: e.detail } : {}),
     })),
     // The main menu keeps its grouping but not the group names; custom menus (the ./pf launcher) keep them.
