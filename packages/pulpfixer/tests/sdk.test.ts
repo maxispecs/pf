@@ -85,16 +85,16 @@ test('SDK_KINDS: unique ids, and every kind has something to hand its work to', 
   const keys = SDK_KINDS.map((k) => `${k.group}:${k.id}`);
   assert.equal(new Set(keys).size, keys.length);
   for (const k of SDK_KINDS) {
-    assert.match(k.id, /^[a-z]+$/);
+    assert.match(k.id, /^[a-z]+(-[a-z]+)*$/);
     assert.ok(k.label && k.hint && k.where, k.id);
     assert.equal(commandOf(k), `pf sdk ${k.group} ${k.id}`);
-    if (k.via === 'action') assert.match(k.flag, /^--(script|pipes|queries|bundle)$/);
+    if (k.via === 'action') assert.match(k.flag, /^--(script|pipes|queries|bundle|toolset-sample|pipes-saga|queries-saga)$/);
     if (k.via === 'new') assert.ok(NEW_KINDS.some((n) => n.kind === k.kind), `pf new has ${k.kind}`);
     if (k.via === 'template') assert.ok(fs.existsSync(path.join(repoRoot, 'packages', `template-${k.template}`, 'template.json')), `template ${k.template} exists`);
     if (k.skill) assert.ok(fs.existsSync(path.join(repoRoot, 'packages', 'pulpfixer', 'assets', 'skills', k.skill, 'SKILL.md')), `skill ${k.skill} exists`);
   }
-  assert.deepEqual(kindsOf('scratch').map((k) => k.id), ['script', 'pipes', 'queries', 'bundle']);
-  assert.deepEqual(kindsOf('repo').map((k) => k.id), ['query', 'pipe', 'anon', 'io', 'plugin', 'skill', 'scratch', 'empty']);
+  assert.deepEqual(kindsOf('scratch').map((k) => k.id), ['script', 'pipes', 'queries', 'bundle', 'toolset', 'pipes-saga', 'queries-saga']);
+  assert.deepEqual(kindsOf('repo').map((k) => k.id), ['query', 'pipe', 'anon', 'io', 'plugin', 'skill', 'scratch', 'scratch-multi', 'pipe-multi', 'query-multi', 'empty']);
   assert.equal(findKind('repo', 'anon')?.skill, 'mxspec');
   assert.equal(findKind('repo', 'plugin')?.via, 'template');
   assert.equal(findKind('repo', 'nope'), undefined);
@@ -208,25 +208,28 @@ test('pf sdk repo query, pipe, anon and empty go through pf new', async () => {
 
 // ---- create and library (the desktop app's Create and Library screens) ----
 
-test('pf sdk list --json carries what create takes: six choices that each point at a real kind', async () => {
+test('pf sdk list --json carries what create takes: simple and multi-level choices that each point at a real kind', async () => {
   const repos = mkRepo();
   await withEnv({ PF_REPOS_DIR: repos, PF_HOME: mkRepo() }, async () => {
     const r = await run(mkRepo(), 'list', '--json');
-    const doc = JSON.parse(r.stdout) as { create: { whats: { id: string }[]; wheres: { id: string }[]; drivers: string[]; choices: { what: string; where: string; kind: string; lands: string; options: string[] }[] } };
-    assert.deepEqual(doc.create.whats.map((w) => w.id), ['scratch', 'pipe', 'query']);
+    const doc = JSON.parse(r.stdout) as { create: { whats: { id: string }[]; layouts: { id: string }[]; wheres: { id: string }[]; drivers: string[]; choices: { what: string; where: string; layout: string; kind: string; lands: string; options: string[] }[] } };
+    assert.deepEqual(doc.create.whats.map((w) => w.id), ['scratch', 'pipe', 'query', 'anon']);
+    assert.deepEqual(doc.create.layouts.map((l) => l.id), ['simple', 'multi']);
     assert.deepEqual(doc.create.wheres.map((w) => w.id), ['local', 'repo']);
     assert.deepEqual(doc.create.drivers, CREATE_DRIVERS);
-    assert.equal(doc.create.choices.length, 6);
+    assert.equal(doc.create.choices.length, 13, 'seven simple (anon is a repo only) and six multi-level');
+    assert.deepEqual(doc.create.choices.slice(0, 7).map((c) => c.layout), Array(7).fill('simple'), 'simple ones come first');
     for (const c of createChoices()) {
       const [group, id] = c.kind.split(':');
       assert.ok(findKind(group as 'scratch' | 'repo', id!), c.kind);
       assert.match(c.lands, /<name>/);
     }
-    const lands = Object.fromEntries(doc.create.choices.map((c) => [`${c.what}:${c.where}`, c.lands]));
+    const lands = Object.fromEntries(doc.create.choices.filter((c) => c.layout === 'simple').map((c) => [`${c.what}:${c.where}`, c.lands]));
+    assert.equal(lands['anon:repo'], `${repos}/<name>`);
     assert.equal(lands['query:repo'], `${repos}/query-<name>`, 'a new repo lands in the repos folder');
     assert.equal(lands['pipe:repo'], `${repos}/pipe-<name>`);
     assert.match(lands['query:local']!, /actions\/<name>$/);
-    assert.deepEqual(doc.create.choices.filter((c) => c.options.length).map((c) => `${c.what}:${c.where}`), ['query:repo']);
+    assert.deepEqual(doc.create.choices.filter((c) => c.options.length).map((c) => `${c.what}:${c.where}:${c.layout}`), ['query:repo:simple', 'query:repo:multi']);
   });
 });
 
@@ -254,6 +257,57 @@ test('pf sdk create makes a scratch action locally and says where, in json', asy
     const plain = await run(cwd, 'create', 'made-plain', '--what', 'scratch', '--where', 'local');
     assert.equal(plain.code, 0);
     assert.equal(plain.stdout, '');
+  });
+});
+
+test('pf sdk create --layout multi makes a toolset or a saga locally, and says which', async () => {
+  const home = mkRepo();
+  await withEnv({ PF_HOME: home }, async () => {
+    const cwd = mkRepo();
+    for (const [what, kind] of [['scratch', 'scratch:toolset'], ['pipe', 'scratch:pipes-saga'], ['query', 'scratch:queries-saga']] as const) {
+      const r = await run(cwd, 'create', `multi-${what}`, '--what', what, '--where', 'local', '--layout', 'multi', '--json');
+      assert.equal(r.code, 0, r.stderr);
+      const doc = JSON.parse(r.stdout) as { layout: string; kind: string; dir: string; entry: string | null };
+      assert.equal(doc.layout, 'multi');
+      assert.equal(doc.kind, kind);
+      assert.ok(doc.entry && fs.existsSync(doc.entry), `${what} has a first file to open`);
+    }
+    const set = path.join(home, 'actions', 'multi-scratch');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(set, 'action.json'), 'utf8')).toolset, true);
+    assert.ok(fs.existsSync(path.join(set, 'steps', 'second', 'run.sh')), 'a nested toolset with tools');
+    assert.match(fs.readFileSync(path.join(home, 'actions', 'multi-pipe', 'index.mjs'), 'utf8'), /sagas:/);
+    assert.match(fs.readFileSync(path.join(home, 'actions', 'multi-query', 'index.mjs'), 'utf8'), /sagas:/);
+    // the default layout is simple and says so
+    const simple = JSON.parse((await run(cwd, 'create', 'plain-one', '--what', 'scratch', '--where', 'local', '--json')).stdout) as { layout: string };
+    assert.equal(simple.layout, 'simple');
+    // a layout that is not offered, and one that does not exist
+    assert.equal((await run(cwd, 'create', 'x2', '--what', 'anon', '--where', 'local')).code, 2);
+    assert.equal((await run(cwd, 'create', 'x2', '--what', 'anon', '--where', 'repo', '--layout', 'multi')).code, 2);
+    assert.equal((await run(cwd, 'create', 'x2', '--what', 'pipe', '--where', 'local', '--layout', 'deep')).code, 2);
+  });
+});
+
+test('pf sdk create --layout multi makes a multi-level repo from its template', async () => {
+  const home = cacheTemplates('scratch-multi', 'pipe-multi', 'query-multi', 'anonymization');
+  const repos = mkRepo();
+  await withEnv({ PF_HOME: home, PF_REPOS_DIR: repos }, async () => {
+    const cwd = mkRepo();
+    for (const [what, name, folder, layout] of [
+      ['scratch', 'deep', 'deep', 'multi'],
+      ['pipe', 'flow', 'pipe-flow', 'multi'],
+      ['query', 'stages', 'query-stages', 'multi'],
+      ['anon', 'masked', 'masked', 'simple'],
+    ] as const) {
+      const r = await run(cwd, 'create', name, '--what', what, '--where', 'repo', '--layout', layout, '--offline', '--no-git', '--json');
+      assert.equal(r.code, 0, r.stderr);
+      const doc = parseJson(r.stdout) as { dir: string; layout: string; created: boolean };
+      assert.equal(doc.dir, path.join(repos, folder));
+      assert.equal(doc.layout, layout);
+      assert.ok(fs.existsSync(path.join(repos, folder, 'pulpfixer.json')) || fs.existsSync(path.join(repos, folder, 'package.json')), folder);
+    }
+    assert.match(fs.readFileSync(path.join(repos, 'pipe-flow', 'src', 'index.ts'), 'utf8'), /deliver/);
+    assert.match(fs.readFileSync(path.join(repos, 'query-stages', 'src', 'index.ts'), 'utf8'), /refresh/);
+    assert.ok(fs.existsSync(path.join(repos, 'masked', 'anon.project.json')));
   });
 });
 

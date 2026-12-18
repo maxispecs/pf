@@ -109,6 +109,60 @@ test('scaffolds for every kind parse and name what they hold', () => {
   assert.equal(s.files['run.sh']!.exec, true);
 });
 
+test('--toolset-sample makes a toolset with a tool and a nested toolset, and pf runs them', () => {
+  const home = mkRepo({});
+  const dir = repo();
+  const made = pf(dir, home, 'action', 'new', 'kit', '--global', '--toolset-sample');
+  assert.equal(made.code, 0, made.err);
+  const folder = path.join(home, 'actions', 'kit');
+  for (const f of ['action.json', 'hello/run.sh', 'steps/action.json', 'steps/first/run.sh', 'steps/second/run.sh']) assert.ok(fs.existsSync(path.join(folder, f)), f);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(folder, 'steps', 'action.json'), 'utf8')).toolset, true);
+  assert.ok(fs.statSync(path.join(folder, 'steps', 'first', 'run.sh')).mode & 0o100);
+  const hello = pf(dir, home, 'kit', 'hello');
+  assert.equal(hello.code, 0, hello.err);
+  assert.match(hello.out, /hello from kit hello/);
+  const second = pf(dir, home, 'kit', 'steps', 'second');
+  assert.equal(second.code, 0, second.err);
+  assert.match(second.out, /hello from kit steps second/);
+  // it needs two free levels, so a toolset already two deep cannot take the starter
+  assert.equal(pf(dir, home, 'action', 'new', 'kit/steps/deeper', '--toolset').code, 0);
+  assert.equal(pf(dir, home, 'action', 'new', 'kit/steps/deeper/more', '--toolset-sample').code, 2);
+  // a dry run lists the tools and writes nothing
+  const dry = pf(dir, home, 'action', 'new', 'other', '--global', '--toolset-sample', '--dry-run');
+  assert.equal(dry.code, 0);
+  assert.match(dry.err, /steps\/first\/action\.json/);
+  assert.equal(fs.existsSync(path.join(home, 'actions', 'other')), false);
+});
+
+test('--pipes-saga and --queries-saga make a bundle with a saga of three stages', () => {
+  const home = mkRepo({});
+  const dir = repo();
+  assert.equal(pf(dir, home, 'action', 'new', 'flow', '--global', '--pipes-saga').code, 0);
+  assert.equal(pf(dir, home, 'action', 'new', 'stages', '--global', '--queries-saga').code, 0);
+  for (const [name, saga] of [['flow', 'deliver'], ['stages', 'refresh']] as const) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(home, 'actions', name, 'action.json'), 'utf8')) as { contains: string[] };
+    assert.deepEqual(manifest.contains, [name === 'flow' ? 'pipes' : 'queries']);
+    const text = fs.readFileSync(path.join(home, 'actions', name, 'index.mjs'), 'utf8');
+    assert.match(text, new RegExp(`${saga}: \\{`));
+    assert.equal((text.match(/\{ id: '/g) ?? []).length, 3, 'three stages');
+    fs.writeFileSync(path.join(home, 'own-trust.json'), json({ paths: ['flow', 'stages'].map((n) => fs.realpathSync(path.join(home, 'actions', n))) }));
+  }
+  // the pipes saga really runs, stage after stage, under pf
+  const run = pf(dir, home, 'flow', 'deliver', '--yes', '--plain');
+  assert.equal(run.code, 0, run.err);
+  assert.match(run.err, /stage 1\/3 Import/);
+  assert.match(run.err, /stage 3\/3 Output/);
+  assert.match(run.out + run.err, /TWO/);
+  const only = pf(dir, home, 'flow', 'deliver', '--only', 'process', '--yes', '--plain');
+  assert.equal(only.code, 0, only.err);
+  assert.doesNotMatch(only.err, /== stage .* Import/);
+  // the queries saga is listed with its stages
+  const listed = pf(dir, home, 'stages', 'list', '--json');
+  assert.equal(listed.code, 0, listed.err);
+  const catalog = JSON.parse(listed.out) as { sagas: { name: string; stages: { id: string }[] }[] };
+  assert.deepEqual(catalog.sagas.find((x) => x.name === 'refresh')?.stages.map((x) => x.id), ['prepare', 'load', 'report']);
+});
+
 test('a bundle runs only from a trusted folder, and its pipe runs with --dry-run', () => {
   const home = mkRepo({});
   const dir = repo();

@@ -33,7 +33,7 @@ import type { CreatedReport } from './template.js';
  * `pf action`: scratch actions, small custom actions of your own.
  *
  *   pf action [list] [--json]
- *   pf action new <name | set/name> [--script | --pipes | --queries | --bundle | --toolset] [--repo | --global] [--summary <text>] [--dry-run]
+ *   pf action new <name | set/name> [--script | --pipes | --queries | --bundle | --toolset | --toolset-sample | --pipes-saga | --queries-saga] [--repo | --global] [--summary <text>] [--dry-run]
  *   pf action run <name> [args]            (the same as pf <name> [args])
  *   pf action shortcut <name> <short...> [--remove]
  *   pf action rm <name> [--yes] [--dry-run]
@@ -46,8 +46,9 @@ import type { CreatedReport } from './template.js';
 
 const USAGE = `Usage:
   pf action [list] [--json]                     your scratch actions (this repo's, then the global ones)
-  pf action new <name> [--script|--pipes|--queries|--bundle|--toolset] [--repo|--global] [--summary <text>] [--dry-run]
-                                                a new action: a script (default), pipes, queries, both, or a toolset (a folder of actions)
+  pf action new <name> [--script|--pipes|--queries|--bundle|--toolset|--toolset-sample|--pipes-saga|--queries-saga] [--repo|--global] [--summary <text>] [--dry-run]
+                                                a new action: a script (default), pipes, queries, both, or a toolset (a folder of actions);
+                                                --toolset-sample brings sample tools and a nested toolset, --pipes-saga and --queries-saga a saga of three stages
   pf action new <set>/<name> ...                a tool inside a toolset (made when missing); toolsets nest ${MAX_TOOLSET_DEPTH} deep
   pf action run <name> [args]                   same as pf <name> [args]; <set>/<name> or pf <set> <name> for a tool
   pf action shortcut <name> <short...> [--remove]   short names that run it
@@ -72,7 +73,7 @@ export async function actionNameProblem(ctx: Context, name: string): Promise<str
   return null;
 }
 
-type Kind = 'script' | 'pipes' | 'queries' | 'bundle' | 'toolset';
+type Kind = 'script' | 'pipes' | 'queries' | 'bundle' | 'toolset' | 'toolset-sample' | 'pipes-saga' | 'queries-saga';
 
 const SCRIPT = (name: string, summary: string): string => `#!/usr/bin/env bash
 # pf ${name}: ${summary}
@@ -152,18 +153,125 @@ export default ({ io, db }) => {
 };
 `;
 
+const PIPES_SAGA = (name: string, summary: string): string => `// pf ${name}: ${summary}
+// A bundle exports a function: pf hands it its own APIs (io, db, csv, pdf, excel, s3, mx). It returns a Plugin.
+// A saga is a run of stages, each stage one or more steps (a pipe of this bundle, a pf command or a shell command):
+//   pf ${name} deliver [--from <stage>] [--only <stage>] [--dry-run] [--yes]
+// Keep every pipe runnable alone (pf ${name} process). The sample pipes print rows; replace their ends with your own
+// (a database, CSV files in a work folder that one stage writes and the next reads, ...).
+export default ({ io }) =>
+  io.definePipes({
+    name: '${name}',
+    summary: ${JSON.stringify(summary)},
+    pipes: {
+      import: {
+        summary: 'Stage 1: bring the data in (replace the sample input)',
+        inputs: { rows: io.memorySource([{ id: 1, name: 'one' }, { id: 2, name: 'two' }]) },
+        outputs: { out: io.stdoutSink('table') },
+      },
+      process: {
+        summary: 'Stage 2: change each row on its way (replace the sample change)',
+        inputs: { rows: io.memorySource([{ id: 1, name: 'one' }, { id: 2, name: 'two' }]) },
+        outputs: { out: io.stdoutSink('table') },
+        transform: (row) => ({ ...row, name: String(row.name).toUpperCase() }),
+      },
+      output: {
+        summary: 'Stage 3: deliver the result (replace the sample output)',
+        inputs: { rows: io.memorySource([{ id: 1, name: 'ONE' }, { id: 2, name: 'TWO' }]) },
+        outputs: { out: io.stdoutSink('table') },
+      },
+    },
+    sagas: {
+      deliver: {
+        summary: 'Import, process and output: three stages in order',
+        stages: [
+          { id: 'import', label: 'Import', steps: [{ pipe: 'import' }] },
+          { id: 'process', label: 'Process', steps: [{ pipe: 'process' }] },
+          { id: 'output', label: 'Output', steps: [{ pipe: 'output' }] },
+        ],
+      },
+    },
+  });
+`;
+
+const QUERIES_SAGA = (name: string, summary: string): string => `// pf ${name}: ${summary}
+// A bundle exports a function: pf hands it its own APIs (io, db, csv, pdf, excel, s3, mx). It returns a Plugin.
+// The connection is one you made with \`pf db add\`; no host or password belongs in this file.
+// A saga is a run of stages, each stage one or more steps (a query of this bundle, a pf command or a shell command):
+//   pf ${name} refresh [--from <stage>] [--only <stage>] [--dry-run] [--yes] [--db <connection>]
+// Keep every query runnable alone (pf ${name} report). Replace the sample queries with your own SQL.
+export default ({ db }) =>
+  db.defineQueries({
+    name: '${name}',
+    summary: ${JSON.stringify(summary)},
+    connection: 'main',
+    queries: {
+      ping: {
+        summary: 'Stage 1: check the connection: the database server time',
+        run: (d) => d.all(db.sql\`SELECT CURRENT_TIMESTAMP AS now\`),
+      },
+      load: {
+        summary: 'Stage 2: change data (a query that writes says so: pf asks first and honors --dry-run)',
+        writes: true,
+        run: async () => [], // e.g. (d) => d.exec(db.sql\`INSERT INTO ... VALUES (...)\`)
+      },
+      report: {
+        summary: 'Stage 3: read the result',
+        run: (d) => d.all(db.sql\`SELECT CURRENT_TIMESTAMP AS now\`),
+      },
+    },
+    sagas: {
+      refresh: {
+        summary: 'Prepare, load and report: three stages in order',
+        stages: [
+          { id: 'prepare', label: 'Prepare', steps: [{ query: 'ping' }] },
+          { id: 'load', label: 'Load', steps: [{ query: 'load' }] },
+          { id: 'report', label: 'Report', steps: [{ query: 'report' }] },
+        ],
+      },
+    },
+  });
+`;
+
+/** The sample tools of a toolset starter: one tool and a nested toolset with two more. */
+function toolsetSample(name: string): ScaffoldChild[] {
+  const tool = (rel: string, summary: string): ScaffoldChild => ({
+    rel,
+    manifest: { schema: 1, summary, shortcuts: [], run: './run.sh', contains: [] },
+    files: { 'run.sh': { text: SCRIPT(`${name} ${rel.split('/').join(' ')}`, summary), exec: true } },
+  });
+  return [
+    tool('hello', 'Say hello: pf ' + name + ' hello'),
+    { rel: 'steps', manifest: { schema: 1, summary: 'A nested toolset: tools that belong together', shortcuts: [], toolset: true, contains: [] }, files: {} },
+    tool('steps/first', 'The first step: pf ' + name + ' steps first'),
+    tool('steps/second', 'The second step: pf ' + name + ' steps second'),
+  ];
+}
+
+/** A folder inside a new action, made with it (the tools of a toolset starter). */
+export interface ScaffoldChild {
+  /** Relative to the action's folder: `hello`, `steps/first`. */
+  rel: string;
+  manifest: ActionManifest;
+  files: Record<string, { text: string; exec?: boolean }>;
+}
+
 /** The files of a new action: its manifest and the starter code. Pure. */
-export function scaffoldFiles(name: string, summary: string, kind: Kind): { manifest: ActionManifest; files: Record<string, { text: string; exec?: boolean }> } {
-  if (kind === 'toolset') return { manifest: { schema: 1, summary, shortcuts: [], toolset: true, contains: [] }, files: {} };
+export function scaffoldFiles(name: string, summary: string, kind: Kind): { manifest: ActionManifest; files: Record<string, { text: string; exec?: boolean }>; children: ScaffoldChild[] } {
+  if (kind === 'toolset') return { manifest: { schema: 1, summary, shortcuts: [], toolset: true, contains: [] }, files: {}, children: [] };
+  if (kind === 'toolset-sample') return { manifest: { schema: 1, summary, shortcuts: [], toolset: true, contains: [] }, files: {}, children: toolsetSample(name) };
+  if (kind === 'pipes-saga') return { manifest: { schema: 1, summary, shortcuts: [], package: { entry: 'index.mjs' }, contains: ['pipes'] }, files: { 'index.mjs': { text: PIPES_SAGA(name, summary) } }, children: [] };
+  if (kind === 'queries-saga') return { manifest: { schema: 1, summary, shortcuts: [], package: { entry: 'index.mjs' }, contains: ['queries'] }, files: { 'index.mjs': { text: QUERIES_SAGA(name, summary) } }, children: [] };
   if (kind === 'script') {
     return {
       manifest: { schema: 1, summary, shortcuts: [], run: './run.sh', contains: [] },
       files: { 'run.sh': { text: SCRIPT(name, summary), exec: true } },
+      children: [],
     };
   }
   const contains: Contained[] = kind === 'pipes' ? ['pipes'] : kind === 'queries' ? ['queries'] : ['pipes', 'queries'];
   const text = kind === 'pipes' ? PIPES(name, summary) : kind === 'queries' ? QUERIES(name, summary) : BOTH(name, summary);
-  return { manifest: { schema: 1, summary, shortcuts: [], package: { entry: 'index.mjs' }, contains }, files: { 'index.mjs': { text } } };
+  return { manifest: { schema: 1, summary, shortcuts: [], package: { entry: 'index.mjs' }, contains }, files: { 'index.mjs': { text } }, children: [] };
 }
 
 /** `pf action new`. Returns an exit code. `report` hears the action's folder (and whether it was written, false on a dry run). */
@@ -174,12 +282,12 @@ export async function newAction(ctx: Context, args: string[], report?: CreatedRe
   const wantRepo = takeFlag(rest, '--repo');
   const wantGlobal = takeFlag(rest, '--global');
   const kinds: Kind[] = [];
-  for (const [flag, k] of [['--script', 'script'], ['--pipes', 'pipes'], ['--queries', 'queries'], ['--bundle', 'bundle'], ['--toolset', 'toolset']] as const) if (takeFlag(rest, flag)) kinds.push(k);
+  for (const [flag, k] of [['--script', 'script'], ['--pipes', 'pipes'], ['--queries', 'queries'], ['--bundle', 'bundle'], ['--toolset', 'toolset'], ['--toolset-sample', 'toolset-sample'], ['--pipes-saga', 'pipes-saga'], ['--queries-saga', 'queries-saga']] as const) if (takeFlag(rest, flag)) kinds.push(k);
   let summary = takeOption(rest, '--summary');
   let name = rest[0] !== undefined && !rest[0].startsWith('-') ? rest.shift() : undefined;
   if (rest.length) return fail(`unexpected ${rest.join(' ')}\n${USAGE}`, 2);
   if (wantRepo && wantGlobal) return fail('give --repo or --global, not both', 2);
-  if (kinds.length > 1) return fail(`give one of --script, --pipes, --queries, --bundle, --toolset (got ${kinds.map((k) => `--${k}`).join(' ')})`, 2);
+  if (kinds.length > 1) return fail(`give one of --script, --pipes, --queries, --bundle, --toolset, --toolset-sample, --pipes-saga, --queries-saga (got ${kinds.map((k) => `--${k}`).join(' ')})`, 2);
   if (wantRepo && !ctx.repo) return fail('--repo needs a repo. Run it inside a project directory.', 2);
   const tty = interactive() && Boolean(process.stderr.isTTY);
 
@@ -229,6 +337,9 @@ export async function newAction(ctx: Context, args: string[], report?: CreatedRe
           { value: 'queries', label: 'Queries', hint: 'named SQL queries on one connection' },
           { value: 'bundle', label: 'Pipes and queries', hint: 'both in one action' },
           { value: 'toolset', label: 'A toolset', hint: 'a menu of other actions (pf <name> <tool>)' },
+          { value: 'toolset-sample', label: 'A toolset with sample tools', hint: 'a menu with a tool and a nested toolset to grow from' },
+          { value: 'pipes-saga', label: 'Pipes with a saga', hint: 'import, process and output as stages of one run' },
+          { value: 'queries-saga', label: 'Queries with a saga', hint: 'prepare, load and report as stages of one run' },
         ],
         { search: false },
       );
@@ -237,6 +348,8 @@ export async function newAction(ctx: Context, args: string[], report?: CreatedRe
   }
 
   if (kind === 'toolset' && parts.length > MAX_TOOLSET_DEPTH) return fail(`toolsets nest at most ${MAX_TOOLSET_DEPTH} deep`, 2);
+  // The starter holds a toolset and its tools: two levels under the action.
+  if (kind === 'toolset-sample' && parts.length + 1 > MAX_TOOLSET_DEPTH) return fail(`a toolset with a nested toolset needs ${MAX_TOOLSET_DEPTH - 1} free levels: toolsets nest at most ${MAX_TOOLSET_DEPTH} deep`, 2);
 
   // A tool goes where its toolset is; a new top-level action is asked for.
   let scope: ActionScope = wantRepo ? 'repo' : 'global';
@@ -266,7 +379,7 @@ export async function newAction(ctx: Context, args: string[], report?: CreatedRe
   const base = actionsDir(scope, ctx.repo?.root)!;
   const dir = path.join(base, ...parts);
   if (fs.existsSync(dir)) return fail(`${shortHome(dir)} already exists. Nothing was written.`);
-  const { manifest, files } = scaffoldFiles(leaf, summary, kind);
+  const { manifest, files, children } = scaffoldFiles(leaf, summary, kind);
   // Toolsets above the leaf that do not exist yet are made with it.
   const made: { dir: string; manifest: ActionManifest }[] = [];
   for (let i = 1; i <= parents.length; i++) {
@@ -277,6 +390,7 @@ export async function newAction(ctx: Context, args: string[], report?: CreatedRe
   process.stderr.write(`${h2(`${dryRun ? 'Would create' : 'Creating'} ${shown}`, c)}\n`);
   for (const m of made) process.stderr.write(`  ${c.dim(`${path.relative(base, m.dir)}/action.json (new toolset)`)}\n`);
   for (const f of ['action.json', ...Object.keys(files)]) process.stderr.write(`  ${c.dim(f)}\n`);
+  for (const ch of children) process.stderr.write(`  ${c.dim(`${ch.rel}/action.json${Object.keys(ch.files).length ? `, ${Object.keys(ch.files).join(', ')}` : ' (nested toolset)'}`)}\n`);
   if (dryRun) {
     process.stderr.write(c.dim('\ndry run: nothing was written\n'));
     report?.(dir, false);
@@ -294,6 +408,11 @@ export async function newAction(ctx: Context, args: string[], report?: CreatedRe
     for (const m of made) writeActionManifest(m.dir, m.manifest);
     writeActionManifest(dir, manifest);
     for (const [file, f] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), f.text, { mode: f.exec ? 0o755 : 0o644 });
+    for (const ch of children) {
+      const childDir = path.join(dir, ...ch.rel.split('/'));
+      writeActionManifest(childDir, ch.manifest);
+      for (const [file, f] of Object.entries(ch.files)) fs.writeFileSync(path.join(childDir, file), f.text, { mode: f.exec ? 0o755 : 0o644 });
+    }
   } catch (e) {
     return fail(`could not write ${shown}: ${(e as Error).message}`);
   }

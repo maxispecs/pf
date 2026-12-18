@@ -36,7 +36,7 @@ const run = (cwd: string, ...args: string[]) => capture(() => newCommand.run(bui
 test('pf new is a command and a menu entry', () => {
   assert.ok(allCommands().some((c) => c.name === 'new'));
   assert.ok(entriesFor(buildContext(mkRepo())).some((e) => e.name === 'new'));
-  assert.deepEqual(NEW_KINDS.map((k) => k.kind), ['query', 'pipe', 'anon', 'scratch', 'empty']);
+  assert.deepEqual(NEW_KINDS.map((k) => k.kind), ['query', 'pipe', 'anon', 'scratch', 'query-multi', 'pipe-multi', 'scratch-multi', 'empty']);
 });
 
 test('the kinds map to their templates, empty has none', () => {
@@ -44,6 +44,9 @@ test('the kinds map to their templates, empty has none', () => {
   assert.equal(templateOfKind('pipe'), 'pipe-package');
   assert.equal(templateOfKind('anon'), 'anonymization');
   assert.equal(templateOfKind('scratch'), 'scratch');
+  assert.equal(templateOfKind('query-multi'), 'query-multi');
+  assert.equal(templateOfKind('pipe-multi'), 'pipe-multi');
+  assert.equal(templateOfKind('scratch-multi'), 'scratch-multi');
   assert.equal(templateOfKind('empty'), null);
 });
 

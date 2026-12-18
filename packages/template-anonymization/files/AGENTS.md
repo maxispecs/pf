@@ -12,6 +12,16 @@
 | `tests/` | tests with local files; no database, no bucket |
 | `.pf/logs/` | one log per job and run (git-ignored) |
 
+## The base: three stages
+
+The sample set `full` is the shape most anonymization work has, as one **saga** with named stages:
+
+1. **import** (`import-users`, `import-orders`): pull each source table, as it is, into the `staging` folder (`.pf/staging`, git-ignored, **raw personal data: it never leaves this machine and is not committed**). A conversion spec (`specs/import.mxspec.json`, `keep: true`) so nothing changes on the way.
+2. **anonymize** (`users`, `orders`): the policy job per table, staging to the `target` database. Every column has a rule.
+3. **output** (`orders-archive`): the anonymized orders as a CSV file in the bucket (`specs/orders-export.mxspec.json`). Packing or notifying are more steps here: a `pf` job (`{ "pf": ["excel-pack", "build"] }`) in this stage or a fourth one.
+
+`refresh` runs only stage 2 (after an import), `archive` only stage 3. Add jobs to a stage, or a stage to `full`, rather than a parallel set; keep each stage runnable alone (`--from`, `--only`). **A dry run of `full` stops at stage 2** (stage 1 wrote nothing to stage from): use `--set full --only import --dry-run`, or `--set refresh --dry-run` once an import has run.
+
 ## Rules
 
 - **Fail closed.** A policy gives a rule to **every column** of every table. Never add `keep` to make an error go away; say it only for a column that is not personal data (a surrogate id, an amount). Names, emails, phones, addresses, birth dates, ids of people, IPs and free text get a rule (`name`, `email`, `phone`, `street`, `date.year`, `hash`, `scrub`, `null`).

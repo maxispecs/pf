@@ -20,6 +20,7 @@ import { repoCommand } from './repo.js';
  *   pf new pipe [<name>]      a pipe package repo (`pf template apply pipe-package`)
  *   pf new anon [<name>]      an anonymization project (`pf template apply anonymization`)
  *   pf new scratch [<name>]   a scratch repo with a small sample (`pf template apply scratch`)
+ *   pf new query|pipe|scratch --multi   the multi-level variants (`query-multi`, `pipe-multi`, `scratch-multi` templates)
  *   pf new empty [<name>]     an empty repo in the suite's repos folder
  *
  * All but the empty one hand every other argument to `pf template apply`; an empty repo is a folder, `git init`
@@ -32,11 +33,13 @@ const USAGE = `Usage:
   pf new pipe    [<name>] [<template flags>]   a pipe package repo (pf template apply pipe-package)
   pf new anon    [<name>] [<template flags>]   an anonymization project: connections, mxspec jobs, parallel runs (pf template apply anonymization)
   pf new scratch [<name>] [<template flags>]   a repo with a small sample to try things in (pf template apply scratch)
+  pf new query|pipe|scratch --multi [<name>]   the multi-level variant: a saga of stages (query, pipe) or toolsets (scratch);
+                                             also pf new query-multi, pipe-multi, scratch-multi (pf template apply query-multi, ...)
   pf new empty   [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]
                                              an empty repo, in the repos folder
                                              (pf suite config, ~/dev by default) or in --dir`;
 
-export type NewKind = 'query' | 'pipe' | 'anon' | 'scratch' | 'empty';
+export type NewKind = 'query' | 'pipe' | 'anon' | 'scratch' | 'query-multi' | 'pipe-multi' | 'scratch-multi' | 'empty';
 
 /** What `pf new` can make, as the menu shows it. */
 export const NEW_KINDS: { kind: NewKind; label: string; hint: string }[] = [
@@ -44,10 +47,13 @@ export const NEW_KINDS: { kind: NewKind; label: string; hint: string }[] = [
   { kind: 'pipe', label: 'Pipe package', hint: 'a repo of scripted IO, like db to csv (@pulpfixer/pipe-<name>)' },
   { kind: 'anon', label: 'Anonymization project', hint: 'connections to databases and S3 buckets, mxspec policies, jobs that run in parallel processes' },
   { kind: 'scratch', label: 'Scratch repo', hint: 'a repo to try things in, with a small sample CLI, tests and a pf command' },
+  { kind: 'query-multi', label: 'Query package, multi-level', hint: 'queries plus a saga of stages: prepare, load, report' },
+  { kind: 'pipe-multi', label: 'Pipe package, multi-level', hint: 'pipes plus a saga of stages: import, process, output' },
+  { kind: 'scratch-multi', label: 'Scratch repo, multi-level', hint: 'a scratch repo whose commands are toolsets with a nested toolset' },
   { kind: 'empty', label: 'Empty repo', hint: 'an empty folder with git and pf, nothing else' },
 ];
 
-const KIND_TEMPLATES: Partial<Record<NewKind, string>> = { query: 'query-package', pipe: 'pipe-package', anon: 'anonymization', scratch: 'scratch' };
+const KIND_TEMPLATES: Partial<Record<NewKind, string>> = { query: 'query-package', pipe: 'pipe-package', anon: 'anonymization', scratch: 'scratch', 'query-multi': 'query-multi', 'pipe-multi': 'pipe-multi', 'scratch-multi': 'scratch-multi' };
 
 /** The template a kind is made from, or null for an empty repo. */
 export const templateOfKind = (kind: NewKind): string | null => KIND_TEMPLATES[kind] ?? null;
@@ -145,7 +151,7 @@ export async function makeNew(cwd: string, kind: NewKind, args: string[], report
   const template = templateOfKind(kind);
   if (!template) return newEmpty(cwd, args, report);
   const named = (args[0] !== undefined && !args[0].startsWith('-')) || args.includes('--name');
-  if (kind === 'scratch' && !named && tty()) {
+  if ((kind === 'scratch' || kind === 'scratch-multi') && !named && tty()) {
     const name = await askName();
     if (name === null) return (process.stderr.write(err().dim('cancelled, nothing was written\n')), 130);
     return applyTemplate(cwd, [template, name, ...args], report);
@@ -164,7 +170,7 @@ export const newCommand: Command = {
   name: 'new',
   summary: 'Start a new query package, pipe package, anonymization project, scratch or empty repo',
   group: 'Tools',
-  usage: 'pf new [query|pipe|anon|scratch|empty] [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]',
+  usage: 'pf new [query|pipe|anon|scratch|query-multi|pipe-multi|scratch-multi|empty] [--multi] [<name>] [--dir <path>] [--dry-run] [--no-git] [--no-repo]',
   async run(ctx, args) {
     const [sub, ...rest] = args;
     if (!sub) {
@@ -173,7 +179,15 @@ export const newCommand: Command = {
       return 2;
     }
     if (sub === 'help' || sub === '--help' || sub === '-h') return (process.stdout.write(`${USAGE}\n`), 0);
-    const kind = NEW_KINDS.find((k) => k.kind === sub)?.kind;
+    let kind = NEW_KINDS.find((k) => k.kind === sub)?.kind;
+    if (kind && takeFlag(rest, '--multi')) {
+      const multi = NEW_KINDS.find((k) => k.kind === `${kind}-multi`)?.kind;
+      if (!multi) {
+        process.stderr.write(`${badgeLabel('error', err())} --multi goes with query, pipe or scratch\n`);
+        return 2;
+      }
+      kind = multi;
+    }
     if (!kind) {
       process.stderr.write(`${badgeLabel('error', err())} unknown kind "${sub}"\n${USAGE}\n`);
       return 2;

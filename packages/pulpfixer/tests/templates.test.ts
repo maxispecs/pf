@@ -77,7 +77,7 @@ test('pf template is a command, and template packages are not pinned by core', (
   assert.ok(isPreset({ name: '@pulpfixer/template-query-package' }));
   assert.equal(templatePackage('query-package'), '@pulpfixer/template-query-package');
   assert.equal(templateOfPackage('@pulpfixer/template-query-package'), 'query-package');
-  for (const t of ['pipe-package', 'io-adapter', 'scratch', 'plugin', 'skill']) {
+  for (const t of ['pipe-package', 'io-adapter', 'scratch', 'scratch-multi', 'pipe-multi', 'query-multi', 'plugin', 'skill']) {
     assert.ok(isPreset({ name: `@pulpfixer/template-${t}` }));
     assert.equal(templatePackage(t), `@pulpfixer/template-${t}`);
     assert.equal(templateOfPackage(`@pulpfixer/template-${t}`), t);
@@ -352,6 +352,45 @@ test('the pipe-package template renders a pipe package wired to this pf', () => 
   assert.deepEqual(resolveParams(r.t.params, { name: 'orders', input: 'xml' }), { error: '--input must be one of db, csv (got "xml")' });
 });
 
+test('the pipe-multi template renders a pipe package whose sample is a saga of three stages', () => {
+  const r = renderBundled('pipe-multi', { name: 'orders', input: 'db', output: 'csv' });
+  assert.deepEqual(r.values, { name: 'orders', summary: 'Pipes for orders', input: 'db', output: 'csv', connection: 'orders' });
+  assert.deepEqual(renderDir(r.t, r.values), { dir: 'pipe-orders' });
+  for (const p of ['package.json', '.gitignore', '.npmrc', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'src/index.ts', 'tests/pipes.test.ts', 'tsconfig.json']) assert.ok(p in r.byPath, p);
+  assert.equal(r.pkg.name, '@pulpfixer/pipe-orders');
+  for (const dep of ['kit', 'plugin-io', 'plugin-db', 'plugin-csv']) assert.equal(r.pkg.dependencies[`@pulpfixer/${dep}`], `^${r.versions[`@pulpfixer/${dep}`]}`, dep);
+  assert.match(r.byPath['src/index.ts']!, /sagas: \{\s+deliver:/);
+  for (const stage of ['import', 'process', 'output']) assert.match(r.byPath['src/index.ts']!, new RegExp(`id: '${stage}'`), stage);
+  assert.match(r.byPath['AGENTS.md']!, /Sagas: stages of steps/);
+  assert.equal(JSON.parse(r.byPath['pulpfixer.json']!).name, 'pipe-orders');
+});
+
+test('the query-multi template renders a query package whose sample is a saga of three stages', () => {
+  const r = renderBundled('query-multi', { name: 'revrec', driver: 'sqlite' });
+  assert.deepEqual(renderDir(r.t, r.values), { dir: 'query-revrec' });
+  for (const p of ['package.json', '.gitignore', '.npmrc', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'src/index.ts', 'tests/queries.test.ts', 'tsconfig.json']) assert.ok(p in r.byPath, p);
+  assert.equal(r.pkg.name, '@pulpfixer/query-revrec');
+  for (const dep of ['kit', 'plugin-db']) assert.equal(r.pkg.dependencies[`@pulpfixer/${dep}`], `^${r.versions[`@pulpfixer/${dep}`]}`, dep);
+  assert.match(r.byPath['src/index.ts']!, /driver: 'sqlite'/);
+  for (const stage of ['prepare', 'load', 'report']) assert.match(r.byPath['src/index.ts']!, new RegExp(`id: '${stage}'`), stage);
+  assert.match(r.byPath['AGENTS.md']!, /Sagas: stages of steps/);
+});
+
+test('the scratch-multi template renders a scratch repo whose commands are a toolset with a nested toolset', () => {
+  const r = renderBundled('scratch-multi', { name: 'try-2' });
+  assert.deepEqual(r.values, { name: 'try-2', summary: 'Scratch repo try-2' });
+  assert.deepEqual(renderDir(r.t, r.values), { dir: 'try-2' });
+  for (const p of ['package.json', '.gitignore', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'tsconfig.json', 'pnpm-workspace.yaml', 'src/index.ts', 'src/cli.ts', 'src/lib.ts', 'tests/sample.test.ts']) assert.ok(p in r.byPath, p);
+  assert.ok(!('.npmrc' in r.byPath), 'a scratch repo is never published');
+  assert.equal(r.pkg.private, true);
+  const pf = JSON.parse(r.byPath['pulpfixer.json']!);
+  assert.match(pf.commands.hello.run, /start hello$/, 'pf recognizes a scratch repo by hello');
+  assert.equal(pf.commands.data.run, undefined);
+  assert.deepEqual(Object.keys(pf.commands.data.commands), ['fetch', 'clean', 'pack']);
+  assert.deepEqual(Object.keys(pf.commands.data.commands.fetch.commands), ['list', 'read']);
+  assert.match(r.byPath['AGENTS.md']!, /Toolsets nest at most \*\*3 levels\*\*/);
+});
+
 test('the io-adapter template renders an adapter add-on that registers itself', () => {
   const r = renderBundled('io-adapter', { name: 'acme-api' });
   assert.deepEqual(r.values, { name: 'acme-api', summary: 'The acme-api IO adapter for pf pipes' });
@@ -438,7 +477,7 @@ test('the anonymization template renders a private project repo whose command pf
   const r = renderBundled('anonymization', { name: 'acme-data' });
   assert.deepEqual(r.values, { name: 'acme-data', summary: 'Anonymized copies of the acme-data data' });
   assert.deepEqual(renderDir(r.t, r.values), { dir: 'acme-data' });
-  for (const p of ['package.json', '.gitignore', '.npmrc', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'anon.project.json', 'specs/anonymize.mxspec.json', 'specs/orders-export.mxspec.json', 'src/index.ts', 'src/commands.ts', 'src/job.ts', 'src/plan.ts', 'src/project.ts', 'src/launch.ts', 'tests/project.test.ts', 'tests/plan.test.ts', 'tests/job.test.ts', 'tsconfig.json', 'tsconfig.build.json', 'pnpm-workspace.yaml']) assert.ok(p in r.byPath, p);
+  for (const p of ['package.json', '.gitignore', '.npmrc', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'anon.project.json', 'specs/anonymize.mxspec.json', 'specs/import.mxspec.json', 'specs/orders-export.mxspec.json', 'src/index.ts', 'src/commands.ts', 'src/job.ts', 'src/plan.ts', 'src/project.ts', 'src/launch.ts', 'tests/project.test.ts', 'tests/plan.test.ts', 'tests/job.test.ts', 'tsconfig.json', 'tsconfig.build.json', 'pnpm-workspace.yaml']) assert.ok(p in r.byPath, p);
   assert.equal(r.pkg.name, '@pulpfixer/pipe-acme-data', 'pf loads the checkout as a pipe package');
   assert.equal(r.pkg.private, true);
   for (const dep of ['kit', 'plugin-io', 'plugin-db', 'plugin-s3']) assert.equal(r.pkg.dependencies[`@pulpfixer/${dep}`], `^${r.versions[`@pulpfixer/${dep}`]}`, dep);
@@ -449,7 +488,8 @@ test('the anonymization template renders a private project repo whose command pf
   assert.match(r.byPath['.gitignore']!, /^data\/$/m);
   const project = JSON.parse(r.byPath['anon.project.json']!);
   assert.equal(project.kind, 'anonymization-project');
-  assert.deepEqual(Object.values(project.connections).map((c) => (c as { type: string }).type), ['db', 'db', 's3']);
+  assert.deepEqual(Object.values(project.connections).map((c) => (c as { type: string }).type), ['db', 'file', 'db', 's3']);
+  assert.deepEqual(project.sets.full.stages.map((st: { id: string }) => st.id), ['import', 'anonymize', 'output'], 'the base run is three stages');
   assert.equal(project.connections.source.connection, 'acme-data-source');
   assert.equal(JSON.parse(r.byPath['specs/anonymize.mxspec.json']!).key, 'acme-data');
   // nothing secret in the sample project

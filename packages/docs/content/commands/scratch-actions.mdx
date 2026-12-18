@@ -75,13 +75,15 @@ pf action new etl --toolset                # a folder that holds other actions
 pf action new etl/fetch --summary "Fetch the files"   # a tool inside it (the toolset is created when missing)
 ```
 
+`--toolset-sample` makes the toolset with working sample tools: `hello`, and a nested toolset `steps` with `first` and `second` (`pf etl hello`, `pf etl steps first`), so there is something to rename and grow. It needs two free levels under it. `--pipes-saga` and `--queries-saga` make a bundle (see above) whose sample is a [saga](/plugins/io#sagas) of three stages, `pf <name> deliver` (import, process, output) and `pf <name> refresh` (prepare, load, report), each stage one runnable pipe or query.
+
 A toolset's `action.json` is `{ "summary": "...", "toolset": true }` (no `run`, no `package`), and its subfolders are actions again: `etl/fetch/action.json` is a script, a bundle or a toolset. `pf etl` opens the submenu and `pf etl fetch [args]` runs the tool; a toolset may sit in another up to three levels. A folder in a toolset that has no `action.json` is reported as a problem and skipped (dot folders and `node_modules` are not tools), and symlinks are not followed. A bundle inside a toolset is still trusted folder by folder. A shortcut on a tool runs its whole path.
 
 ## `pf action`
 
 ```bash
 pf action                          # list: this repo's, then the global ones (--json for tools)
-pf action new <name> [--script|--pipes|--queries|--bundle|--toolset] [--repo|--global] [--summary <text>] [--dry-run]
+pf action new <name> [--script|--pipes|--queries|--bundle|--toolset|--toolset-sample|--pipes-saga|--queries-saga] [--repo|--global] [--summary <text>] [--dry-run]
 pf action new <set>/<name>         # a tool inside a toolset
 pf action run <name> [args]        # the same as pf <name> [args]
 pf action shortcut <name> bk b     # short names that run it (--remove takes them off)

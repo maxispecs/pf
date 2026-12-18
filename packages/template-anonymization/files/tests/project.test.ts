@@ -23,8 +23,8 @@ const refused = (change: (doc: any) => void, pattern: RegExp): void => {
 
 test('the sample project is valid', () => {
   const p = parseWith();
-  assert.deepEqual(Object.keys(p.connections), ['source', 'target', 'archive']);
-  assert.deepEqual(Object.keys(p.jobs), ['users', 'orders', 'orders-archive']);
+  assert.deepEqual(Object.keys(p.connections), ['source', 'staging', 'target', 'archive']);
+  assert.deepEqual(Object.keys(p.jobs), ['import-users', 'import-orders', 'users', 'orders', 'orders-archive']);
   assert.deepEqual(p.sets.refresh!.stages, [{ id: 'stage-1', jobs: ['users', 'orders'] }]);
   assert.deepEqual((p.jobs.users as DataJob).tables, ['users']);
 });
@@ -48,12 +48,12 @@ test('an end names a known connection', () => {
 });
 
 test('a job may not write where it reads', () => {
-  refused((d) => { d.jobs.users.to.connection = 'source'; }, /jobs\.users.*same place/);
+  refused((d) => { d.jobs.users.to = { connection: 'staging', key: '{table}.csv' }; }, /jobs\.users.*same place/);
   refused((d) => { d.jobs['orders-archive'].from = { connection: 'archive', key: 'orders.csv' }; }, /jobs\.orders-archive.*same place/);
 });
 
 test('two jobs of one stage may not write the same place', () => {
-  refused((d) => { d.jobs.orders.tables = ['users']; }, /sets\.refresh\.stages\[0\].*write the same place/);
+  refused((d) => { d.jobs.orders.tables = ['users']; }, /sets\.(refresh|full)\.stages\[\d\].*write the same place/);
 });
 
 test('paths stay inside the project and the bucket prefix', () => {
@@ -79,7 +79,8 @@ test('{table} only where the job names tables, and a job with several tables mus
     delete d.jobs.orders;
     d.sets.refresh.stages = [['users']];
     d.sets.archive.stages = [['orders-archive']];
-    d.sets.deliver.stages[0].jobs = ['users'];
+    d.sets.full.stages[1].jobs = ['users'];
+    d.sets.full.stages[0].jobs = ['import-users'];
   });
   assert.deepEqual((ok.jobs.users as DataJob).tables, ['users', 'orders']);
 });
@@ -92,7 +93,8 @@ test('a set names jobs that exist, once', () => {
 
 test('describeEnd shows where an end points, with no secret', () => {
   const p = parseWith();
-  assert.equal(describeEnd(p, (p.jobs.users as DataJob).from, 'users'), 'db source: users');
+  assert.equal(describeEnd(p, (p.jobs['import-users'] as DataJob).from, 'users'), 'db source: users');
+  assert.match(describeEnd(p, (p.jobs.users as DataJob).from, 'users'), /^file staging: .*users\.csv$/);
   assert.equal(describeEnd(p, (p.jobs['orders-archive'] as DataJob).to), 's3 archive: exports/orders.csv');
 });
 
@@ -100,26 +102,27 @@ test('invalid JSON is an error that names the file', () => {
   assert.throws(() => parseProject('{', '/project'), /anon\.project\.json: .*not valid JSON/);
 });
 
-test('a stage may be { id, label, jobs }; ids are unique and checked', () => {
+test('the sample run has three named stages: import, anonymize, output; ids are unique and checked', () => {
   const p = parseWith();
-  assert.deepEqual(p.sets.deliver!.stages, [
-    { id: 'anonymize', label: 'Anonymize the tables', jobs: ['users', 'orders'] },
-    { id: 'pack', label: 'Pack for delivery', jobs: ['orders-archive'] },
+  assert.deepEqual(p.sets.full!.stages, [
+    { id: 'import', label: 'Import the source tables', jobs: ['import-users', 'import-orders'] },
+    { id: 'anonymize', label: 'Anonymize into the target', jobs: ['users', 'orders'] },
+    { id: 'output', label: 'Output to the bucket', jobs: ['orders-archive'] },
   ]);
-  refused((d) => { d.sets.deliver.stages[1].id = 'anonymize'; }, /used twice/);
-  refused((d) => { d.sets.deliver.stages[0].id = 'Bad Id'; }, /stage id/);
-  refused((d) => { delete d.sets.deliver.stages[0].id; }, /id/);
-  refused((d) => { d.sets.deliver.stages[0].lable = 'x'; }, /label/);
-  refused((d) => { d.sets.deliver.stages[0].jobs = []; }, /non-empty list of job ids/);
-  refused((d) => { d.sets.deliver.stages = [{ id: 'a', jobs: ['users'] }, ['users']]; }, /twice/);
-  refused((d) => { d.sets.deliver.stages[0].label = ''; }, /label/);
+  refused((d) => { d.sets.full.stages[1].id = 'import'; }, /used twice/);
+  refused((d) => { d.sets.full.stages[0].id = 'Bad Id'; }, /stage id/);
+  refused((d) => { delete d.sets.full.stages[0].id; }, /id/);
+  refused((d) => { d.sets.full.stages[0].lable = 'x'; }, /label/);
+  refused((d) => { d.sets.full.stages[0].jobs = []; }, /non-empty list of job ids/);
+  refused((d) => { d.sets.full.stages = [{ id: 'a', jobs: ['users'] }, ['users']]; }, /twice/);
+  refused((d) => { d.sets.full.stages[0].label = ''; }, /label/);
 });
 
 test('a pf job runs a command: words, flags, no data keys, and it is not checked for write conflicts', () => {
   const p = parseWith((d) => {
     d.jobs.pack = { summary: 'Pack it', pf: ['excel-pack', 'build'], dry: true };
     d.jobs.zip = { pf: ['zip'], writes: false, yes: true };
-    d.sets.deliver.stages.push({ id: 'ship', jobs: ['pack', 'zip'] });
+    d.sets.full.stages.push({ id: 'ship', jobs: ['pack', 'zip'] });
   });
   const pack = p.jobs.pack!;
   assert.ok(isPfJob(pack));

@@ -318,6 +318,21 @@ importers:
         specifier: workspace:*
         version: link:../kit
 
+  packages/template-pipe-multi:
+    devDependencies:
+      '@pulpfixer/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@pulpfixer/plugin-csv':
+        specifier: workspace:*
+        version: link:../plugin-csv
+      '@pulpfixer/plugin-db':
+        specifier: workspace:*
+        version: link:../plugin-db
+      '@pulpfixer/plugin-io':
+        specifier: workspace:*
+        version: link:../plugin-io
+
   packages/template-pipe-package:
     devDependencies:
       '@pulpfixer/kit':
@@ -339,6 +354,15 @@ importers:
         specifier: workspace:*
         version: link:../kit
 
+  packages/template-query-multi:
+    devDependencies:
+      '@pulpfixer/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@pulpfixer/plugin-db':
+        specifier: workspace:*
+        version: link:../plugin-db
+
   packages/template-query-package:
     devDependencies:
       '@pulpfixer/kit':
@@ -349,6 +373,8 @@ importers:
         version: link:../plugin-db
 
   packages/template-scratch: {}
+
+  packages/template-scratch-multi: {}
 
   packages/template-skill: {}
 

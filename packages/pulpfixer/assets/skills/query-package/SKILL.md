@@ -13,6 +13,7 @@ Ask the user for the package name (lowercase, dashes), the pf db connection it u
 
 ```bash
 pf template apply query-package <name> --connection <connection> --driver <driver>
+pf template apply query-multi <name> ...   # the same plus a saga of three stages (prepare, load, report); use it when the work is a run in steps
 ```
 
 It creates `<repos folder>/query-<name>/` with the source, tests, `AGENTS.md` and pf's repo setup (link, pnpm commands, versioning). It prints the folder (`cd <path>` under "Next:"); continue inside that folder, not in the current one.

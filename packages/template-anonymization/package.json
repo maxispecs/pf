@@ -1,6 +1,6 @@
 {
   "name": "@pulpfixer/template-anonymization",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "pf template: a new anonymization project (@pulpfixer/pipe-<name>), created by pf template apply anonymization <name> (pf new anon <name>)",
   "license": "MIT",
   "type": "module",

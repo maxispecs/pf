@@ -34,23 +34,24 @@ test('the plan is a copy: changing it does not change the project', () => {
   assert.deepEqual(project.sets.refresh!.stages.map((s) => s.jobs), [['users', 'orders']]);
 });
 
-test('a stage with an id and a label keeps both', () => {
-  const plan = planRun(project, { set: 'deliver' });
+test('the full set is three named stages: import, anonymize, output', () => {
+  const plan = planRun(project, { set: 'full' });
   assert.deepEqual(plan.stages.map((s) => [s.id, s.label, s.jobs]), [
-    ['anonymize', 'Anonymize the tables', ['users', 'orders']],
-    ['pack', 'Pack for delivery', ['orders-archive']],
+    ['import', 'Import the source tables', ['import-users', 'import-orders']],
+    ['anonymize', 'Anonymize into the target', ['users', 'orders']],
+    ['output', 'Output to the bucket', ['orders-archive']],
   ]);
-  assert.equal(plan.jobs, 3);
+  assert.equal(plan.jobs, 5);
 });
 
 test('--from keeps the stage and the ones after it, --only just the stage, an unknown one is a usage error', () => {
-  const plan = planRun(project, { set: 'deliver' });
-  assert.deepEqual(selectStages(plan, { from: 'pack' }).stages.map((s) => s.id), ['pack']);
-  assert.deepEqual(selectStages(plan, { from: 'anonymize' }).stages.map((s) => s.id), ['anonymize', 'pack']);
+  const plan = planRun(project, { set: 'full' });
+  assert.deepEqual(selectStages(plan, { from: 'output' }).stages.map((s) => s.id), ['output']);
+  assert.deepEqual(selectStages(plan, { from: 'anonymize' }).stages.map((s) => s.id), ['anonymize', 'output']);
   const only = selectStages(plan, { only: 'anonymize' });
   assert.deepEqual(only.stages.map((s) => s.id), ['anonymize']);
   assert.equal(only.jobs, 2);
   assert.equal(selectStages(plan), plan);
-  assert.throws(() => selectStages(plan, { from: 'nope' }), (e) => e instanceof UsageError && /stages: anonymize, pack/.test(e.message));
-  assert.throws(() => selectStages(plan, { from: 'pack', only: 'pack' }), UsageError);
+  assert.throws(() => selectStages(plan, { from: 'nope' }), (e) => e instanceof UsageError && /stages: import, anonymize, output/.test(e.message));
+  assert.throws(() => selectStages(plan, { from: 'output', only: 'output' }), UsageError);
 });

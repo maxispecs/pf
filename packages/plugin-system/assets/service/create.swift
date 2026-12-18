@@ -1,7 +1,8 @@
 // The Create and Library screens of the Settings window.
 //
-// Create is the main screen: pick what to make (a scratch, a pipe or a query), where (locally, as a scratch action under
-// ~/.pf/actions, or in a new repo) and a name, and pf makes it (`pf sdk create`); the app then opens the new folder in Cursor.
+// Create is the main screen: pick what to make (a scratch, a pipe, a query or an anonymization project), where (locally, as a
+// scratch action under ~/.pf/actions, or in a new repo), a layout (simple, or multi-level: toolsets or a saga of stages) and a
+// name, and pf makes it (`pf sdk create`); the app then opens the new folder in Cursor.
 // Library lists what exists: the scratch actions made on this machine, the scratch, pipe and query repos, and the packages imported
 // from the registry (`pf sdk library --json`). Adding a folder runs `pf sdk library add`.
 //
@@ -21,10 +22,12 @@ struct CreateOption {
     let hint: String
 }
 
-/// One pair of `what` and `place` as `pf sdk list --json` describes it.
+/// One combination of `what`, `place` and `layout` as `pf sdk list --json` describes it.
 struct CreateChoice {
     let what: String
     let place: String
+    /// `simple` or `multi` (an older pf has no layouts: everything is `simple`).
+    let layout: String
     let label: String
     let summary: String
     /// Where it lands, with `<name>` in it.
@@ -72,6 +75,7 @@ struct LibraryRepo {
 final class CreateModel {
     var whats: [CreateOption] = []
     var places: [CreateOption] = []
+    var layouts: [CreateOption] = []
     var drivers: [String] = []
     var choices: [CreateChoice] = []
     /// Why pf's list of choices could not be used (an older pf has no `create` section).
@@ -79,6 +83,7 @@ final class CreateModel {
 
     var what = "scratch"
     var place = "local"
+    var layout = "simple"
     var driver = "sqlite"
     var openInCursor = true
 
@@ -100,7 +105,19 @@ final class CreateModel {
     /// Why the last Add to library failed.
     var addFailure: String?
 
-    var choice: CreateChoice? { choices.first { $0.what == what && $0.place == place } }
+    var choice: CreateChoice? { choices.first { $0.what == what && $0.place == place && $0.layout == layout } }
+
+    /// The layouts pf offers for the current what and place, in pf's order (one entry means no choice to show).
+    var layoutsHere: [CreateOption] {
+        let offered = Set(choices.filter { $0.what == what && $0.place == place }.map { $0.layout })
+        return layouts.filter { offered.contains($0.id) }
+    }
+
+    /// Keep the layout one that exists for the current what and place (after either changed).
+    func settleLayout() {
+        let here = layoutsHere
+        if !here.contains(where: { $0.id == layout }) { layout = here.first?.id ?? "simple" }
+    }
 
     private func object(_ result: PfResult?) -> [String: Any]? {
         guard let result = result, result.status == 0 else { return nil }
@@ -126,16 +143,19 @@ final class CreateModel {
         choicesFailure = nil
         whats = options(create["whats"])
         places = options(create["wheres"])
+        layouts = options(create["layouts"])
         drivers = (create["drivers"] as? [String]) ?? []
         choices = ((create["choices"] as? [[String: Any]]) ?? []).compactMap { row in
             guard let what = row["what"] as? String, let place = row["where"] as? String else { return nil }
             return CreateChoice(
-                what: what, place: place, label: row["label"] as? String ?? "", summary: row["summary"] as? String ?? "",
+                what: what, place: place, layout: row["layout"] as? String ?? "simple", label: row["label"] as? String ?? "", summary: row["summary"] as? String ?? "",
                 lands: row["lands"] as? String ?? "", options: (row["options"] as? [String]) ?? [])
         }
         if !whats.contains(where: { $0.id == what }), let first = whats.first { what = first.id }
         if !places.contains(where: { $0.id == place }), let first = places.first { place = first.id }
         if !drivers.contains(driver), let first = drivers.first { driver = first }
+        if layouts.isEmpty { layouts = [CreateOption(id: "simple", label: "Simple", hint: "")] }
+        settleLayout()
     }
 
     func loadedLibrary(_ result: PfResult?) {
@@ -230,21 +250,37 @@ extension SettingsWindowController {
         let whatControl = SegmentControl(create.whats.map { $0.label }, selected: whatIndex) { [weak self] index in
             guard let self = self, index < self.create.whats.count else { return }
             self.create.what = self.create.whats[index].id
+            self.create.settleLayout()
             self.create.failure = nil
             self.render(force: true)
         }
         let placeControl = SegmentControl(create.places.map { $0.label }, selected: placeIndex) { [weak self] index in
             guard let self = self, index < self.create.places.count else { return }
             self.create.place = self.create.places[index].id
+            self.create.settleLayout()
             self.create.failure = nil
             self.render(force: true)
         }
         whatControl.isEnabled = !create.creating
         placeControl.isEnabled = !create.creating
-        add(card("What to make", [
+        var whatRows: [NSView] = [
             row("Make a", create.whats.first { $0.id == create.what }?.hint, [whatControl]),
             row("Put it", create.places.first { $0.id == create.place }?.hint, [placeControl]),
-        ]))
+        ]
+        // The layout is a choice only when pf offers more than one for this what and place.
+        let layoutsHere = create.layoutsHere
+        if layoutsHere.count > 1 {
+            let layoutIndex = layoutsHere.firstIndex { $0.id == create.layout } ?? 0
+            let layoutControl = SegmentControl(layoutsHere.map { $0.label }, selected: layoutIndex) { [weak self] index in
+                guard let self = self, index < layoutsHere.count else { return }
+                self.create.layout = layoutsHere[index].id
+                self.create.failure = nil
+                self.render(force: true)
+            }
+            layoutControl.isEnabled = !create.creating
+            whatRows.append(row("Layout", layoutsHere.first { $0.id == create.layout }?.hint, [layoutControl]))
+        }
+        add(card("What to make", whatRows))
 
         guard let choice = create.choice else {
             add(card("Details", [row("Nothing to make here", "pf has no \(create.what) for \"\(create.place)\".", [])]))
@@ -328,6 +364,7 @@ extension SettingsWindowController {
         if name.hasPrefix("-") || summary.hasPrefix("-") { return refuse("A name or summary cannot start with a dash.") }
 
         var argv = config.pf + ["sdk", "create", name, "--what", choice.what, "--where", choice.place]
+        if choice.layout != "simple" { argv += ["--layout", choice.layout] }
         if !summary.isEmpty { argv += ["--summary", summary] }
         if choice.options.contains("driver") { argv += ["--driver", create.driver] }
         argv.append("--json")

@@ -4,22 +4,35 @@
   "description": "{{summary}}",
   "connections": {
     "source": { "type": "db", "connection": "{{name}}-source" },
+    "staging": { "type": "file", "dir": ".pf/staging" },
     "target": { "type": "db", "connection": "{{name}}-target" },
     "archive": { "type": "s3", "bucket": "{{name}}-anon-exports", "prefix": "exports/" }
   },
   "jobs": {
+    "import-users": {
+      "summary": "Pull the users table from the source into the staging folder, as it is",
+      "spec": "specs/import.mxspec.json",
+      "from": { "connection": "source", "table": "users" },
+      "to": { "connection": "staging", "key": "users.csv", "mode": "overwrite" }
+    },
+    "import-orders": {
+      "summary": "Pull the orders table from the source into the staging folder, as it is",
+      "spec": "specs/import.mxspec.json",
+      "from": { "connection": "source", "table": "orders" },
+      "to": { "connection": "staging", "key": "orders.csv", "mode": "overwrite" }
+    },
     "users": {
-      "summary": "Anonymized copy of the users table",
+      "summary": "Anonymize the staged users into the target table",
       "spec": "specs/anonymize.mxspec.json",
       "tables": ["users"],
-      "from": { "connection": "source" },
+      "from": { "connection": "staging", "key": "{table}.csv" },
       "to": { "connection": "target" }
     },
     "orders": {
-      "summary": "Anonymized copy of the orders table",
+      "summary": "Anonymize the staged orders into the target table",
       "spec": "specs/anonymize.mxspec.json",
       "tables": ["orders"],
-      "from": { "connection": "source" },
+      "from": { "connection": "staging", "key": "{table}.csv" },
       "to": { "connection": "target" }
     },
     "orders-archive": {
@@ -30,20 +43,21 @@
     }
   },
   "sets": {
+    "full": {
+      "summary": "The whole run: import the tables, anonymize them, output the orders to the bucket (three stages)",
+      "stages": [
+        { "id": "import", "label": "Import the source tables", "jobs": ["import-users", "import-orders"] },
+        { "id": "anonymize", "label": "Anonymize into the target", "jobs": ["users", "orders"] },
+        { "id": "output", "label": "Output to the bucket", "jobs": ["orders-archive"] }
+      ]
+    },
     "refresh": {
-      "summary": "Copy the tables, anonymized (the two jobs run in parallel)",
+      "summary": "Anonymize the tables already staged by an earlier import (the two jobs run in parallel)",
       "stages": [["users", "orders"]]
     },
     "archive": {
       "summary": "Export the anonymized orders to the bucket",
       "stages": [["orders-archive"]]
-    },
-    "deliver": {
-      "summary": "Copy the tables anonymized, then export the orders: one run with named stages",
-      "stages": [
-        { "id": "anonymize", "label": "Anonymize the tables", "jobs": ["users", "orders"] },
-        { "id": "pack", "label": "Pack for delivery", "jobs": ["orders-archive"] }
-      ]
     }
   }
 }

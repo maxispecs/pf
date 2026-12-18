@@ -7,11 +7,16 @@ An **anonymization project** for pf: connections to databases and S3 buckets, mx
 ```
 pf {{name}} check                  validate the project and every spec (reads no data and no key)
 pf {{name}} connections            what each connection points at
-pf {{name}} plan --set refresh     the stages a run goes through (--from <stage> / --only <stage> pick some)
-pf {{name}} run --set refresh --dry-run   show what would run, write nothing
-pf {{name}} run --set refresh      run it (asks first; --yes without a terminal)
+pf {{name}} plan --set full        the stages a run goes through: import, anonymize, output (--from <stage> / --only <stage> pick some)
+pf {{name}} run --set full         run all three stages (asks once; --yes without a terminal)
+pf {{name}} run --set full --only import --dry-run   show what a stage would do, write nothing
+pf {{name}} run --set refresh      only the anonymize stage, from files an import staged
 pf {{name}} run --job users        one job
 ```
+
+## The three stages
+
+The sample set `full` is one run with three named stages: **import** (each source table, as it is, into `.pf/staging`, which is git-ignored and holds raw data that stays on this machine), **anonymize** (the policy job per table, staging to the target database) and **output** (the anonymized orders as a CSV file in the bucket). `refresh` and `archive` run the last two stages alone. A dry run of `full` stops at the anonymize stage because the import wrote nothing to read: dry-run one stage at a time.
 
 ## Set up
 

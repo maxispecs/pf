@@ -22,7 +22,7 @@ In a terminal, pf asks for each value you did not pass, with its default filled 
 
 ## pf new
 
-`pf new` is the shortcut for the things you start most often. In a terminal it shows a menu (query package, pipe package, anonymization project, scratch repo, empty repo); it prints the matching command so you can skip the menu next time. [`pf sdk`](/commands/sdk) is the wider menu: it adds IO adapters, plugins, skills and scratch actions.
+`pf new` is the shortcut for the things you start most often. In a terminal it shows a menu (query package, pipe package, anonymization project, scratch repo, their multi-level variants, empty repo); it prints the matching command so you can skip the menu next time. [`pf sdk`](/commands/sdk) is the wider menu: it adds IO adapters, plugins, skills and scratch actions.
 
 ```bash
 pf new                      # the menu
@@ -31,10 +31,12 @@ pf new pipe orders --input db --output csv
 pf new anon acme-data        # = pf template apply anonymization acme-data
 pf new scratch try-1        # = pf template apply scratch try-1: ~/dev/try-1 with the sample
 pf new scratch              # asks for a name, `scratch-<date>` by default
+pf new pipe orders --multi  # = pf new pipe-multi orders: a saga of three stages (see below)
+pf new scratch-multi deep   # toolsets with a nested toolset
 pf new empty try-2          # an empty repo ~/dev/try-2 (the repos folder, or --dir)
 ```
 
-`query`, `pipe`, `anon` and `scratch` hand every other argument to `pf template apply`, so they take the same flags. `empty` creates the folder (it must not exist, or must be empty), runs `git init` unless it is already inside a git repo, runs `pf repo --no-deploy`, and prints `cd <the folder>`. It takes `--dir <path>`, `--dry-run`, `--no-git` and `--no-repo`. A scratch or empty repo name is lowercase letters, digits and dashes. Without a terminal `pf new` prints its usage (exit 2), and `pf new scratch` / `pf new empty` need a name.
+`--multi` after `query`, `pipe` or `scratch` picks the multi-level variant (`query-multi`, `pipe-multi`, `scratch-multi`, also kinds of their own); `anon` is multi-level already. `query`, `pipe`, `anon`, the multi-level kinds and `scratch` hand every other argument to `pf template apply`, so they take the same flags. `empty` creates the folder (it must not exist, or must be empty), runs `git init` unless it is already inside a git repo, runs `pf repo --no-deploy`, and prints `cd <the folder>`. It takes `--dir <path>`, `--dry-run`, `--no-git` and `--no-repo`. A scratch or empty repo name is lowercase letters, digits and dashes. Without a terminal `pf new` prints its usage (exit 2), and `pf new scratch` / `pf new empty` need a name.
 
 ## What apply does
 
@@ -106,7 +108,22 @@ It has `src/index.ts` (`definePipes` with the `copy` pipe to replace), `tests/pi
 
 `pf template apply anonymization <name>` (`pf new anon <name>`) creates an [anonymization project](/plugins/anonymization-project) repo (`<name>/`, a private package `@pulpfixer/pipe-<name>`, never published). Params: `name` (letters, digits and dashes, starting with a letter) and `summary`.
 
-It has `anon.project.json` (sample connections `<name>-source`, `<name>-target` and an S3 bucket, three jobs and two sets), `specs/` (a sample policy keyed `<name>` and a conversion), `src/` (the project reader, the planner, the job builder, the process runner and `pf <name>`), `tests/` (no database and no bucket: local files and fake processes), `AGENTS.md` with the rules for the agent (never `keep` a personal column, never write or print a key, no secrets or data in git, never write to the source), the cellars `.npmrc`, and `.gitignore` for `.pf/` and `data/`. The agent side is the bundled `mxspec` skill.
+It has `anon.project.json` (sample connections `<name>-source`, a staging folder, `<name>-target` and an S3 bucket, five jobs and three sets: `full` with the stages import, anonymize and output, `refresh` and `archive`), `specs/` (a sample policy keyed `<name>` and a conversion), `src/` (the project reader, the planner, the job builder, the process runner and `pf <name>`), `tests/` (no database and no bucket: local files and fake processes), `AGENTS.md` with the rules for the agent (never `keep` a personal column, never write or print a key, no secrets or data in git, never write to the source), the cellars `.npmrc`, and `.gitignore` for `.pf/` and `data/`. The agent side is the bundled `mxspec` skill.
+
+## The multi-level templates
+
+A template has no conditionals, so a bigger starting point is a template of its own. Each is the simple one plus the structure for work that has **stages** or **levels**; the simple ones stay as they are.
+
+| Template | `pf new` | What is different |
+|----------|----------|-------------------|
+| `scratch-multi` | `pf new scratch-multi <name>` | the sample commands are [toolsets](/commands/scratch-actions#a-toolset): `pf data` opens a menu with `fetch` (a toolset of its own: `list`, `read`), `clean` and `pack`, all working on a text file, with tests |
+| `pipe-multi` | `pf new pipe-multi <name>` | three pipes (`import`, `process`, `output`) and a [saga](/plugins/io#sagas) `deliver` that runs them as three stages: `pf <name> deliver --source <t> --target <t>`; the stages hand rows to each other through staging files under `--work`, so each pipe also runs alone and a failed run resumes with `--from <stage>`; it takes the same `input`, `output` and `connection` as `pipe-package` |
+| `query-multi` | `pf new query-multi <name>` | queries `ping`, `ensure-log`, `record` (writes) and `report`, and a saga `refresh` with the stages `prepare`, `load` and `report`; it takes `connection` and `driver` like `query-package` |
+| `anonymization` | `pf new anon <name>` | multi-level from the start: the `full` set has three stages, **import** (copy the source tables into a staging folder), **anonymize** (policy jobs into the target) and **output** (a CSV to the bucket); `refresh` and `archive` run one stage alone |
+
+The package names are the same as the simple templates' (`@pulpfixer/pipe-<name>`, `@pulpfixer/query-<name>`), so pf treats the repo like any pipe or query checkout. Each has working sample code, tests that run without a database or a bucket, and an `AGENTS.md` for the agent (keep each step runnable alone; the saga is only the order). A dry run of a saga whose stages pass files stops at the stage that needs a file an earlier stage would have written, and says so.
+
+The [`pf sdk`](/commands/sdk) menu and the desktop app's Create screen offer the same choice as a **layout**: simple or multi-level.
 
 ## The io-adapter template
 

@@ -13,6 +13,7 @@ Ask the user for the package name (lowercase, dashes), the pf db connection it u
 
 ```bash
 pf template apply pipe-package <name> --input <db|csv> --output <csv|db> --connection <connection>
+pf template apply pipe-multi <name> ...   # the same plus a saga of three stages (import, process, output) to start from; use it when the job is a delivery in steps
 ```
 
 It creates `<repos folder>/pipe-<name>/` with the source, tests, `AGENTS.md` and pf's repo setup (link, pnpm commands, versioning). It prints the folder (`cd <path>` under "Next:"); continue inside that folder, not in the current one.

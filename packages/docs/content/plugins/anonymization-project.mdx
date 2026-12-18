@@ -8,8 +8,9 @@ cd ~/dev/acme-data && pnpm install
 pf io key create acme-data     # the secret key of the policy, kept in ~/.pf/io/keys
 pf db add acme-data-source     # and acme-data-target: pf keeps the passwords
 pf acme-data check             # validates the project and its specs; reads no data and no key
-pf acme-data run --set refresh --dry-run
-pf acme-data run --set refresh
+pf acme-data run --set full --only import --dry-run   # a dry run one stage at a time: a later stage has no staged files to read yet
+pf acme-data run --set full             # import, anonymize, output
+pf acme-data run --set full --from anonymize   # resume after a failure
 ```
 
 The project is a private [pipe package](/plugins/writing-a-pipe-package) (`@pulpfixer/pipe-<name>`, never published), so pf loads it when you run `pf` inside it, with the db drivers and IO adapters you already have, and `pf <name>` is its command. The agent works on it with the bundled `mxspec` skill and the repo's `AGENTS.md`.
@@ -22,20 +23,30 @@ The project is a private [pipe package](/plugins/writing-a-pipe-package) (`@pulp
   "version": 1,
   "connections": {
     "source":  { "type": "db", "connection": "acme-data-source" },
+    "staging": { "type": "file", "dir": ".pf/staging" },
     "target":  { "type": "db", "connection": "acme-data-target" },
     "archive": { "type": "s3", "bucket": "acme-data-anon-exports", "prefix": "exports/" }
   },
   "jobs": {
-    "users":  { "spec": "specs/anonymize.mxspec.json", "tables": ["users"],  "from": { "connection": "source" }, "to": { "connection": "target" } },
-    "orders": { "spec": "specs/anonymize.mxspec.json", "tables": ["orders"], "from": { "connection": "source" }, "to": { "connection": "target" } },
+    "import-users":  { "spec": "specs/import.mxspec.json", "from": { "connection": "source", "table": "users" },  "to": { "connection": "staging", "key": "users.csv", "mode": "overwrite" } },
+    "import-orders": { "spec": "specs/import.mxspec.json", "from": { "connection": "source", "table": "orders" }, "to": { "connection": "staging", "key": "orders.csv", "mode": "overwrite" } },
+    "users":  { "spec": "specs/anonymize.mxspec.json", "tables": ["users"],  "from": { "connection": "staging", "key": "{table}.csv" }, "to": { "connection": "target" } },
+    "orders": { "spec": "specs/anonymize.mxspec.json", "tables": ["orders"], "from": { "connection": "staging", "key": "{table}.csv" }, "to": { "connection": "target" } },
     "orders-archive": { "spec": "specs/orders-export.mxspec.json", "from": { "connection": "target", "table": "orders" }, "to": { "connection": "archive", "key": "orders.csv" } }
   },
   "sets": {
+    "full": { "stages": [
+      { "id": "import", "label": "Import the source tables", "jobs": ["import-users", "import-orders"] },
+      { "id": "anonymize", "label": "Anonymize into the target", "jobs": ["users", "orders"] },
+      { "id": "output", "label": "Output to the bucket", "jobs": ["orders-archive"] }
+    ] },
     "refresh": { "stages": [["users", "orders"]] },
     "archive": { "stages": [["orders-archive"]] }
   }
 }
 ```
+
+The template starts as a **three-stage run**: `full` imports the source tables into a staging folder as they are (`specs/import.mxspec.json` is a plain conversion), anonymizes the staged files into the target, and outputs the orders to the bucket. `refresh` and `archive` run the second and the third stage alone, for when the import is already done. Staging holds raw data, so `.pf/` is git-ignored and the files stay on this machine.
 
 It follows the [mxspec principles](/mxspec): data not code, strict keys with a guess for a typo, errors that start with the JSON path and never hold a data value, a `kind` and `version` header, and no secrets.
 
