@@ -173,8 +173,6 @@
 	function nameFilter(list, empty) {
 		const stick = h('div', 'ver-filter-stick');
 		const bar = h('div', 'ver-filter-bar');
-		const icon = h('span', 'codicon codicon-search');
-		icon.setAttribute('aria-hidden', 'true');
 		const input = h('input', 'ver-filter');
 		input.type = 'search';
 		input.placeholder = 'Filter by name';
@@ -216,7 +214,7 @@
 			clearQuery();
 			input.focus();
 		});
-		bar.append(icon, input, clear);
+		bar.append(input, clear);
 		stick.append(bar);
 		return { bar: stick, input, apply };
 	}

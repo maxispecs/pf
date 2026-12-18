@@ -24,40 +24,49 @@ body:has(.versions:not(.versions-card)) {
 .versions-card .versions-list { max-height: 260px; overflow-y: auto; }
 
 /* The Versions view's name filter. It sticks to the top of the pane so it stays put while the rows scroll,
-   and the negative margin covers the body's padding so rows cannot show through beside it. The field itself
-   keeps the input colors; the sticky wrapper is the sidebar color. */
+   and the negative margin covers the body's padding so rows cannot show through beside it. The sticky
+   wrapper is the sidebar color. The box itself matches the Source Control commit field (`.scm-editor`):
+   the same border, 4px radius, 13px type on a 20px line with 2px of vertical padding, and an inset focus
+   ring. 12px of side padding is the same inset as that field (`.scm-input` and the list's right padding). */
 .versions:not(.versions-card) .ver-filter-stick {
 	position: sticky;
 	top: 0;
 	z-index: 2;
 	margin: -4px -8px 6px;
-	padding: 4px 8px 6px;
+	padding: 4px 12px 6px;
 	background: var(--vscode-sideBar-background, var(--vscode-editor-background));
 }
 .ver-filter-bar {
 	display: flex;
 	align-items: center;
-	gap: 4px;
-	padding: 0 6px;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 26px;
+	padding: 2px 3px 2px 6px;
 	border: 1px solid var(--vscode-input-border, transparent);
-	border-radius: 2px;
-	background: var(--vscode-input-background);
-	color: var(--vscode-input-placeholderForeground);
+	border-radius: 4px;
+	background-color: var(--vscode-input-background);
+	color: var(--vscode-input-foreground);
 }
-.ver-filter-bar:focus-within { border-color: var(--vscode-focusBorder); }
+.ver-filter-bar:focus-within {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
 .ver-filter-bar .codicon { flex: none; font-size: 14px; }
 .ver-filter {
 	flex: 1;
 	min-width: 0;
 	margin: 0;
-	padding: 2px 0;
+	padding: 0;
 	border: none;
 	outline: none;
 	-webkit-appearance: none;
 	appearance: none;
 	background: transparent;
 	color: var(--vscode-input-foreground);
-	font: inherit;
+	font-family: var(--vscode-font-family);
+	font-size: 13px;
+	line-height: 20px;
 }
 .ver-filter::placeholder { color: var(--vscode-input-placeholderForeground); }
 /* type="search" draws its own clear button in Chromium; the bar has its own. */
