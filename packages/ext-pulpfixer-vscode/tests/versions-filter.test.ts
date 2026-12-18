@@ -241,6 +241,60 @@ test('a refresh keeps the query, and the same list is reused while the versions 
 	});
 });
 
+/** [ids, classes and attributes, elements]. Pseudo-classes count as classes; pseudo-elements do not. */
+function specificity(selector: string): [number, number, number] {
+	const s = selector.replace(/::[A-Za-z-]+(?:\([^)]*\))?/g, '');
+	const ids = s.match(/#[A-Za-z0-9_-]+/g)?.length ?? 0;
+	const classes = s.match(/\.[A-Za-z0-9_-]+|\[[^\]]+\]|:(?!:)[A-Za-z-]+(?:\([^)]*\))?/g)?.length ?? 0;
+	const stripped = s.replace(/#[A-Za-z0-9_-]+|\.[A-Za-z0-9_-]+|\[[^\]]+\]|:(?!:)[A-Za-z-]+(?:\([^)]*\))?/g, ' ');
+	const elements = stripped.match(/[A-Za-z*][\w-]*/g)?.length ?? 0;
+	return [ids, classes, elements];
+}
+
+function versionsCss(): string {
+	for (const file of ['packages/ext-pulpfixer-vscode/media/versions.css', 'media/versions.css']) {
+		const full = path.resolve(file);
+		if (existsSync(full)) return readFileSync(full, 'utf8');
+	}
+	throw new Error('versions.css was not found');
+}
+
+test('versions.css hides [hidden] rows and groups even though they set display:flex', () => {
+	const css = versionsCss().replace(/\/\*[\s\S]*?\*\//g, '');
+	const blocks = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(match => ({
+		selector: match[1].trim(),
+		body: match[2],
+	}));
+	const displayOf = (body: string) => body.match(/display\s*:\s*([^;]+)/)?.[1].trim();
+	// The user-agent [hidden] rule loses to these author rules; the override has to beat them itself.
+	for (const target of ['.ver-row', '.ver-group']) {
+		const flex = blocks.filter(block => block.selector.split(',').some(part => part.trim() === target) && displayOf(block.body)?.replace(/\s*!important\s*$/, '') === 'flex');
+		assert.ok(flex.length > 0, `${target} sets display:flex`);
+		assert.ok(flex.every(block => !/!important/.test(displayOf(block.body) ?? '')), `${target} display is not !important`);
+	}
+	const hidden = blocks.filter(block => /\[hidden\]/.test(block.selector) && /^none\s*!important$/.test(displayOf(block.body) ?? ''));
+	assert.ok(hidden.length > 0, 'a [hidden] rule sets display: none !important');
+	for (const target of ['.ver-row', '.ver-group']) {
+		const beats = hidden.some(block =>
+			block.selector.split(',').some(part => {
+				const sel = part.trim();
+				const [a, b, c] = specificity(sel);
+				const [d, e, f] = specificity(target);
+				return /\[hidden\]/.test(sel) && (a > d || (a === d && b > e) || (a === d && b === e && c > f));
+			}),
+		);
+		assert.ok(beats, `[hidden] display:none is more specific than ${target}`);
+	}
+	// Nothing else may set display with !important, or it could put a hidden row back on screen.
+	for (const block of blocks) {
+		const declared = displayOf(block.body);
+		if (declared && /!important/.test(declared)) {
+			assert.match(declared, /^none\s*!important$/);
+			assert.match(block.selector, /\[hidden\]/);
+		}
+	}
+});
+
 test('the card list has no filter box', () => {
 	const { render } = load();
 	const section = render(sample(), () => undefined, true);

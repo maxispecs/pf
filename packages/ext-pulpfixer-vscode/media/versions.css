@@ -60,6 +60,8 @@ body:has(.versions:not(.versions-card)) {
 	font: inherit;
 }
 .ver-filter::placeholder { color: var(--vscode-input-placeholderForeground); }
+/* type="search" draws its own clear button in Chromium; the bar has its own. */
+.ver-filter::-webkit-search-cancel-button { display: none; }
 .ver-filter-clear {
 	flex: none;
 	width: 16px;
@@ -76,7 +78,10 @@ body:has(.versions:not(.versions-card)) {
 }
 .ver-filter-clear .codicon { font-size: 12px; }
 .ver-filter-clear:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-input-foreground); }
-.ver-filter-clear[hidden] { display: none; }
+/* Rows and groups set display:flex, which beats the browser's own [hidden] rule, so a filtered-out
+   row or an empty group header would stay on screen. This wins over those display declarations
+   (and over the clear button's display). */
+.versions [hidden] { display: none !important; }
 .versions-empty { margin: 2px 2px 6px; font-size: 0.9em; color: var(--vscode-descriptionForeground); }
 
 .ver-row {

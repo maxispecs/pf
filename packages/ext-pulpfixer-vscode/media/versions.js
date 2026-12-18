@@ -9,7 +9,18 @@
 	function show(state) {
 		vscode.setState(state);
 		const section = window.bgToneVersions.render(state && state.versions, post, false);
+		// Unchanged state reuses the element already on the page. Replacing it would drop the scroll position.
+		if (section && section.parentNode === root && root.firstChild === section && !section.nextSibling) {
+			return;
+		}
+		const y = window.scrollY || 0;
 		root.replaceChildren(...(section ? [section] : []));
+		if (typeof window.scrollTo === 'function') {
+			window.scrollTo(0, y);
+			// render() puts the filter focus back in a microtask, and focusing that field scrolls its layout
+			// position (the top of the page) into view even while the bar is sticky. Restore after that.
+			queueMicrotask(() => window.scrollTo(0, y));
+		}
 	}
 
 	window.addEventListener('message', event => {
