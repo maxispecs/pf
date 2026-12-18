@@ -1,11 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { SHORT_NAME } from '@pulpfixer/kit/config';
+import { MAX_TOOLSET_DEPTH, SHORT_NAME } from '@pulpfixer/kit/config';
 import type { Context } from '@pulpfixer/kit/context';
 import {
   actionLabel,
   actionsDir,
   findScratchAction,
+  findScratchPath,
+  listScratchActions,
+  parseActionRef,
   scanScratchActions,
   writeActionManifest,
   type ActionManifest,
@@ -30,7 +33,7 @@ import type { CreatedReport } from './template.js';
  * `pf action`: scratch actions, small custom actions of your own.
  *
  *   pf action [list] [--json]
- *   pf action new <name> [--script | --pipes | --queries | --bundle] [--repo | --global] [--summary <text>] [--dry-run]
+ *   pf action new <name | set/name> [--script | --pipes | --queries | --bundle | --toolset] [--repo | --global] [--summary <text>] [--dry-run]
  *   pf action run <name> [args]            (the same as pf <name> [args])
  *   pf action shortcut <name> <short...> [--remove]
  *   pf action rm <name> [--yes] [--dry-run]
@@ -43,11 +46,12 @@ import type { CreatedReport } from './template.js';
 
 const USAGE = `Usage:
   pf action [list] [--json]                     your scratch actions (this repo's, then the global ones)
-  pf action new <name> [--script|--pipes|--queries|--bundle] [--repo|--global] [--summary <text>] [--dry-run]
-                                                a new action: a script (default), pipes, queries or both
-  pf action run <name> [args]                   same as pf <name> [args]
+  pf action new <name> [--script|--pipes|--queries|--bundle|--toolset] [--repo|--global] [--summary <text>] [--dry-run]
+                                                a new action: a script (default), pipes, queries, both, or a toolset (a folder of actions)
+  pf action new <set>/<name> ...                a tool inside a toolset (made when missing); toolsets nest ${MAX_TOOLSET_DEPTH} deep
+  pf action run <name> [args]                   same as pf <name> [args]; <set>/<name> or pf <set> <name> for a tool
   pf action shortcut <name> <short...> [--remove]   short names that run it
-  pf action rm <name> [--yes] [--dry-run]       delete an action folder`;
+  pf action rm <name> [--yes] [--dry-run]       delete an action folder (<set>/<name> for a tool)`;
 
 const fail = (msg: string, code = 1): number => {
   process.stderr.write(`${badgeLabel('error', err())} ${msg}\n`);
@@ -64,10 +68,11 @@ export async function actionNameProblem(ctx: Context, name: string): Promise<str
   if (!SHORT_NAME.test(name)) return `"${name}" is not a usable name (lowercase letters, digits and dashes, starting with a letter)`;
   if (await builtinTaken(name)) return `"${name}" is a built-in command or shortcut`;
   if (ctx.config.commands[name]) return `"${name}" is a command of this repo (pulpfixer.json)`;
+  if (Object.hasOwn(ctx.config.toolsets ?? {}, name)) return `"${name}" is a toolset of this repo (pulpfixer.json)`;
   return null;
 }
 
-type Kind = 'script' | 'pipes' | 'queries' | 'bundle';
+type Kind = 'script' | 'pipes' | 'queries' | 'bundle' | 'toolset';
 
 const SCRIPT = (name: string, summary: string): string => `#!/usr/bin/env bash
 # pf ${name}: ${summary}
@@ -149,6 +154,7 @@ export default ({ io, db }) => {
 
 /** The files of a new action: its manifest and the starter code. Pure. */
 export function scaffoldFiles(name: string, summary: string, kind: Kind): { manifest: ActionManifest; files: Record<string, { text: string; exec?: boolean }> } {
+  if (kind === 'toolset') return { manifest: { schema: 1, summary, shortcuts: [], toolset: true, contains: [] }, files: {} };
   if (kind === 'script') {
     return {
       manifest: { schema: 1, summary, shortcuts: [], run: './run.sh', contains: [] },
@@ -168,25 +174,48 @@ export async function newAction(ctx: Context, args: string[], report?: CreatedRe
   const wantRepo = takeFlag(rest, '--repo');
   const wantGlobal = takeFlag(rest, '--global');
   const kinds: Kind[] = [];
-  for (const [flag, k] of [['--script', 'script'], ['--pipes', 'pipes'], ['--queries', 'queries'], ['--bundle', 'bundle']] as const) if (takeFlag(rest, flag)) kinds.push(k);
+  for (const [flag, k] of [['--script', 'script'], ['--pipes', 'pipes'], ['--queries', 'queries'], ['--bundle', 'bundle'], ['--toolset', 'toolset']] as const) if (takeFlag(rest, flag)) kinds.push(k);
   let summary = takeOption(rest, '--summary');
   let name = rest[0] !== undefined && !rest[0].startsWith('-') ? rest.shift() : undefined;
   if (rest.length) return fail(`unexpected ${rest.join(' ')}\n${USAGE}`, 2);
   if (wantRepo && wantGlobal) return fail('give --repo or --global, not both', 2);
-  if (kinds.length > 1) return fail(`give one of --script, --pipes, --queries, --bundle (got ${kinds.map((k) => `--${k}`).join(' ')})`, 2);
+  if (kinds.length > 1) return fail(`give one of --script, --pipes, --queries, --bundle, --toolset (got ${kinds.map((k) => `--${k}`).join(' ')})`, 2);
   if (wantRepo && !ctx.repo) return fail('--repo needs a repo. Run it inside a project directory.', 2);
   const tty = interactive() && Boolean(process.stderr.isTTY);
 
   if (name === undefined) {
     if (!tty) return fail(`name the action: pf action new <name>\n${USAGE}`, 2);
-    const asked = await ask('Action name', { validate: (v) => (!v ? 'a name is required' : SHORT_NAME.test(v) ? null : 'lowercase letters, digits and dashes, starting with a letter') });
+    const asked = await ask('Action name (set/name for a tool in a toolset)', { validate: (v) => (!v ? 'a name is required' : parseActionRef(v) ? null : 'lowercase letters, digits and dashes, starting with a letter; / separates a toolset from its tool') });
     if (asked === null) return (process.stderr.write(c.dim('cancelled, nothing was written\n')), 130);
     name = asked;
   }
-  const bad = await actionNameProblem(ctx, name);
-  if (bad) return fail(bad, 2);
-  const taken = findScratchAction(name, ctx.repo?.root);
-  if (taken) return fail(`${name} already exists (${actionLabel(taken)}, ${shortHome(taken.dir)})`);
+  const parts = parseActionRef(name);
+  if (!parts) return fail(`"${name}" is not a usable name (lowercase letters, digits and dashes, starting with a letter; / separates a toolset from its tool, at most ${MAX_TOOLSET_DEPTH + 1} names)`, 2);
+  const leaf = parts[parts.length - 1]!;
+  const parents = parts.slice(0, -1);
+  if (parents.length > MAX_TOOLSET_DEPTH) return fail(`toolsets nest at most ${MAX_TOOLSET_DEPTH} deep`, 2);
+
+  // The names up to the leaf must be toolsets already or be made now; the first one is a top-level action.
+  const top = parts[0]!;
+  let existing: ScratchAction | undefined;
+  for (let i = 0; i < parts.length; i++) {
+    const found = findScratchPath(parts.slice(0, i + 1), ctx.repo?.root);
+    if (!found) break;
+    existing = found;
+    if (i < parts.length - 1 && found.kind !== 'toolset') return fail(`${parts.slice(0, i + 1).join('/')} is not a toolset (${actionLabel(found)}), so it cannot hold ${leaf}`);
+  }
+  if (existing && existing.path.length === parts.length) return fail(`${parts.join('/')} already exists (${actionLabel(existing)}, ${shortHome(existing.dir)})`);
+  const topExisting = findScratchPath([top], ctx.repo?.root);
+  if (!topExisting) {
+    const bad = await actionNameProblem(ctx, top);
+    if (bad) return fail(bad, 2);
+    const taken = findScratchAction(top, ctx.repo?.root);
+    if (taken) return fail(`${top} already exists (${actionLabel(taken)}, ${shortHome(taken.dir)})`);
+  }
+  if (parts.length === 1) {
+    const taken = findScratchAction(top, ctx.repo?.root);
+    if (taken) return fail(`${top} already exists (${actionLabel(taken)}, ${shortHome(taken.dir)})`);
+  }
 
   let kind: Kind | null = kinds[0] ?? null;
   if (!kind) {
@@ -199,6 +228,7 @@ export async function newAction(ctx: Context, args: string[], report?: CreatedRe
           { value: 'pipes', label: 'Pipes', hint: 'scripted IO, like a database to CSV' },
           { value: 'queries', label: 'Queries', hint: 'named SQL queries on one connection' },
           { value: 'bundle', label: 'Pipes and queries', hint: 'both in one action' },
+          { value: 'toolset', label: 'A toolset', hint: 'a menu of other actions (pf <name> <tool>)' },
         ],
         { search: false },
       );
@@ -206,8 +236,14 @@ export async function newAction(ctx: Context, args: string[], report?: CreatedRe
     }
   }
 
+  if (kind === 'toolset' && parts.length > MAX_TOOLSET_DEPTH) return fail(`toolsets nest at most ${MAX_TOOLSET_DEPTH} deep`, 2);
+
+  // A tool goes where its toolset is; a new top-level action is asked for.
   let scope: ActionScope = wantRepo ? 'repo' : 'global';
-  if (!wantRepo && !wantGlobal && ctx.repo && tty) {
+  if (topExisting) {
+    if ((wantRepo && topExisting.scope !== 'repo') || (wantGlobal && topExisting.scope !== 'global')) return fail(`${top} is a ${topExisting.scope} toolset: a tool goes where its toolset is`, 2);
+    scope = topExisting.scope;
+  } else if (!wantRepo && !wantGlobal && ctx.repo && tty) {
     const chosen = await pick<ActionScope>(
       'Where does it live?',
       [
@@ -221,18 +257,25 @@ export async function newAction(ctx: Context, args: string[], report?: CreatedRe
   }
 
   if (summary === undefined && tty) {
-    const asked = await ask('Summary (one line)', { initial: `Scratch action ${name}` });
+    const asked = await ask('Summary (one line)', { initial: `Scratch action ${leaf}` });
     if (asked === null) return (process.stderr.write(c.dim('cancelled, nothing was written\n')), 130);
     summary = asked;
   }
-  summary = (summary ?? '').trim() || `Scratch action ${name}`;
+  summary = (summary ?? '').trim() || `Scratch action ${leaf}`;
 
   const base = actionsDir(scope, ctx.repo?.root)!;
-  const dir = path.join(base, name);
+  const dir = path.join(base, ...parts);
   if (fs.existsSync(dir)) return fail(`${shortHome(dir)} already exists. Nothing was written.`);
-  const { manifest, files } = scaffoldFiles(name, summary, kind);
+  const { manifest, files } = scaffoldFiles(leaf, summary, kind);
+  // Toolsets above the leaf that do not exist yet are made with it.
+  const made: { dir: string; manifest: ActionManifest }[] = [];
+  for (let i = 1; i <= parents.length; i++) {
+    if (findScratchPath(parts.slice(0, i), ctx.repo?.root)) continue;
+    made.push({ dir: path.join(base, ...parts.slice(0, i)), manifest: scaffoldFiles(parts[i - 1]!, `${parts[i - 1]} tools`, 'toolset').manifest });
+  }
   const shown = scope === 'global' ? shortHome(dir) : path.relative(ctx.cwd, dir) || dir;
   process.stderr.write(`${h2(`${dryRun ? 'Would create' : 'Creating'} ${shown}`, c)}\n`);
+  for (const m of made) process.stderr.write(`  ${c.dim(`${path.relative(base, m.dir)}/action.json (new toolset)`)}\n`);
   for (const f of ['action.json', ...Object.keys(files)]) process.stderr.write(`  ${c.dim(f)}\n`);
   if (dryRun) {
     process.stderr.write(c.dim('\ndry run: nothing was written\n'));
@@ -248,14 +291,18 @@ export async function newAction(ctx: Context, args: string[], report?: CreatedRe
       const guard = path.join(ctx.repo!.root, '.pf', '.gitignore');
       if (!fs.existsSync(guard)) fs.writeFileSync(guard, '*\n');
     }
+    for (const m of made) writeActionManifest(m.dir, m.manifest);
     writeActionManifest(dir, manifest);
     for (const [file, f] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), f.text, { mode: f.exec ? 0o755 : 0o644 });
   } catch (e) {
     return fail(`could not write ${shown}: ${(e as Error).message}`);
   }
   report?.(dir, true);
-  const entry = Object.keys(files)[0]!;
-  process.stderr.write(`\n${c.dim('Next:')}\n  ${termLine(`pf ${name}`, c)}  ${c.dim(`run it; edit ${path.join(shown, entry)}`)}\n  ${termLine(`pf action shortcut ${name} <short>`, c)}  ${c.dim('give it a short name')}\n`);
+  const entry = Object.keys(files)[0];
+  const words = parts.join(' ');
+  process.stderr.write(
+    `\n${c.dim('Next:')}\n  ${termLine(`pf ${words}`, c)}  ${c.dim(entry ? `run it; edit ${path.join(shown, entry)}` : 'open its menu; add tools with ' + termLine(`pf action new ${parts.join('/')}/<name>`, c))}\n  ${termLine(`pf action shortcut ${parts.join('/')} <short>`, c)}  ${c.dim('give it a short name')}\n`,
+  );
   return 0;
 }
 
@@ -263,19 +310,21 @@ function describe(a: ScratchAction): string {
   return `${a.scope === 'repo' ? 'repo' : 'global'} · ${a.kind}`;
 }
 
+const toJson = (a: ScratchAction): unknown => ({
+  name: a.name,
+  path: a.path,
+  scope: a.scope,
+  kind: a.kind,
+  summary: a.manifest.summary,
+  shortcuts: a.manifest.shortcuts,
+  dir: a.dir,
+  ...(a.kind === 'toolset' ? { children: a.children.map(toJson) } : {}),
+});
+
 function list(ctx: Context, json: boolean): number {
   const { actions, problems } = scanScratchActions(ctx.repo?.root);
   if (json) {
-    process.stdout.write(
-      JSON.stringify(
-        {
-          actions: actions.map((a) => ({ name: a.name, scope: a.scope, kind: a.kind, summary: a.manifest.summary, shortcuts: a.manifest.shortcuts, dir: a.dir })),
-          problems,
-        },
-        null,
-        2,
-      ) + '\n',
-    );
+    process.stdout.write(JSON.stringify({ actions: actions.map(toJson), problems }, null, 2) + '\n');
     return 0;
   }
   const c = out();
@@ -283,16 +332,34 @@ function list(ctx: Context, json: boolean): number {
   if (!actions.length) {
     w(`No scratch actions yet. ${termLine('pf action new <name>', c)} makes one${ctx.repo ? '' : ' (they live in ~/.pf/actions)'}.`);
   } else {
-    const nameW = Math.max(...actions.map((a) => a.name.length));
-    const descW = Math.max(...actions.map((a) => describe(a).length));
+    // A tree: a toolset's tools are indented under it, each with its own `pf <set> <tool>` command.
+    const rows: { words: string; label: string; summary: string; short: string; depth: number }[] = [];
+    const walk = (items: readonly ScratchAction[], depth: number): void => {
+      for (const a of items) {
+        rows.push({
+          words: `pf ${a.path.join(' ')}`,
+          label: describe(a) + (a.kind === 'toolset' ? ` (${a.children.length})` : ''),
+          summary: a.manifest.summary,
+          short: a.manifest.shortcuts.length ? c.dim(`  (${a.manifest.shortcuts.map((s) => `pf ${s}`).join(', ')})`) : '',
+          depth,
+        });
+        walk(a.children, depth + 1);
+      }
+    };
+    walk(actions, 0);
+    const nameW = Math.max(...rows.map((r) => r.words.length + r.depth * 2));
+    const descW = Math.max(...rows.map((r) => r.label.length));
     w(h2('Scratch actions', c));
-    for (const a of actions) {
-      const short = a.manifest.shortcuts.length ? c.dim(`  (${a.manifest.shortcuts.map((s) => `pf ${s}`).join(', ')})`) : '';
-      w(`  ${termLine(`pf ${a.name}`.padEnd(nameW + 3), c)}  ${c.dim(describe(a).padEnd(descW))}  ${a.manifest.summary}${short}`);
-    }
+    for (const r of rows) w(`  ${' '.repeat(r.depth * 2)}${termLine(r.words.padEnd(nameW + 3 - r.depth * 2), c)}  ${c.dim(r.label.padEnd(descW))}  ${r.summary}${r.short}`);
   }
   for (const p of problems) w(`${c.yellow('!')} ${c.dim(`${shortHome(p.dir)}: ${p.error}`)}`);
   return 0;
+}
+
+/** An action named on a command line: `etl`, or `etl/fetch` for a tool of a toolset. */
+function byRef(ctx: Context, ref: string): ScratchAction | undefined {
+  const parts = parseActionRef(ref);
+  return parts ? findScratchPath(parts, ctx.repo?.root) : undefined;
 }
 
 async function shortcutSub(ctx: Context, args: string[]): Promise<number> {
@@ -301,8 +368,8 @@ async function shortcutSub(ctx: Context, args: string[]): Promise<number> {
   const dryRun = takeFlag(rest, '--dry-run', '-n');
   const [name, ...shorts] = rest;
   if (!name || !shorts.length) return fail(`name the action and its short names: pf action shortcut <name> <short...>\n${USAGE}`, 2);
-  const a = findScratchAction(name, ctx.repo?.root);
-  if (!a || a.name !== name) return fail(`no scratch action "${name}". ${termLine('pf action', err())} lists them.`);
+  const a = byRef(ctx, name);
+  if (!a) return fail(`no scratch action "${name}". ${termLine('pf action', err())} lists them.`);
   let next = [...a.manifest.shortcuts];
   if (remove) {
     const missing = shorts.filter((s) => !next.includes(s));
@@ -327,12 +394,12 @@ async function removeSub(ctx: Context, args: string[]): Promise<number> {
   const yes = takeFlag(rest, '--yes', '-y');
   const [name, ...extra] = rest;
   if (!name || extra.length) return fail(`name one action: pf action rm <name>\n${USAGE}`, 2);
-  const a = findScratchAction(name, ctx.repo?.root);
-  if (!a || a.name !== name) return fail(`no scratch action "${name}". ${termLine('pf action', err())} lists them.`);
-  // Only ever delete a folder that sits directly under an actions folder.
+  const a = byRef(ctx, name);
+  if (!a) return fail(`no scratch action "${name}". ${termLine('pf action', err())} lists them.`);
+  // Only ever delete a folder that sits at its own path under an actions folder (a tool is under its toolset).
   const base = actionsDir(a.scope, ctx.repo?.root);
   const real = base && fs.existsSync(base) ? fs.realpathSync(base) : null;
-  if (!real || path.dirname(a.dir) !== real) return fail(`${shortHome(a.dir)} is not directly under an actions folder: not deleting it`);
+  if (!real || a.dir !== path.join(real, ...a.path)) return fail(`${shortHome(a.dir)} is not at ${a.path.join('/')} under an actions folder: not deleting it`);
   if (dryRun) {
     process.stderr.write(`would delete ${shortHome(a.dir)} (${actionLabel(a)})\n`);
     return 0;
@@ -367,7 +434,7 @@ export const actionCommand: Command = {
         return removeSub(ctx, rest);
       case 'run': {
         const [name, ...more] = rest;
-        const a = name ? findScratchAction(name, ctx.repo?.root) : undefined;
+        const a = name ? (byRef(ctx, name) ?? findScratchAction(name, ctx.repo?.root)) : undefined;
         if (!name || !a) return fail(`${name ? `no scratch action "${name}"` : 'name the action'}: pf action run <name> [args]. ${termLine('pf action', err())} lists them.`, 2);
         return runScratchAction(ctx, a, more);
       }

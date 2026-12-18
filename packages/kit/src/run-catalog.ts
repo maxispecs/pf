@@ -30,6 +30,32 @@ export interface CatalogItem {
   outputs?: string[] | null;
 }
 
+/** One step of a saga, as the catalog shows it. `writes` is null when it depends on the parameters. */
+export interface CatalogSagaStep {
+  id: string;
+  label: string;
+  kind: 'pipe' | 'query' | 'pf' | 'shell';
+  writes: boolean | null;
+}
+
+export interface CatalogSagaStage {
+  id: string;
+  label: string;
+  /** Steps that run at once. */
+  limit: number;
+  steps: CatalogSagaStep[];
+}
+
+/** A saga: stages in order, each with steps. Run with `pf <pkg> <name> [--from <stage>] [--only <stage>]`. */
+export interface CatalogSaga {
+  name: string;
+  summary: string;
+  usage: string;
+  params: CatalogParam[];
+  writes: boolean | null;
+  stages: CatalogSagaStage[];
+}
+
 export interface Catalog {
   schema: number;
   /** The command: `pf <name> ...`. */
@@ -39,6 +65,8 @@ export interface Catalog {
   /** The items sit under `pipes` or `queries`, by kind. */
   pipes?: CatalogItem[];
   queries?: CatalogItem[];
+  /** The sagas of the package (additive: an older reader ignores it). */
+  sagas?: CatalogSaga[];
 }
 
 export function catalogParams(defs: Record<string, ParamDef> | undefined): CatalogParam[] {
@@ -53,12 +81,48 @@ export function catalogParams(defs: Record<string, ParamDef> | undefined): Catal
   }));
 }
 
-export function catalogDocument(kind: Catalog['kind'], name: string, summary: string, items: CatalogItem[]): Catalog {
-  return { schema: CATALOG_SCHEMA, name, summary, kind, [kind]: items };
+export function catalogDocument(kind: Catalog['kind'], name: string, summary: string, items: CatalogItem[], sagas: CatalogSaga[] = []): Catalog {
+  return { schema: CATALOG_SCHEMA, name, summary, kind, [kind]: items, ...(sagas.length ? { sagas } : {}) };
+}
+
+const KINDS = ['pipe', 'query', 'pf', 'shell'];
+
+/** The sagas of a catalog document, checked lightly (it comes from a subprocess of this machine); a malformed one is dropped. */
+function readSagas(list: unknown, pkg: string): CatalogSaga[] {
+  if (!Array.isArray(list)) return [];
+  const out: CatalogSaga[] = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const g = raw as Record<string, unknown>;
+    if (typeof g.name !== 'string' || !Array.isArray(g.stages)) continue;
+    const stages: CatalogSagaStage[] = [];
+    for (const st of g.stages) {
+      if (!st || typeof st !== 'object') continue;
+      const x = st as Record<string, unknown>;
+      if (typeof x.id !== 'string' || !Array.isArray(x.steps)) continue;
+      const steps: CatalogSagaStep[] = [];
+      for (const sp of x.steps) {
+        if (!sp || typeof sp !== 'object') continue;
+        const y = sp as Record<string, unknown>;
+        if (typeof y.id !== 'string' || typeof y.kind !== 'string' || !KINDS.includes(y.kind)) continue;
+        steps.push({ id: y.id, label: typeof y.label === 'string' ? y.label : y.id, kind: y.kind as CatalogSagaStep['kind'], writes: typeof y.writes === 'boolean' ? y.writes : null });
+      }
+      stages.push({ id: x.id, label: typeof x.label === 'string' ? x.label : x.id, limit: typeof x.limit === 'number' && x.limit >= 1 ? x.limit : 1, steps });
+    }
+    out.push({
+      name: g.name,
+      summary: typeof g.summary === 'string' ? g.summary : '',
+      usage: typeof g.usage === 'string' ? g.usage : `pf ${pkg} ${g.name}`,
+      params: Array.isArray(g.params) ? (g.params as CatalogParam[]).filter((p) => p && typeof p.name === 'string' && typeof p.flag === 'string') : [],
+      writes: typeof g.writes === 'boolean' ? g.writes : null,
+      stages,
+    });
+  }
+  return out;
 }
 
 /** The items of a catalog read from JSON, or null when it is not one. Light checks: it comes from a subprocess of this machine. */
-export function readCatalog(text: string): { name: string; summary: string; kind: Catalog['kind']; items: CatalogItem[] } | null {
+export function readCatalog(text: string): { name: string; summary: string; kind: Catalog['kind']; items: CatalogItem[]; sagas: CatalogSaga[] } | null {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -83,5 +147,5 @@ export function readCatalog(text: string): { name: string; summary: string; kind
       writes: typeof i.writes === 'boolean' ? i.writes : null,
     });
   }
-  return { name: d.name, summary: typeof d.summary === 'string' ? d.summary : '', kind: d.kind, items };
+  return { name: d.name, summary: typeof d.summary === 'string' ? d.summary : '', kind: d.kind, items, sagas: readSagas(d.sagas, d.name) };
 }

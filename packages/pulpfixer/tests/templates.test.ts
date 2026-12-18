@@ -383,6 +383,8 @@ test('the scratch template renders a private sample repo with a pf command', () 
   assert.equal(pf.name, 'try-1');
   assert.match(pf.commands.hello.run, /start hello$/);
   assert.equal(pf.commands.list.run, 'pnpm ask');
+  assert.deepEqual(Object.keys(pf.commands.sample.commands), ['hello', 'count'], 'a sample toolset');
+  assert.equal(pf.commands.sample.run, undefined);
   assert.equal(pf.commands.list.icon, 'list-tree');
   assert.equal(pf.commands.list.featured, true);
   assert.deepEqual(pf.actions, { dev: { featured: true }, test: { featured: true }, repo: { featured: true } });
@@ -436,7 +438,7 @@ test('the anonymization template renders a private project repo whose command pf
   const r = renderBundled('anonymization', { name: 'acme-data' });
   assert.deepEqual(r.values, { name: 'acme-data', summary: 'Anonymized copies of the acme-data data' });
   assert.deepEqual(renderDir(r.t, r.values), { dir: 'acme-data' });
-  for (const p of ['package.json', '.gitignore', '.npmrc', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'anon.project.json', 'specs/anonymize.mxspec.json', 'specs/orders-export.mxspec.json', 'src/index.ts', 'src/commands.ts', 'src/job.ts', 'src/plan.ts', 'src/project.ts', 'src/runner.ts', 'tests/project.test.ts', 'tests/plan.test.ts', 'tests/runner.test.ts', 'tests/job.test.ts', 'tsconfig.json', 'tsconfig.build.json', 'pnpm-workspace.yaml']) assert.ok(p in r.byPath, p);
+  for (const p of ['package.json', '.gitignore', '.npmrc', 'pulpfixer.json', 'AGENTS.md', 'README.md', 'anon.project.json', 'specs/anonymize.mxspec.json', 'specs/orders-export.mxspec.json', 'src/index.ts', 'src/commands.ts', 'src/job.ts', 'src/plan.ts', 'src/project.ts', 'src/launch.ts', 'tests/project.test.ts', 'tests/plan.test.ts', 'tests/job.test.ts', 'tsconfig.json', 'tsconfig.build.json', 'pnpm-workspace.yaml']) assert.ok(p in r.byPath, p);
   assert.equal(r.pkg.name, '@pulpfixer/pipe-acme-data', 'pf loads the checkout as a pipe package');
   assert.equal(r.pkg.private, true);
   for (const dep of ['kit', 'plugin-io', 'plugin-db', 'plugin-s3']) assert.equal(r.pkg.dependencies[`@pulpfixer/${dep}`], `^${r.versions[`@pulpfixer/${dep}`]}`, dep);

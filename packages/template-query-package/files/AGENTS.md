@@ -46,6 +46,10 @@ Rules:
 7. **Post-processing** is plain TypeScript in `run`: return an array of row objects (or what `db.query` gives).
 8. **No third-party runtime dependencies.** `@pulpfixer/plugin-db` and `@pulpfixer/kit` are the only ones.
 
+### Sagas
+
+Several queries (and other commands) in order are a **saga**: `sagas: { close: { summary, params?, stages: [{ id, label?, steps: [{ query: 'name', params? }, { pf: ['words'] }, { run: 'shell line' }] }] } }` next to `queries`. `pf {{name}} close [--from <stage>] [--only <stage>] [--db <connection>] [--dry-run] [--yes]` runs the stages in order under the progress screen and asks once for every step that writes (a `writes: true` query, a `pf` or `run` step unless `writes: false`). A query step's rows are counted, not printed. Query and saga names share one name space.
+
 ## Running pf in this repo
 
 The global pf, run here, treats this checkout as `@pulpfixer/query-{{name}}`. The menu and `pf actions --all` list one action per query (`{{name}}:<query>`, icon `play`). A query with `writes: true` also gets `{{name}}:<query>:dry-run` (icon `beaker`). None is a button until `pf actions feature {{name}}:<query>`. The first run asks before loading this build; `pf repo` remembers the yes. Update `@pulpfixer/plugin-db` when the command works but the actions do not appear.

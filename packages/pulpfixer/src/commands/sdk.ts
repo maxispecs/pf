@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadRepoConfig } from '@pulpfixer/kit/config';
+import { listTools, loadRepoConfig } from '@pulpfixer/kit/config';
 import { buildContext, type Context } from '@pulpfixer/kit/context';
 import { detectPackageRepo } from '@pulpfixer/kit/detect/package-repo';
 import { listRepoRecords, readRepoRecord } from '@pulpfixer/kit/repo-link';
-import { actionsDir, scanScratchActions } from '@pulpfixer/kit/scratch-actions';
+import { actionsDir, scanScratchActions, type ScratchAction } from '@pulpfixer/kit/scratch-actions';
 import { reposDir, shortHome } from '@pulpfixer/kit/suite-settings';
 import type { Command } from '@pulpfixer/kit/types';
 import { err, out } from '@pulpfixer/kit/ui/palette';
@@ -251,6 +251,10 @@ export interface LibraryScratch {
   dir: string;
   /** The file to open first (absolute), when it exists. */
   entry: string | null;
+  /** Names from the top, `['etl', 'fetch']` (additive). */
+  path: string[];
+  /** The tools of a toolset, same shape (additive; empty for anything else). */
+  children: LibraryScratch[];
 }
 
 export interface LibraryImported {
@@ -300,13 +304,21 @@ export interface LibraryMade {
 
 /** One custom command of a repo's `pulpfixer.json`. */
 export interface LibraryCommand {
+  /** The words after `pf`: `hello`, or `data fetch` for a tool of a toolset. */
   name: string;
   summary: string;
+  /** The same as an argument list (additive): `['data', 'fetch']`. */
+  argv: string[];
+  /** The toolset a tool belongs to, as its words (`data`, `data deep`). Absent for a plain command (additive). */
+  toolset?: string;
 }
 
 /** The custom commands of `dir`'s `pulpfixer.json`. A missing or unreadable file is none. */
 function repoCommands(dir: string): LibraryCommand[] {
-  return Object.entries(loadRepoConfig(dir).commands).map(([name, def]) => ({ name, summary: def.description ?? def.run }));
+  const config = loadRepoConfig(dir);
+  const plain = Object.entries(config.commands).map(([name, def]): LibraryCommand => ({ name, summary: def.description ?? def.run, argv: [name] }));
+  const tools = listTools(config).map((t): LibraryCommand => ({ name: t.path.join(' '), summary: t.cmd.description ?? t.cmd.run, argv: t.path, toolset: t.toolset.join(' ') }));
+  return [...plain, ...tools];
 }
 
 const MAX_REPOS = 200;
@@ -417,21 +429,27 @@ export function libraryRemembered(): LibraryRemembered[] {
   return found;
 }
 
+function libraryScratch(a: ScratchAction): LibraryScratch {
+  return {
+    name: a.name,
+    scope: a.scope,
+    kind: a.kind,
+    summary: a.manifest.summary,
+    shortcuts: a.manifest.shortcuts,
+    dir: a.dir,
+    entry: firstFile(a.dir, [a.manifest.package?.entry ?? '', a.manifest.run?.replace(/^\.\//, '') ?? ''].filter((f) => f && !f.includes(' '))),
+    path: a.path,
+    children: a.children.map(libraryScratch),
+  };
+}
+
 /** The scratch actions of this machine (and of the repo pf runs in), the scratch / pipe / query repos, and the registry packages pf imported (`pf plugin install`). */
 export function libraryDocument(ctx: Context): { schema: number; scratches: LibraryScratch[]; problems: { dir: string; error: string }[]; imported: LibraryImported[]; repos: LibraryRepo[]; remembered: LibraryRemembered[]; made: LibraryMade[] } {
   const { actions, problems } = scanScratchActions(ctx.repo?.root);
   const failed = new Map(loadFailures().map((f) => [f.package, f.error]));
   return {
     schema: 1,
-    scratches: actions.map((a) => ({
-      name: a.name,
-      scope: a.scope,
-      kind: a.kind,
-      summary: a.manifest.summary,
-      shortcuts: a.manifest.shortcuts,
-      dir: a.dir,
-      entry: firstFile(a.dir, [a.manifest.package?.entry ?? '', a.manifest.run?.replace(/^\.\//, '') ?? ''].filter((f) => f && !f.includes(' '))),
-    })),
+    scratches: actions.map(libraryScratch),
     problems,
     imported: installedPlugins().map((p) => ({ name: p.name, package: p.package, version: p.version, kind: importedKind(p.package), dir: p.dir, loaded: !failed.has(p.package), error: failed.get(p.package) ?? null })),
     // additive (schema stays 1): the `pf io` browser lists these

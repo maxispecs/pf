@@ -1,6 +1,6 @@
 import type { ShortcutDef } from '@pulpfixer/kit/config';
 import type { Context } from '@pulpfixer/kit/context';
-import { listScratchActions } from '@pulpfixer/kit/scratch-actions';
+import { flattenActions, listScratchActions } from '@pulpfixer/kit/scratch-actions';
 import { SHORTCUTS, type Shortcut } from './commands/shortcuts.js';
 
 /**
@@ -49,9 +49,9 @@ export function shortcutSet(ctx: Context, reserved: Set<string>): ShortcutSet {
   const configured: { name: string; origin: 'repo' | 'user' | 'action'; def: ShortcutDef }[] = [];
   for (const [name, def] of Object.entries(ctx.config.shortcuts ?? {})) configured.push({ name, origin: 'repo', def });
   for (const [name, def] of Object.entries(ctx.user.shortcuts ?? {})) configured.push({ name, origin: 'user', def });
-  const actions = listScratchActions(ctx.repo?.root);
+  const actions = flattenActions(listScratchActions(ctx.repo?.root));
   for (const a of actions) {
-    for (const name of a.manifest.shortcuts) configured.push({ name, origin: 'action', def: { target: [a.name], summary: a.manifest.summary, group: 'Scratch actions' } });
+    for (const name of a.manifest.shortcuts) configured.push({ name, origin: 'action', def: { target: a.path, summary: a.manifest.summary, group: 'Scratch actions' } });
   }
   // A configured shortcut cannot point at another configured one.
   const configuredNames = new Set(configured.map((c) => c.name));

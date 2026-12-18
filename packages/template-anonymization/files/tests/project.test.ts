@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { describeEnd, parseProject, PROJECT_FILE } from '../src/project.js';
+import { describeEnd, isPfJob, parseProject, PROJECT_FILE, type DataJob } from '../src/project.js';
 
 const SAMPLE = fs.readFileSync(fileURLToPath(new URL('../anon.project.json', import.meta.url)), 'utf8');
 
@@ -25,8 +25,8 @@ test('the sample project is valid', () => {
   const p = parseWith();
   assert.deepEqual(Object.keys(p.connections), ['source', 'target', 'archive']);
   assert.deepEqual(Object.keys(p.jobs), ['users', 'orders', 'orders-archive']);
-  assert.deepEqual(p.sets.refresh!.stages, [['users', 'orders']]);
-  assert.deepEqual(p.jobs.users!.tables, ['users']);
+  assert.deepEqual(p.sets.refresh!.stages, [{ id: 'stage-1', jobs: ['users', 'orders'] }]);
+  assert.deepEqual((p.jobs.users as DataJob).tables, ['users']);
 });
 
 test('a typo in a key gets a guess and the JSON path', () => {
@@ -79,8 +79,9 @@ test('{table} only where the job names tables, and a job with several tables mus
     delete d.jobs.orders;
     d.sets.refresh.stages = [['users']];
     d.sets.archive.stages = [['orders-archive']];
+    d.sets.deliver.stages[0].jobs = ['users'];
   });
-  assert.deepEqual(ok.jobs.users!.tables, ['users', 'orders']);
+  assert.deepEqual((ok.jobs.users as DataJob).tables, ['users', 'orders']);
 });
 
 test('a set names jobs that exist, once', () => {
@@ -91,10 +92,43 @@ test('a set names jobs that exist, once', () => {
 
 test('describeEnd shows where an end points, with no secret', () => {
   const p = parseWith();
-  assert.equal(describeEnd(p, p.jobs.users!.from, 'users'), 'db source: users');
-  assert.equal(describeEnd(p, p.jobs['orders-archive']!.to), 's3 archive: exports/orders.csv');
+  assert.equal(describeEnd(p, (p.jobs.users as DataJob).from, 'users'), 'db source: users');
+  assert.equal(describeEnd(p, (p.jobs['orders-archive'] as DataJob).to), 's3 archive: exports/orders.csv');
 });
 
 test('invalid JSON is an error that names the file', () => {
   assert.throws(() => parseProject('{', '/project'), /anon\.project\.json: .*not valid JSON/);
+});
+
+test('a stage may be { id, label, jobs }; ids are unique and checked', () => {
+  const p = parseWith();
+  assert.deepEqual(p.sets.deliver!.stages, [
+    { id: 'anonymize', label: 'Anonymize the tables', jobs: ['users', 'orders'] },
+    { id: 'pack', label: 'Pack for delivery', jobs: ['orders-archive'] },
+  ]);
+  refused((d) => { d.sets.deliver.stages[1].id = 'anonymize'; }, /used twice/);
+  refused((d) => { d.sets.deliver.stages[0].id = 'Bad Id'; }, /stage id/);
+  refused((d) => { delete d.sets.deliver.stages[0].id; }, /id/);
+  refused((d) => { d.sets.deliver.stages[0].lable = 'x'; }, /label/);
+  refused((d) => { d.sets.deliver.stages[0].jobs = []; }, /non-empty list of job ids/);
+  refused((d) => { d.sets.deliver.stages = [{ id: 'a', jobs: ['users'] }, ['users']]; }, /twice/);
+  refused((d) => { d.sets.deliver.stages[0].label = ''; }, /label/);
+});
+
+test('a pf job runs a command: words, flags, no data keys, and it is not checked for write conflicts', () => {
+  const p = parseWith((d) => {
+    d.jobs.pack = { summary: 'Pack it', pf: ['excel-pack', 'build'], dry: true };
+    d.jobs.zip = { pf: ['zip'], writes: false, yes: true };
+    d.sets.deliver.stages.push({ id: 'ship', jobs: ['pack', 'zip'] });
+  });
+  const pack = p.jobs.pack!;
+  assert.ok(isPfJob(pack));
+  assert.deepEqual(pack, { id: 'pack', summary: 'Pack it', pf: ['excel-pack', 'build'], writes: true, dry: true, yes: false });
+  assert.deepEqual(p.jobs.zip, { id: 'zip', pf: ['zip'], writes: false, dry: false, yes: true });
+  refused((d) => { d.jobs.pack = { pf: [] }; }, /jobs\.pack\.pf.*words after "pf"/);
+  refused((d) => { d.jobs.pack = { pf: ['a', ''] }; }, /jobs\.pack\.pf\[1\]/);
+  refused((d) => { d.jobs.pack = { pf: ['a\nb'] }; }, /control characters/);
+  refused((d) => { d.jobs.pack = { pf: 'make pack' }; }, /words after "pf"/);
+  refused((d) => { d.jobs.pack = { pf: ['x'], from: { connection: 'source' } }; }, /jobs\.pack.*from/);
+  refused((d) => { d.jobs.pack = { pf: ['x'], writes: 'no' }; }, /jobs\.pack\.writes.*true or false/);
 });

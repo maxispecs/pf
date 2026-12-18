@@ -3,11 +3,15 @@ import { buttonAt, placeButtons, type Button, type InputEvent } from '@pulpfixer
 import {
   buildArgv,
   commandLine,
+  hasChildren,
+  isBranch,
   selected,
+  setOpen,
   setQuery,
   settle,
   supports,
   validBatch,
+  valuesKey,
   valuesOf,
   view,
   type BrowseItem,
@@ -28,6 +32,9 @@ export type BrowseAction =
   | { type: 'hover'; id: string | null }
   | { type: 'select'; index: number }
   | { type: 'move'; by: number }
+  /** Open (true), close (false) or flip (null) a toolset or saga; `index` is a row, else the selected one. */
+  | { type: 'open'; open: boolean | null; index?: number }
+  | { type: 'parent' }
   | { type: 'query'; text: string }
   | { type: 'toggle'; id: 'dry' | 'yes' | 'plain' }
   | { type: 'batch-edit' }
@@ -63,22 +70,23 @@ export const listHeightFor = (rows: number): number => Math.max(3, rows - CHROME
 
 const pad = (s: string, n: number): string => (s.length >= n ? s.slice(0, n) : s + ' '.repeat(n - s.length));
 
-function itemRow(it: BrowseItem, on: boolean, titleW: number, cols: number, hover: boolean, c: Palette): string {
+function itemRow(it: BrowseItem, on: boolean, titleW: number, cols: number, hover: boolean, c: Palette, glyph: string): string {
   const flag = it.broken ? ' !' : it.writes === true ? ' writes' : '';
+  const indent = '  '.repeat(it.depth);
   const room = Math.max(0, cols - 1 - (2 + titleW + 2 + flag.length));
   const sum = it.summary.length > room ? `${it.summary.slice(0, Math.max(0, room - 1))}…` : it.summary;
-  const title = pad(it.title, titleW);
-  if (on) return c.inverse(`▸ ${title}  ${sum}${flag}`.padEnd(cols - 1));
+  const title = pad(`${indent}${it.title}`, titleW);
+  if (on) return c.inverse(`${glyph === '  ' ? '▸ ' : glyph}${title}  ${sum}${flag}`.padEnd(cols - 1));
   const paintFlag = it.broken ? c.red(flag) : c.yellow(flag);
-  if (it.broken) return `  ${c.dim(`${title}  ${sum}`)}${paintFlag}`;
-  return `  ${hover ? c.bold(title) : title}  ${c.dim(sum)}${paintFlag}`;
+  if (it.broken) return `${glyph}${c.dim(`${title}  ${sum}`)}${paintFlag}`;
+  return `${glyph}${hover || isBranch(it.kind) ? c.bold(title) : title}  ${c.dim(sum)}${paintFlag}`;
 }
 
 function detailLines(s: BrowserState, it: BrowseItem | undefined, cwd: string, c: Palette): string[] {
   if (!it) return ['', '', '', ''];
-  const argv = buildArgv(it, s.opts, valuesOf(s, it.id));
+  const argv = buildArgv(it, s.opts, valuesOf(s, valuesKey(it)));
   const head = `  ${c.bold(it.title)}  ${c.dim(`${it.kind} · ${it.source}`)}${it.writes === true ? c.yellow('  changes data') : it.writes === false ? c.dim('  reads only') : ''}`;
-  const sum = it.broken ? `  ${c.red(it.broken)}` : `  ${it.summary}`;
+  const sum = it.broken ? `  ${c.red(it.broken)}` : it.kind === 'toolset' ? `  ${it.summary}  ${c.dim('(Enter or → opens it, ← closes it)')}` : `  ${it.summary}`;
   const cmd = `  ${c.dim('$')} ${commandLine(argv, it.cwd, cwd)}`;
   const params = it.params.length
     ? `  ${c.dim('params')} ${it.params.map((p) => `${p.flag}${p.type === 'boolean' ? '' : ` <${p.type}>`}${p.required ? '*' : ''}`).join('  ')}`
@@ -110,7 +118,7 @@ export function renderBrowser(s: BrowserState, size: { cols: number; rows: numbe
   lines.push('');
 
   const first = lines.length + 1;
-  const titleW = Math.min(34, Math.max(8, ...v.items.map((i) => i.title.length)));
+  const titleW = Math.min(34, Math.max(8, ...v.items.map((i) => i.title.length + 2 * i.depth)));
   for (let n = 0; n < listHeight; n++) {
     if (!v.items.length) {
       lines.push(n === 0 ? `  ${c.dim(s.items.length ? 'Nothing matches that filter.' : 'Nothing to run yet. Make a scratch with pf sdk, or open a pipe or query repo.')}` : '');
@@ -126,7 +134,9 @@ export function renderBrowser(s: BrowserState, size: { cols: number; rows: numbe
       continue;
     }
     buttons.push({ id: `item:${row.index}`, row: first + n, x1: 1, x2: size.cols });
-    lines.push(itemRow(v.items[row.index]!, row.index === s.sel, titleW, size.cols, o.hover === `item:${row.index}`, c));
+    const here = v.items[row.index]!;
+    const glyph = isBranch(here.kind) && hasChildren(s.items, here) ? (s.query.trim() || s.open.has(here.id) ? '- ' : '+ ') : '  ';
+    lines.push(itemRow(here, row.index === s.sel, titleW, size.cols, o.hover === `item:${row.index}`, c, glyph));
   }
 
   lines.push(...detailLines(s, it, o.cwd, c));
@@ -156,7 +166,7 @@ export function renderBrowser(s: BrowserState, size: { cols: number; rows: numbe
   }
 
   const acts: { id: string; label: string; show: boolean; main?: boolean }[] = [
-    { id: 'run', label: ' ▶ Run ⏎ ', show: Boolean(it && !it.broken), main: true },
+    { id: 'run', label: it?.kind === 'toolset' ? (s.open.has(it.id) ? ' Close ⏎ ' : ' Open ⏎ ') : ' ▶ Run ⏎ ', show: Boolean(it && !it.broken), main: true },
     { id: 'dry', label: ' Dry run ^D ', show: supports(it, 'dry') },
     { id: 'params', label: ' Params ^P ', show: Boolean(it && it.params.length && !it.broken) },
     { id: 'editor', label: ' Editor ^O ', show: Boolean(it?.dir) },
@@ -174,7 +184,7 @@ export function renderBrowser(s: BrowserState, size: { cols: number; rows: numbe
   lines.push(bar.line);
   buttons.push(...bar.buttons);
 
-  lines.push(s.status ? `  ${s.status}` : `  ${c.dim('↑↓ move · type to filter · Tab dry run · Esc clears, then quits')}`);
+  lines.push(s.status ? `  ${s.status}` : `  ${c.dim(`↑↓ move · ${v.items.some((i) => isBranch(i.kind)) ? '←→ close / open · ' : ''}type to filter · Tab dry run · Esc clears, then quits`)}`);
   return { lines, buttons, listHeight };
 }
 
@@ -189,7 +199,10 @@ export function actionForInput(s: BrowserState, e: InputEvent, buttons: readonly
     if (e.kind !== 'press' || e.button !== 0) return null;
     const hit = buttonAt(buttons, e.x, e.y);
     if (!hit) return s.editingBatch ? { type: 'batch-done' } : null;
-    return s.editingBatch && hit.id !== 'toggle:batch' ? { type: 'batch-done' } : actionForButton(hit.id);
+    if (s.editingBatch && hit.id !== 'toggle:batch') return { type: 'batch-done' };
+    // a click on a toolset row also opens or closes it
+    if (hit.id.startsWith('item:') && v.items[Number(hit.id.slice(5))]?.kind === 'toolset') return { type: 'open', open: null, index: Number(hit.id.slice(5)) };
+    return actionForButton(hit.id);
   }
   if (s.editingBatch) {
     if (e.ctrl) return e.name === 'c' ? { type: 'quit' } : null;
@@ -230,7 +243,14 @@ export function actionForInput(s: BrowserState, e: InputEvent, buttons: readonly
       return { type: 'select', index: 0 };
     case 'end':
       return { type: 'select', index: v.items.length - 1 };
+    case 'left':
+      if (s.query || !it) return null;
+      return isBranch(it.kind) && s.open.has(it.id) ? { type: 'open', open: false } : it.parent ? { type: 'parent' } : null;
+    case 'right':
+      if (s.query || !it || !isBranch(it.kind) || !hasChildren(s.items, it)) return null;
+      return s.open.has(it.id) ? { type: 'move', by: 1 } : { type: 'open', open: true };
     case 'return':
+      if (it?.kind === 'toolset') return { type: 'open', open: null };
       return it && !it.broken ? { type: 'run', dry: null } : null;
     case 'tab':
       return supports(it, 'dry') ? { type: 'toggle', id: 'dry' } : null;
@@ -286,6 +306,20 @@ export function applyAction(s: BrowserState, a: BrowseAction, setHover: (id: str
       s.sel = Math.max(0, Math.min(v.items.length - 1, s.sel + a.by));
       s.status = null;
       return true;
+    case 'open': {
+      const target = a.index !== undefined ? v.items[a.index] : selected(s, v);
+      if (!target || !isBranch(target.kind) || !hasChildren(s.items, target)) return false;
+      if (a.index !== undefined) s.sel = a.index;
+      setOpen(s, target.id, a.open ?? !s.open.has(target.id));
+      s.status = null;
+      return true;
+    }
+    case 'parent': {
+      const at = v.items.findIndex((i) => i.id === selected(s, v)?.parent);
+      if (at >= 0) s.sel = at;
+      s.status = null;
+      return true;
+    }
     case 'query':
       setQuery(s, a.text);
       s.status = null;

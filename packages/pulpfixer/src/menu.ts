@@ -37,10 +37,10 @@ import { candidates } from '@pulpfixer/kit/detect/resolve';
 import type { Task } from '@pulpfixer/kit/detect/stacks';
 import { formatCmd, runCmd, shellCmd, withArgs } from '@pulpfixer/kit/exec';
 import { findVersionsRoot } from './commands/ver.js';
-import { lastMenuChoice, loadRepoConfig, rememberMenuChoice } from '@pulpfixer/kit/config';
+import { lastMenuChoice, loadRepoConfig, rememberMenuChoice, resolveCustom, type CustomCommand, type Toolset } from '@pulpfixer/kit/config';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { pick } from '@pulpfixer/kit/ui/picker';
-import { h2, termLine } from '@pulpfixer/kit/ui/text';
+import { badge, h2, termLine } from '@pulpfixer/kit/ui/text';
 import { pluginEntries } from './plugins/index.js';
 import { ownFor } from './plugins/own.js';
 import { scratchEntries } from './scratch.js';
@@ -74,6 +74,80 @@ export function runCustom(ctx: Context, name: string, args: string[]): Promise<n
   return runCmd(withArgs(shellCmd(cfg.run, path.resolve(root, cfg.cwd ?? '.')), args), { base: root });
 }
 
+/** Run one tool of a toolset (its `cwd` is relative to the repo root, like a command's). */
+function runTool(ctx: Context, cmd: CustomCommand, args: string[]): Promise<number> {
+  const root = ctx.repo?.root ?? ctx.cwd;
+  return runCmd(withArgs(shellCmd(cmd.run, path.resolve(root, cmd.cwd ?? '.')), args), { base: root });
+}
+
+/**
+ * A menu entry that opens a submenu of `entries`: what a toolset and the workbench are. Without a terminal
+ * running it prints the list (`runMenu` does that for a custom menu).
+ */
+export function submenuEntry(
+  ctx: Context,
+  o: { name: string; summary: string; group: string; cli: string; entries: Entry[]; title: string; historyKey: string; icon?: string },
+): Entry {
+  const n = o.entries.length;
+  return {
+    name: o.name,
+    summary: o.summary,
+    group: o.group,
+    detail: `${n} tool${n === 1 ? '' : 's'}`,
+    cli: o.cli,
+    ...(o.icon ? { icon: o.icon } : {}),
+    run: () => runMenu(ctx, { entries: o.entries, title: o.title, heading: o.name, historyKey: o.historyKey }),
+  };
+}
+
+/** The entries inside a toolset: its tools, then the toolsets in it (each a submenu again). */
+export function toolsetChildren(ctx: Context, set: Toolset, at: string[]): Entry[] {
+  const group = set.group ?? at[at.length - 1]!;
+  const tools: Entry[] = Object.entries(set.commands).map(([name, cmd]) => ({
+    name,
+    summary: cmd.description ?? cmd.run,
+    group: cmd.group ?? group,
+    cli: `pf ${[...at, name].join(' ')}`,
+    ...(cmd.icon ? { icon: cmd.icon } : {}),
+    run: () => runTool(ctx, cmd, []),
+  }));
+  const inner = Object.entries(set.toolsets).map(([name, sub]) => toolsetEntry(ctx, sub, [...at, name]));
+  return [...tools, ...inner.map((e) => ({ ...e, group }))];
+}
+
+/** One toolset as a menu entry: `pf <set>` opens a menu of its tools. */
+export function toolsetEntry(ctx: Context, set: Toolset, at: string[]): Entry {
+  const name = at[at.length - 1]!;
+  const entries = toolsetChildren(ctx, set, at);
+  return submenuEntry(ctx, {
+    name,
+    summary: set.description ?? `${name} tools`,
+    group: set.group ?? 'Tools',
+    cli: `pf ${at.join(' ')}`,
+    entries,
+    title: `${at.join(' ')}: what do you want to run?`,
+    historyKey: `toolset:${ctx.repo?.root ?? ctx.cwd}:${at.join(':')}`,
+    icon: set.icon ?? 'list-tree',
+  });
+}
+
+/**
+ * `pf <set> [<toolset>...] [<tool> [args]]` for the repo's toolsets: runs the tool, or opens (a terminal) or
+ * lists (no terminal) the toolset. Null when the first word is not a toolset or command of this repo; a word
+ * that is not in the toolset is a usage error (exit 2) that lists what it has.
+ */
+export async function runCustomPath(ctx: Context, args: string[]): Promise<number | null> {
+  const hit = resolveCustom(ctx.config, args);
+  if (!hit) return null;
+  if (hit.kind === 'command') return hit.path.length === 1 ? runCustom(ctx, hit.path[0]!, hit.rest) : runTool(ctx, hit.cmd, hit.rest);
+  if (hit.kind === 'toolset') {
+    return toolsetEntry(ctx, hit.toolset, hit.path).run();
+  }
+  const have = [...Object.keys(hit.toolset.commands), ...Object.keys(hit.toolset.toolsets)];
+  process.stderr.write(`${badge.error(`pf ${hit.path.join(' ')} has no tool "${hit.name}". It has: ${have.join(', ') || 'nothing'}`, err())}\n`);
+  return 2;
+}
+
 /** The workbench tools shown first in its submenu; the others follow in file order. */
 const WORKBENCH_ORDER = ['wb-new', 'wb-promote', 'ddb-check'];
 
@@ -105,20 +179,15 @@ export function workbenchEntries(ctx: Context): Entry[] {
     run: () => runCmd(shellCmd(cfg.run, path.resolve(dir, cfg.cwd ?? '.')), { base: dir }),
   }));
   return [
-    {
+    submenuEntry(ctx, {
       name: 'workbench',
       summary: 'Ad-hoc and repeatable tools (new, promote, ddb-check)',
       group: 'Agent',
-      detail: `${sub.length} tool${sub.length === 1 ? '' : 's'}`,
       cli: '(cd workbench && pf)',
-      run: () =>
-        runMenu(ctx, {
-          entries: sub,
-          title: 'Workbench. What do you want to do?',
-          heading: 'workbench',
-          historyKey: `workbench:${checkout}`,
-        }),
-    },
+      entries: sub,
+      title: 'Workbench. What do you want to do?',
+      historyKey: `workbench:${checkout}`,
+    }),
   ];
 }
 
@@ -294,6 +363,10 @@ export function entriesFor(ctx: Context): Entry[] {
         ...(cfg.description ? { detail: cfg.run } : {}),
         run: () => runCustom(ctx, name, []),
       });
+    }
+    for (const [name, set] of Object.entries(ctx.config.toolsets ?? {})) {
+      if (BUILTIN_NAMES.has(name)) continue;
+      defined.push({ ...toolsetEntry(ctx, set, [name]), group: set.group ?? 'Tools' });
     }
     entries.push(tool(verCommand, 'Tools', findVersionsRoot(ctx.cwd) ? 'versions.json' : 'not set up yet'));
     const localCli = localCliFor(ctx);

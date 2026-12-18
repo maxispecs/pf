@@ -380,7 +380,7 @@ test('pf sdk library lists the repos folder: repos with commands of their own an
       ['query-rev', 'queries', 'rev'],
       ['tool', 'commands', null],
     ]);
-    assert.deepEqual(doc.repos[2]!.commands, [{ name: 'hello', summary: 'Say hi' }, { name: 'build', summary: 'make' }]);
+    assert.deepEqual(doc.repos[2]!.commands, [{ name: 'hello', summary: 'Say hi', argv: ['hello'] }, { name: 'build', summary: 'make', argv: ['build'] }]);
     assert.ok(doc.repos.every((r) => r.current === false));
     assert.deepEqual(doc.remembered, []);
     assert.deepEqual(doc.made.map((r) => [r.name, r.what]), [

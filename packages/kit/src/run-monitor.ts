@@ -23,13 +23,42 @@ export const FINAL_PHASES: readonly RunPhase[] = ['done', 'failed', 'cancelled']
 
 export type LogLevel = 'info' | 'dim' | 'warn' | 'error';
 
+export type StepStatus = 'waiting' | 'running' | 'done' | 'failed' | 'skipped' | 'cancelled';
+
+/** What a step is: a pipe or query of the package (in this process), a `pf` child, or a shell command. */
+export type StepKind = 'pipe' | 'query' | 'pf' | 'shell';
+
+export interface SagaStageInfo {
+  id: string;
+  label: string;
+  steps: { id: string; label: string; kind: StepKind }[];
+}
+
+/**
+ * `step` on an event is `<stage>/<step>` (`stepKey`): the step it belongs to inside a saga. An event with no
+ * `step` is the run's own, exactly as before sagas existed.
+ */
 export type RunEvent =
-  | { type: 'phase'; phase: RunPhase; detail?: string }
+  | { type: 'phase'; phase: RunPhase; detail?: string; step?: string }
   /** Progress of one named thing. `rows` is a running total. `total` / `bytesTotal` are known only for some sources. */
-  | { type: 'counter'; name: string; role: 'input' | 'output' | 'work'; rows: number; total?: number | null; bytes?: number; bytesTotal?: number | null }
-  | { type: 'log'; line: string; level?: LogLevel }
+  | { type: 'counter'; name: string; role: 'input' | 'output' | 'work'; rows: number; total?: number | null; bytes?: number; bytesTotal?: number | null; step?: string }
+  | { type: 'log'; line: string; level?: LogLevel; step?: string }
   /** A short status line under the log. */
-  | { type: 'note'; text: string };
+  | { type: 'note'; text: string; step?: string }
+  /** The shape of a saga, sent once before its first step: the stages in order, each with its steps. */
+  | { type: 'saga'; title: string; stages: SagaStageInfo[] }
+  /** A step changed state (`detail` is the reason for a failure or a skip). */
+  | { type: 'step'; stage: string; step: string; status: StepStatus; detail?: string };
+
+/** The `step` tag of an event: `<stage>/<step>`. */
+export const stepKey = (stage: string, step: string): string => `${stage}/${step}`;
+
+/** `[stage, step]` of a tag made by `stepKey`, or null when it is not one. */
+export function splitStepKey(key: string | undefined): [string, string] | null {
+  if (!key) return null;
+  const at = key.indexOf('/');
+  return at > 0 && at < key.length - 1 ? [key.slice(0, at), key.slice(at + 1)] : null;
+}
 
 export interface RunMonitor {
   /** True when a full-screen view owns the terminal (so nothing else may write to it, or ask on it). */
@@ -68,6 +97,8 @@ export function throwIfCancelled(monitor: RunMonitor | undefined): void {
 export interface RunHandle {
   monitor: RunMonitor;
   dryRun: boolean;
+  /** A saga run the watcher restarted from a stage with "Resume from <stage>" (the stage id). Absent for any other run. */
+  resumeFrom?: string;
 }
 
 export interface SessionOptions<R> {
@@ -112,20 +143,87 @@ const plainStderr = (line: string): void => void process.stderr.write(line + '\n
 
 /**
  * The monitor for output that goes line by line to stderr: exactly what pf printed before monitors
- * existed. Counters and phases are not shown; there is no pause and no cancel.
+ * existed. Counters and phases are not shown; there is no pause and no cancel. A saga adds a line per stage
+ * (`== stage 2/3 anonymize`) and per step that ends (`-- users done 3.1s`), and a log line from a step of a
+ * stage with several steps starts with `[step]`.
  */
-export function plainMonitor(say: (line: string) => void = plainStderr): RunMonitor {
+export function plainMonitor(say: (line: string) => void = plainStderr, now: () => number = Date.now): RunMonitor {
   const controller = new AbortController();
+  let stages: SagaStageInfo[] = [];
+  const announced = new Set<string>();
+  const started = new Map<string, number>();
+  const label = (stage: string, step: string): string => stages.find((s) => s.id === stage)?.steps.find((x) => x.id === step)?.label ?? step;
+  const emit = (e: RunEvent): void => {
+    if (e.type === 'saga') {
+      stages = e.stages;
+      announced.clear();
+      started.clear();
+    } else if (e.type === 'step') {
+      const at = stages.findIndex((s) => s.id === e.stage);
+      const key = stepKey(e.stage, e.step);
+      if (e.status === 'running') {
+        started.set(key, now());
+        if (at >= 0 && !announced.has(e.stage)) {
+          announced.add(e.stage);
+          say(`== stage ${at + 1}/${stages.length} ${stages[at]!.label}`);
+        }
+      } else if (e.status !== 'waiting') {
+        const t = started.get(key);
+        const took = t === undefined ? '' : ` ${((now() - t) / 1000).toFixed(1)}s`;
+        say(`-- ${label(e.stage, e.step)} ${e.status}${took}${e.detail ? `: ${e.detail}` : ''}`);
+      }
+    } else if (e.type === 'log') {
+      const parts = splitStepKey(e.step);
+      const many = parts ? (stages.find((s) => s.id === parts[0])?.steps.length ?? 0) > 1 : false;
+      say(parts && many ? `[${parts[1]}] ${e.line}` : e.line);
+    }
+  };
   return {
     screen: false,
     signal: controller.signal,
-    emit(e) {
-      if (e.type === 'log') say(e.line);
-    },
-    log: (line) => say(line),
+    emit,
+    log: (line, level) => emit({ type: 'log', line, ...(level ? { level } : {}) }),
     gate: () => Promise.resolve(),
     ask: (question, opts) => confirm(question, false, opts?.flag ? { flag: opts.flag } : {}),
     stdout: (text) => void process.stdout.write(text),
+  };
+}
+
+/** A monitor for one step of a saga (see `stepMonitor`); `cancel` stops just this step, `dispose` lets go of the parent. */
+export interface StepMonitor extends RunMonitor {
+  cancel(): void;
+  dispose(): void;
+}
+
+/**
+ * The monitor a step of a saga reports to. It tags every event with `<stage>/<step>` (a step's `phase` is the
+ * step's own, not the run's), has its own `signal` (aborted when the parent's is, or by `cancel()` for just
+ * this step), and sends `gate` and `ask` to the parent. A saga inside a step is flattened to notes, so the view
+ * has exactly two levels.
+ */
+export function stepMonitor(parent: RunMonitor, stage: string, step: string): StepMonitor {
+  const key = stepKey(stage, step);
+  const controller = new AbortController();
+  const onAbort = (): void => controller.abort();
+  if (parent.signal.aborted) controller.abort();
+  else parent.signal.addEventListener('abort', onAbort, { once: true });
+  const emit = (e: RunEvent): void => {
+    if (e.type === 'saga') parent.emit({ type: 'note', text: `${e.title}: ${e.stages.map((s) => s.label).join(' > ')}`, step: key });
+    else if (e.type === 'step') parent.emit({ type: 'note', text: `${e.stage}/${e.step} ${e.status}${e.detail ? `: ${e.detail}` : ''}`, step: key });
+    else parent.emit({ ...e, step: key });
+  };
+  return {
+    get screen() {
+      return parent.screen;
+    },
+    signal: controller.signal,
+    emit,
+    log: (line, level) => emit({ type: 'log', line, ...(level ? { level } : {}) }),
+    gate: () => parent.gate(),
+    ask: (question, opts) => parent.ask(question, opts),
+    ...(parent.stdout ? { stdout: (text: string) => parent.stdout?.(text) } : {}),
+    cancel: () => controller.abort(),
+    dispose: () => parent.signal.removeEventListener('abort', onAbort),
   };
 }
 
@@ -141,6 +239,12 @@ export function wantsView(opts: Pick<SessionOptions<unknown>, 'plain' | 'argv'>)
  * into an exit code (cancelled is 130).
  */
 export async function runSession<R>(opts: SessionOptions<R>): Promise<SessionResult<R>> {
+  // A parent run (a saga step) asked for events on a pipe: no view, no questions, just the events.
+  if (process.env.PF_RUN_EVENTS) {
+    const { relayFd, runRelayed } = await import('./run-relay.js');
+    const fd = relayFd();
+    if (fd !== null) return runRelayed(opts, fd);
+  }
   if (wantsView(opts)) {
     const { runInView } = await import('./ui/runview.js');
     return runInView(opts);

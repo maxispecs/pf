@@ -1,5 +1,6 @@
-import { ICON_NAME, SHORT_NAME, setRepoConfigKey, setRepoConfigSection, type ActionMenu, type ActionOverride, type CustomCommand } from '@pulpfixer/kit/config';
+import { ICON_NAME, SHORT_NAME, listTools, setRepoConfigKey, setRepoConfigSection, toolsetAt, toolsetMenuId, type ActionMenu, type ActionOverride, type CustomCommand } from '@pulpfixer/kit/config';
 import type { Context } from '@pulpfixer/kit/context';
+import { flattenActions, listScratchActions } from '@pulpfixer/kit/scratch-actions';
 import type { Command } from '@pulpfixer/kit/types';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
@@ -88,6 +89,50 @@ export function listActions(ctx: Context): ActionInfo[] {
       ...menuOf(over, cfg),
     });
   }
+  // The tools inside scratch toolsets (`pf etl fetch`): `scratch:<set>:<tool>`, under a menu named like the toolset.
+  for (const top of listScratchActions(ctx.repo.root)) {
+    for (const a of flattenActions(top.children)) {
+      if (a.kind === 'toolset') continue;
+      const id = `scratch:${a.path.join(':')}`;
+      const over = ctx.config.actions?.[id];
+      const parent = a.path.slice(0, -1);
+      const menu = over?.menu !== undefined ? over.menu : parent.join('-').slice(0, 40).replace(/-+$/, '');
+      list.push({
+        id,
+        label: a.path.join(' '),
+        summary: a.manifest.summary,
+        group: a.manifest.group ?? 'Scratch actions',
+        icon: over?.icon ?? a.manifest.icon ?? (a.kind === 'script' ? 'terminal' : 'package'),
+        featured: over?.featured ?? a.manifest.featured ?? false,
+        when: over?.when ?? a.manifest.when ?? [],
+        argv: a.path,
+        origin: 'scratch',
+        kind: a.kind,
+        ...(menu ? { menu } : {}),
+      });
+    }
+  }
+  // The tools of the repo's toolsets (`pf data fetch`): id `<set>:<tool>`, under a menu named like the toolset
+  // unless an override or the tool's own `menu` says otherwise. Never featured unless the repo says so.
+  for (const t of listTools(ctx.config)) {
+    if (list.some((a) => a.id === t.id)) continue;
+    const over = ctx.config.actions?.[t.id];
+    const set = toolsetAt(ctx.config, t.toolset);
+    const d = defaultMeta(t.id);
+    const menu = over?.menu !== undefined ? over.menu : (t.cmd.menu ?? toolsetMenuId(ctx.config, t.toolset));
+    list.push({
+      id: t.id,
+      label: t.cmd.description ? t.cmd.description : t.path.join(' '),
+      summary: t.cmd.description ?? t.cmd.run,
+      group: t.cmd.group ?? set?.group ?? 'Tools',
+      icon: over?.icon ?? t.cmd.icon ?? set?.icon ?? d.icon,
+      featured: over?.featured ?? t.cmd.featured ?? false,
+      when: over?.when ?? t.cmd.when ?? [],
+      argv: t.path,
+      origin: 'repo',
+      ...(menu ? { menu } : {}),
+    });
+  }
   // pf's own commands that fit any repo (`git:push` with no remote yet, `agent`, `update`, ...): offered on
   // the settings page, never featured unless the repo says so. A repo action or custom command with the same id wins.
   const taken = new Set(list.map((a) => a.id));
@@ -120,13 +165,23 @@ function menuOf(over: ActionOverride | undefined, cfg: CustomCommand | undefined
 
 /** The parent icons this repo defines, in the order of the `menus` section. */
 export function listMenus(ctx: Context): ActionMenuInfo[] {
-  return Object.entries(ctx.config.menus ?? {}).map(([id, m]) => ({
+  const list: ActionMenuInfo[] = Object.entries(ctx.config.menus ?? {}).map(([id, m]) => ({
     id,
     label: m.label ?? id,
     icon: m.icon ?? DEFAULT_MENU_ICON,
     ...(m.items?.length ? { items: [...m.items] } : {}),
     ...(m.promoteSingle ? { promoteSingle: true } : {}),
   }));
+  // A toolset is a menu of its own: the card draws its tools under one parent icon, with the toolset's icon.
+  const have = new Set(list.map((m) => m.id));
+  for (const t of listTools(ctx.config)) {
+    const id = toolsetMenuId(ctx.config, t.toolset);
+    if (have.has(id) || t.cmd.menu || ctx.config.actions?.[t.id]?.menu !== undefined) continue;
+    const set = toolsetAt(ctx.config, t.toolset);
+    have.add(id);
+    list.push({ id, label: t.toolset.join(' '), icon: set?.icon ?? DEFAULT_MENU_ICON });
+  }
+  return list;
 }
 
 /** The JSON document `pf actions --json` prints. */

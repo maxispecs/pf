@@ -4,6 +4,8 @@ import type { Command, Entry, Group } from '@pulpfixer/kit/types';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { catalogDocument, catalogParams, type CatalogItem } from '@pulpfixer/kit/run-catalog';
 import { RunCancelled, runSession, sessionExit, throwIfCancelled, type RunMonitor } from '@pulpfixer/kit/run-monitor';
+import { runSagaCommand, sagaCatalog, sagaUsage, stepParams, validateSagas, type OwnStep, type SagaDef } from '@pulpfixer/kit/saga-define';
+import type { SagaStep } from '@pulpfixer/kit/saga';
 import { badge, termLine, usageTable } from '@pulpfixer/kit/ui/text';
 import { takeFlag, takeOption } from '@pulpfixer/kit/util';
 import { flagName, type ParamDef, type Params } from '@pulpfixer/kit/params';
@@ -40,7 +42,15 @@ export interface QueryPackage {
   driver?: string;
   group?: Group;
   queries: Record<string, QueryDef>;
+  /**
+   * Sagas: named runs of stages, each with steps that are queries of this package, `pf` commands or shell
+   * commands. `pf <name> <saga> [--from <stage>] [--only <stage>] [--db <connection>]`. A query step's result
+   * rows are counted, not printed. See `@pulpfixer/kit/saga-define`.
+   */
+  sagas?: Record<string, SagaDef>;
 }
+
+export type { SagaDef, SagaStageDef, SagaStepDef } from '@pulpfixer/kit/saga-define';
 
 /** `pf revrec monthly --month <month> [--product <product>]`. */
 export function queryUsage(pkg: string, name: string, def: QueryDef): string {
@@ -66,7 +76,10 @@ export function queryCatalog(pkg: QueryPackage): ReturnType<typeof catalogDocume
     params: catalogParams(def.params),
     writes: def.writes === true,
   }));
-  return catalogDocument('queries', pkg.name, pkg.summary, items);
+  const sagas = Object.entries(pkg.sagas ?? {}).map(([name, def]) =>
+    sagaCatalog(pkg.name, name, def, (s) => ('query' in s ? pkg.queries[s.query]!.writes === true : null), ['[--db <connection>]']),
+  );
+  return catalogDocument('queries', pkg.name, pkg.summary, items, sagas);
 }
 
 function listQueries(pkg: QueryPackage, connection: string, json = false): number {
@@ -79,6 +92,9 @@ function listQueries(pkg: QueryPackage, connection: string, json = false): numbe
     usage: queryUsage(pkg.name, name, def),
     summary: def.summary + (def.writes ? ' (changes data)' : ''),
   }));
+  for (const [name, def] of Object.entries(pkg.sagas ?? {})) {
+    rows.push({ usage: sagaUsage(pkg.name, name, def, ['[--db <connection>]']), summary: `${def.summary} (saga: ${def.stages.map((s) => s.id).join(' > ')})` });
+  }
   process.stdout.write(`${c.bold(pkg.summary)}\n${usageTable(rows, c)}\n`);
   process.stderr.write(
     `${err().dim(`Uses the "${connection}" connection (--db <name> for another). Output: --json, --csv. Changes data only after a confirmation (--yes skips it, --dry-run shows). --plain turns off the progress screen.`)}\n`,
@@ -163,6 +179,24 @@ export async function runQuery(pkg: QueryPackage, name: string, def: QueryDef, o
   return { ran: true, text: render(result, o.format, out()) };
 }
 
+/** A saga step that runs a query of the package. The saga asked once, so the query does not ask again. */
+function queryStep(pkg: QueryPackage, o: OwnStep, connection: string, ctx: Context): SagaStep {
+  if (!('query' in o.step)) throw new DbError(`step "${o.label}" is not a query`);
+  const name = o.step.query;
+  const def = pkg.queries[name]!;
+  const values = stepParams(def.params, o.step.params, o.params, `step "${o.label}" (query ${name})`);
+  return {
+    id: o.id,
+    label: o.label,
+    kind: 'query',
+    writes: def.writes === true,
+    describe: () => [`query ${name} on "${connection}"${def.writes ? ' (changes data)' : ''}`],
+    async run({ monitor, dryRun }) {
+      await runQuery(pkg, name, def, { ctx, connection, format: 'table', params: values, yes: true, dryRun, monitor });
+    },
+  };
+}
+
 /**
  * A plugin for a set of named queries on one connection. This is what a query package default-exports:
  *
@@ -182,20 +216,34 @@ export async function runQuery(pkg: QueryPackage, name: string, def: QueryDef, o
  * `pf revrec` lists the queries; `pf revrec monthly --month 2026-10 [--csv|--json] [--db other]` runs one.
  */
 export function defineQueries(pkg: QueryPackage): Plugin {
+  if (pkg.sagas) validateSagas(pkg.name, pkg.sagas, { queries: pkg.queries }, Object.keys(pkg.queries));
   const command: Command = {
     name: pkg.name,
     summary: pkg.summary,
     group: pkg.group ?? 'Tools',
-    usage: `pf ${pkg.name} [query] [--param value ...] [--json|--csv] [--db <connection>] [--plain]`,
+    usage: `pf ${pkg.name} [query${pkg.sagas ? '|saga' : ''}] [--param value ...] [--json|--csv] [--db <connection>] [--plain]${pkg.sagas ? ' [--from <stage>] [--only <stage>]' : ''}`,
     async run(ctx, args) {
       const rest = [...args];
       const dbOpt = takeOption(rest, '--db');
       const connection = dbOpt ?? pkg.connection;
       const name = rest[0];
       if (!name || name === 'list' || name === 'help') return listQueries(pkg, connection, rest.includes('--json'));
+      const saga = pkg.sagas && Object.hasOwn(pkg.sagas, name) ? pkg.sagas[name] : undefined;
+      if (saga) {
+        rest.shift();
+        return runSagaCommand({
+          pkg: pkg.name,
+          name,
+          def: saga,
+          ctx,
+          args: rest,
+          usage: sagaUsage(pkg.name, name, saga, ['[--db <connection>]']),
+          makeStep: (o) => queryStep(pkg, o, connection, ctx),
+        });
+      }
       const def = Object.hasOwn(pkg.queries, name) ? pkg.queries[name] : undefined;
       if (!def) {
-        process.stderr.write(`${badge.error(`no query "${name}" in ${pkg.name}. Have: ${Object.keys(pkg.queries).join(', ')}`, err())}\n`);
+        process.stderr.write(`${badge.error(`no query "${name}" in ${pkg.name}. Have: ${[...Object.keys(pkg.queries), ...Object.keys(pkg.sagas ?? {})].join(', ')}`, err())}\n`);
         return 2;
       }
       rest.shift();
@@ -261,6 +309,31 @@ export function defineQueries(pkg: QueryPackage): Plugin {
           run: () => command.run(ctx, [name, '--dry-run']),
         });
       }
+    }
+    for (const [name, def] of Object.entries(pkg.sagas ?? {})) {
+      const usage = sagaUsage(pkg.name, name, def, ['[--db <connection>]']);
+      entries.push({
+        name: `${pkg.name} ${name}`,
+        summary: def.summary,
+        group: 'sagas',
+        cli: usage,
+        id: `${pkg.name}:${name}`,
+        argv: [pkg.name, name],
+        icon: 'run-all',
+        featured: false,
+        run: () => command.run(ctx, [name]),
+      });
+      entries.push({
+        name: `${pkg.name} ${name} (dry run)`,
+        summary: def.summary,
+        group: 'sagas',
+        cli: usage.replace('[--dry-run]', '--dry-run'),
+        id: `${pkg.name}:${name}:dry-run`,
+        argv: [pkg.name, name, '--dry-run'],
+        icon: 'beaker',
+        featured: false,
+        run: () => command.run(ctx, [name, '--dry-run']),
+      });
     }
     return entries;
   };

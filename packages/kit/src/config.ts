@@ -24,6 +24,25 @@ export interface CustomCommand {
   menu?: string;
 }
 
+/** How many toolsets may sit inside each other: a toolset in a toolset in a toolset. */
+export const MAX_TOOLSET_DEPTH = 3;
+
+/**
+ * A toolset: a `commands` entry of `pulpfixer.json` that holds tools instead of a `run`. `pf <set>` opens its
+ * submenu and `pf <set> <tool> [args]` runs one tool. Tools may be toolsets again (up to `MAX_TOOLSET_DEPTH`).
+ */
+export interface Toolset {
+  description?: string;
+  group?: string;
+  /** Codicon name. */
+  icon?: string;
+  featured?: boolean;
+  when?: string[];
+  menu?: string;
+  commands: Record<string, CustomCommand>;
+  toolsets: Record<string, Toolset>;
+}
+
 /** One parent icon on the Repo Identity card: the `menus` section of `pulpfixer.json`, keyed by menu id. */
 export interface ActionMenu {
   /** Tooltip of the parent icon. Absent: the menu id. */
@@ -244,6 +263,8 @@ export interface RepoConfig {
   id?: string;
   name?: string;
   commands: Record<string, CustomCommand>;
+  /** Toolsets: `commands` entries that hold tools (`pf <set> <tool>`). Absent when there are none. */
+  toolsets?: Record<string, Toolset>;
   /** Overrides for the buttons `pf actions` lists (`featured`, `icon`, `menu`), by action id. */
   actions?: Record<string, ActionOverride>;
   /** Parent icons the Repo Identity card opens as a menu (`pf actions menu`). Keyed by menu id. */
@@ -496,31 +517,142 @@ export function parseShortcuts(v: unknown): Record<string, ShortcutDef> | undefi
   return Object.keys(out).length ? out : undefined;
 }
 
+/** One custom command, or undefined when it is neither a string nor an object with a `run` string. */
+export function parseCustomCommand(v: unknown): CustomCommand | undefined {
+  if (typeof v === 'string') return { run: v };
+  if (!isObj(v) || typeof v.run !== 'string') return undefined;
+  const o = v as unknown as CustomCommand;
+  const when = parseWhen(o.when);
+  const menu = parseMenuRef(o.menu);
+  return {
+    run: o.run,
+    ...(typeof o.description === 'string' ? { description: o.description } : {}),
+    ...(typeof o.group === 'string' ? { group: o.group } : {}),
+    ...(typeof o.cwd === 'string' ? { cwd: o.cwd } : {}),
+    ...(o.message === true ? { message: true } : {}),
+    ...(typeof o.icon === 'string' && ICON_NAME.test(o.icon) ? { icon: o.icon } : {}),
+    ...(typeof o.featured === 'boolean' ? { featured: o.featured } : {}),
+    ...(when ? { when } : {}),
+    ...(menu ? { menu } : {}),
+  };
+}
+
+/**
+ * A `commands` section: entries with a `run` are commands; an entry with a `commands` object and no `run` is a
+ * toolset (tools of its own, and toolsets inside it, down to `MAX_TOOLSET_DEPTH` levels). Anything else is dropped.
+ * Names are `SHORT_NAME`s for toolsets and for the tools inside them; a top-level command keeps today's rule (any name).
+ */
+export function parseCommandTree(v: unknown): { commands: Record<string, CustomCommand>; toolsets: Record<string, Toolset> } {
+  const commands: Record<string, CustomCommand> = {};
+  const toolsets: Record<string, Toolset> = {};
+  if (!isObj(v)) return { commands, toolsets };
+  for (const [name, raw] of Object.entries(v)) {
+    if (name === '__proto__') continue;
+    const cmd = parseCustomCommand(raw);
+    if (cmd) {
+      commands[name] = cmd;
+      continue;
+    }
+    const set = SHORT_NAME.test(name) ? parseToolset(raw, 1) : undefined;
+    if (set) toolsets[name] = set;
+  }
+  return { commands, toolsets };
+}
+
+function parseToolset(v: unknown, depth: number): Toolset | undefined {
+  if (!isObj(v) || v.run !== undefined || !isObj(v.commands) || depth > MAX_TOOLSET_DEPTH) return undefined;
+  const commands: Record<string, CustomCommand> = {};
+  const toolsets: Record<string, Toolset> = {};
+  for (const [name, raw] of Object.entries(v.commands)) {
+    if (name === '__proto__' || !SHORT_NAME.test(name)) continue;
+    const cmd = parseCustomCommand(raw);
+    if (cmd) {
+      commands[name] = cmd;
+      continue;
+    }
+    const inner = parseToolset(raw, depth + 1);
+    if (inner) toolsets[name] = inner;
+  }
+  const when = parseWhen(v.when);
+  const menu = parseMenuRef(v.menu);
+  return {
+    ...(typeof v.description === 'string' ? { description: v.description } : {}),
+    ...(typeof v.group === 'string' ? { group: v.group } : {}),
+    ...(typeof v.icon === 'string' && ICON_NAME.test(v.icon) ? { icon: v.icon } : {}),
+    ...(typeof v.featured === 'boolean' ? { featured: v.featured } : {}),
+    ...(when ? { when } : {}),
+    ...(menu ? { menu } : {}),
+    commands,
+    toolsets,
+  };
+}
+
+/** What `resolveCustom` found for a command line. */
+export type CustomResolved =
+  | { kind: 'command'; /** Names from the top: `['data', 'fetch']`. */ path: string[]; cmd: CustomCommand; rest: string[] }
+  | { kind: 'toolset'; path: string[]; toolset: Toolset }
+  | { kind: 'missing'; path: string[]; toolset: Toolset; name: string };
+
+/**
+ * Walk `args` through the repo's commands and toolsets: `['data', 'fetch', '--x']` is the command `fetch` of the
+ * toolset `data` with `['--x']` left over. Null when the first word is neither a command nor a toolset. A toolset
+ * with nothing (or a flag) after it is the toolset itself; an unknown word inside one is `missing`.
+ */
+export function resolveCustom(config: Pick<RepoConfig, 'commands' | 'toolsets'>, args: readonly string[]): CustomResolved | null {
+  const first = args[0];
+  if (first === undefined) return null;
+  if (Object.hasOwn(config.commands, first)) return { kind: 'command', path: [first], cmd: config.commands[first]!, rest: args.slice(1) };
+  let set = config.toolsets && Object.hasOwn(config.toolsets, first) ? config.toolsets[first] : undefined;
+  if (!set) return null;
+  const path = [first];
+  let at = 1;
+  for (;;) {
+    const word = args[at];
+    if (word === undefined || word.startsWith('-')) return { kind: 'toolset', path, toolset: set };
+    if (Object.hasOwn(set.commands, word)) return { kind: 'command', path: [...path, word], cmd: set.commands[word]!, rest: args.slice(at + 1) };
+    if (Object.hasOwn(set.toolsets, word)) {
+      set = set.toolsets[word]!;
+      path.push(word);
+      at++;
+      continue;
+    }
+    return { kind: 'missing', path, toolset: set, name: word };
+  }
+}
+
+/** The toolset at `path` (`['data', 'deep']`), or undefined. */
+export function toolsetAt(config: Pick<RepoConfig, 'toolsets'>, path: readonly string[]): Toolset | undefined {
+  let set: Toolset | undefined;
+  let level: Record<string, Toolset> | undefined = config.toolsets;
+  for (const name of path) {
+    set = level && Object.hasOwn(level, name) ? level[name] : undefined;
+    if (!set) return undefined;
+    level = set.toolsets;
+  }
+  return set;
+}
+
+/** The menu id the card groups a toolset's tools under: the toolset's own `menu`, else its path (`data-deep`). */
+export function toolsetMenuId(config: Pick<RepoConfig, 'toolsets'>, path: readonly string[]): string {
+  const own = toolsetAt(config, path)?.menu;
+  if (own) return own;
+  return path.join('-').slice(0, 40).replace(/-+$/, '');
+}
+
+/** Every runnable tool of the repo's toolsets, depth first: its path, id (`data:fetch`) and definition. */
+export function listTools(config: Pick<RepoConfig, 'toolsets'>): { path: string[]; id: string; cmd: CustomCommand; toolset: string[] }[] {
+  const out: { path: string[]; id: string; cmd: CustomCommand; toolset: string[] }[] = [];
+  const walk = (set: Toolset, path: string[]): void => {
+    for (const [name, cmd] of Object.entries(set.commands)) out.push({ path: [...path, name], id: [...path, name].join(':'), cmd, toolset: path });
+    for (const [name, inner] of Object.entries(set.toolsets)) walk(inner, [...path, name]);
+  };
+  for (const [name, set] of Object.entries(config.toolsets ?? {})) walk(set, [name]);
+  return out;
+}
+
 export function loadRepoConfig(root: string): RepoConfig {
   const raw = readJson<{ id?: unknown; name?: unknown; commands?: unknown; actions?: unknown; menus?: unknown; buttonOrder?: unknown; shortcuts?: unknown; profile?: unknown; agent?: unknown; bgTone?: unknown }>(repoConfigPath(root));
-  const commands: Record<string, CustomCommand> = {};
-  if (raw && raw.commands && typeof raw.commands === 'object') {
-    for (const [name, v] of Object.entries(raw.commands as Record<string, unknown>)) {
-      if (typeof v === 'string') {
-        commands[name] = { run: v };
-      } else if (v && typeof v === 'object' && typeof (v as { run?: unknown }).run === 'string') {
-        const o = v as CustomCommand;
-        const when = parseWhen(o.when);
-        const menu = parseMenuRef(o.menu);
-        commands[name] = {
-          run: o.run,
-          ...(typeof o.description === 'string' ? { description: o.description } : {}),
-          ...(typeof o.group === 'string' ? { group: o.group } : {}),
-          ...(typeof o.cwd === 'string' ? { cwd: o.cwd } : {}),
-          ...(o.message === true ? { message: true } : {}),
-          ...(typeof o.icon === 'string' && ICON_NAME.test(o.icon) ? { icon: o.icon } : {}),
-          ...(typeof o.featured === 'boolean' ? { featured: o.featured } : {}),
-          ...(when ? { when } : {}),
-          ...(menu ? { menu } : {}),
-        };
-      }
-    }
-  }
+  const { commands, toolsets } = parseCommandTree(raw?.commands);
   const actions = parseActionOverrides(raw?.actions);
   const menus = parseMenus(raw?.menus);
   const buttonOrder = parseButtonOrder(raw?.buttonOrder);
@@ -530,6 +662,7 @@ export function loadRepoConfig(root: string): RepoConfig {
     ...(typeof raw?.id === 'string' && raw.id.trim() ? { id: raw.id.trim() } : {}),
     ...(typeof raw?.name === 'string' ? { name: raw.name } : {}),
     commands,
+    ...(Object.keys(toolsets).length ? { toolsets } : {}),
     ...(actions ? { actions } : {}),
     ...(menus ? { menus } : {}),
     ...(buttonOrder ? { buttonOrder } : {}),

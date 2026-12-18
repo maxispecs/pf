@@ -102,6 +102,10 @@ pf shows the inputs and outputs before anything runs, so declare every one of th
 - **A conversion or a policy can be a file.** An [mxspec](/mxspec) file (`specs/<name>.mxspec.json`) declares the same conversion or anonymization policy as JSON with formulas; load it with `loadConversion` / `loadAnonymization`, add `specs` to the package's `files`, and check it with `pf io check`. The bundled `mxspec` skill guides the agent that writes one.
 - **No connection details or secrets in the code.** The connection name is the only link to the database; credentials live in `pf db`.
 
+### Sagas
+
+When one delivery is several pipes plus other commands in order, declare a [saga](/plugins/io#sagas) next to the pipes: `sagas: { deliver: { summary, params, stages: [{ id, label?, limit?, steps: [{ pipe: 'name' }, { pf: [...] }, { run: '...' }] }] } }`. `pf <package> deliver` then runs the stages in order under the progress screen, asks once, and can resume (`--from <stage>`). A pipe step passes the saga's parameters on to the pipe (or maps them with `params`); keep each pipe runnable on its own, so a stage can be repeated. A step that is not a pipe (`pf`, `run`) changes data unless `writes: false`, and is skipped under `--dry-run` unless a `pf` step says `dry: true`.
+
 ### Database outputs
 
 `dbSink({ connection, table })` inserts the rows in batches inside one transaction (the columns are the row's keys; consecutive rows with the same keys go into one `INSERT`, and no statement binds more than 30000 values). For an upsert, an update or several tables give it your own write instead:

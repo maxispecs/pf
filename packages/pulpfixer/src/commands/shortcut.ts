@@ -52,7 +52,7 @@ export async function shortcutTargetProblem(ctx: Context, target: string[]): Pro
   if (bad) return bad;
   const first = target[0]!;
   const reserved = await reservedNames();
-  if (reserved.has(first) || SHORTCUTS.some((s) => s.names.includes(first)) || ctx.config.commands[first] || findScratchAction(first, ctx.repo?.root)) return null;
+  if (reserved.has(first) || SHORTCUTS.some((s) => s.names.includes(first)) || ctx.config.commands[first] || ctx.config.toolsets?.[first] || findScratchAction(first, ctx.repo?.root)) return null;
   const set = shortcutSet(ctx, reserved);
   if (set.list.some((s) => s.origin !== 'builtin' && s.names.includes(first))) return `"${first}" is itself a shortcut: point at the command it stands for`;
   return `pf has no command, repo command or scratch action named "${first}"`;

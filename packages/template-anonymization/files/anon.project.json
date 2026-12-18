@@ -37,6 +37,13 @@
     "archive": {
       "summary": "Export the anonymized orders to the bucket",
       "stages": [["orders-archive"]]
+    },
+    "deliver": {
+      "summary": "Copy the tables anonymized, then export the orders: one run with named stages",
+      "stages": [
+        { "id": "anonymize", "label": "Anonymize the tables", "jobs": ["users", "orders"] },
+        { "id": "pack", "label": "Pack for delivery", "jobs": ["orders-archive"] }
+      ]
     }
   }
 }

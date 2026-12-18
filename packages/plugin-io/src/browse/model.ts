@@ -1,4 +1,4 @@
-import type { CatalogItem, CatalogParam } from '@pulpfixer/kit/run-catalog';
+import type { CatalogItem, CatalogParam, CatalogSaga } from '@pulpfixer/kit/run-catalog';
 
 /**
  * The `pf io` browser, pure part: what there is to run (`BrowseItem`), how it is grouped and filtered, and the
@@ -16,7 +16,10 @@ export const GROUPS: readonly { id: GroupId; label: string }[] = [
   { id: 'imported', label: 'Imported' },
 ];
 
-export type ItemKind = 'pipe' | 'query' | 'script' | 'bundle' | 'command';
+export type ItemKind = 'pipe' | 'query' | 'script' | 'bundle' | 'command' | 'toolset' | 'saga' | 'stage';
+
+/** Kinds that hold other rows: Enter (or Right) opens them, Left closes them. A toolset is only a menu. */
+export const isBranch = (k: ItemKind): boolean => k === 'toolset' || k === 'saga';
 
 /** Flags the browser can set for an item. Only what the item's command accepts is offered. */
 export type Capability = 'dry' | 'yes' | 'plain' | 'batch';
@@ -44,6 +47,12 @@ export interface BrowseItem {
   broken: string | null;
   /** A short label of where it lives: the repo, the package. */
   source: string;
+  /** The `id` of the item this one sits under (a toolset, a saga), else null. */
+  parent: string | null;
+  /** How many parents it has: the row is indented by it. */
+  depth: number;
+  /** The `id` of the item whose typed parameter values this one uses (a stage uses its saga's). */
+  valuesFrom?: string;
 }
 
 // ---- what the loader hands over (shapes of `pf sdk library --json` and `pf <pkg> list --json`) ----
@@ -55,6 +64,10 @@ export interface LibraryScratchDoc {
   summary: string;
   dir: string;
   entry: string | null;
+  /** Names from the top (`['etl', 'fetch']`); absent in an older pf (additive). */
+  path?: string[];
+  /** The tools of a toolset (additive; a scratch with none is a leaf). */
+  children?: LibraryScratchDoc[];
 }
 
 export interface LibraryImportedDoc {
@@ -73,7 +86,15 @@ export interface LibraryRepoDoc {
   current: boolean;
   kind: 'commands' | 'pipes' | 'queries';
   package: string | null;
-  commands: { name: string; summary: string }[];
+  commands: CommandDoc[];
+}
+
+/** A custom command of a `pulpfixer.json`; one with a `toolset` is a tool inside that toolset (its words). */
+export interface CommandDoc {
+  name: string;
+  summary: string;
+  argv?: string[];
+  toolset?: string;
 }
 
 export interface LibraryDoc {
@@ -83,7 +104,7 @@ export interface LibraryDoc {
 }
 
 /** A package's catalog, or the reason it could not be read. */
-export type CatalogResult = { ok: true; kind: 'pipes' | 'queries'; items: CatalogItem[] } | { ok: false; error: string };
+export type CatalogResult = { ok: true; kind: 'pipes' | 'queries'; items: CatalogItem[]; sagas?: CatalogSaga[] } | { ok: false; error: string };
 
 export const catalogKey = (cwd: string | null, command: string): string => `${cwd ?? ''}\0${command}`;
 
@@ -93,8 +114,8 @@ export interface BrowseSources {
     root: string;
     /** The pf command of the checkout when it is a pipe or query package. */
     pkg: string | null;
-    /** Custom commands of its `pulpfixer.json`. */
-    commands: { name: string; summary: string }[];
+    /** Custom commands of its `pulpfixer.json`, tools of toolsets included. */
+    commands: CommandDoc[];
   } | null;
   library: LibraryDoc | null;
   catalogs: ReadonlyMap<string, CatalogResult>;
@@ -126,11 +147,13 @@ function catalogItems(group: GroupId, command: string, cwd: string | null, dir: 
         can: [],
         broken: res.error,
         source,
+        parent: null,
+        depth: 0,
       },
     ];
   }
-  return res.items.map((i) => {
-    const pipe = res.kind === 'pipes';
+  const pipe = res.kind === 'pipes';
+  const plain = res.items.map((i) => {
     return {
       id: `${group}:${dir ?? ''}:${command}:${i.name}`,
       group,
@@ -146,8 +169,59 @@ function catalogItems(group: GroupId, command: string, cwd: string | null, dir: 
       can: pipe ? CAN.pipe : i.writes ? CAN['query-writes'] : CAN['query-reads'],
       broken: null,
       source,
+      parent: null,
+      depth: 0,
     } satisfies BrowseItem;
   });
+  return [...plain, ...(res.sagas ?? []).flatMap((g) => sagaItems(group, command, cwd, dir, source, g))];
+}
+
+const SAGA_CAN: Capability[] = ['dry', 'yes', 'plain'];
+
+/** A saga row (runs the whole saga, opens to its stages) and one row per stage (runs the saga from that stage). */
+function sagaItems(group: GroupId, command: string, cwd: string | null, dir: string | null, source: string, g: CatalogSaga): BrowseItem[] {
+  const id = `${group}:${dir ?? ''}:${command}:${g.name}`;
+  const can: Capability[] = g.usage.includes('--batch-size') ? [...SAGA_CAN, 'batch'] : SAGA_CAN;
+  const head: BrowseItem = {
+    id,
+    group,
+    kind: 'saga',
+    title: `${command} ${g.name}`,
+    summary: `${g.summary} (${g.stages.map((st) => st.id).join(' > ')})`,
+    argv: [command, g.name],
+    cwd,
+    dir,
+    file: null,
+    writes: g.writes,
+    params: g.params,
+    can,
+    broken: null,
+    source,
+    parent: null,
+    depth: 0,
+  };
+  const stages = g.stages.map(
+    (st, n): BrowseItem => ({
+      id: `${id}/${st.id}`,
+      group,
+      kind: 'stage',
+      title: `${n + 1}. ${st.label}`,
+      summary: `from here on: ${st.steps.map((sp) => sp.label).join(', ')}`,
+      argv: [command, g.name, '--from', st.id],
+      cwd,
+      dir,
+      file: null,
+      writes: st.steps.some((sp) => sp.writes === true) ? true : st.steps.some((sp) => sp.writes === null) ? null : false,
+      params: g.params,
+      can,
+      broken: null,
+      source,
+      parent: id,
+      depth: 1,
+      valuesFrom: id,
+    }),
+  );
+  return [head, ...stages];
 }
 
 const prefixed = (name: string): string => name.replace(/^(pipe|query)-/, '');
@@ -159,59 +233,17 @@ export function buildItems(src: BrowseSources): BrowseItem[] {
 
   if (here) {
     if (here.pkg) items.push(...catalogItems('here', here.pkg, here.root, here.root, here.pkg, catalogs.get(catalogKey(here.root, here.pkg))));
-    for (const c of here.commands) items.push(commandItem('here', c.name, c.summary, here.root, here.root));
+    items.push(...commandItems('here', here.commands, here.root, here.root, 'repo'));
   }
 
   for (const s of library?.scratches ?? []) {
-    const group: GroupId = s.scope === 'repo' ? 'scratch-repo' : 'scratch-global';
-    if (s.kind === 'script') {
-      items.push({
-        id: `${group}:${s.dir}`,
-        group,
-        kind: 'script',
-        title: s.name,
-        summary: s.summary,
-        argv: [s.name],
-        cwd: null,
-        dir: s.dir,
-        file: s.entry,
-        writes: null,
-        params: [],
-        can: CAN.script,
-        broken: null,
-        source: s.scope === 'repo' ? 'repo' : 'global',
-      });
-      continue;
-    }
-    // a bundle of pipes or queries: its items when its list can be read, else the bundle as one row
-    const res = catalogs.get(catalogKey(null, s.name));
-    if (res?.ok) {
-      for (const i of catalogItems(group, s.name, null, s.dir, s.name, res)) items.push({ ...i, file: s.entry });
-    } else {
-      items.push({
-        id: `${group}:${s.dir}`,
-        group,
-        kind: 'bundle',
-        title: s.name,
-        // Not listed yet (a bundle runs only once its folder is trusted): running it asks, then shows its own menu.
-        summary: res && !res.ok ? `${s.summary} (run it once to trust it; then its pipes are listed here)` : s.summary,
-        argv: [s.name],
-        cwd: null,
-        dir: s.dir,
-        file: s.entry,
-        writes: null,
-        params: [],
-        can: [],
-        broken: null,
-        source: s.scope === 'repo' ? 'repo' : 'global',
-      });
-    }
+    items.push(...scratchItems(s, catalogs, 0));
   }
 
   for (const r of library?.repos ?? []) {
     if (r.current) continue; // it is "This repo"
     if (r.package) items.push(...catalogItems('repos', r.package, r.dir, r.dir, r.name, catalogs.get(catalogKey(r.dir, r.package))));
-    for (const c of r.commands) items.push(commandItem('repos', c.name, c.summary, r.dir, r.dir, r.name));
+    items.push(...commandItems('repos', r.commands, r.dir, r.dir, r.name));
   }
 
   for (const p of library?.imported ?? []) {
@@ -233,6 +265,8 @@ export function buildItems(src: BrowseSources): BrowseItem[] {
         can: [],
         broken: p.error ?? 'does not load',
         source: `${p.package}@${p.version}`,
+        parent: null,
+        depth: 0,
       });
       continue;
     }
@@ -246,14 +280,57 @@ export function buildItems(src: BrowseSources): BrowseItem[] {
     .map((x) => x.it);
 }
 
-function commandItem(group: GroupId, name: string, summary: string, cwd: string, dir: string, source = 'repo'): BrowseItem {
-  return {
-    id: `${group}:${dir}:${name}`,
+/** A scratch action as rows: a script or bundle is one row, a toolset is a row followed by its tools. */
+function scratchItems(s: LibraryScratchDoc, catalogs: BrowseSources['catalogs'], depth: number): BrowseItem[] {
+  const group: GroupId = s.scope === 'repo' ? 'scratch-repo' : 'scratch-global';
+  const argv = s.path?.length ? s.path : [s.name];
+  const source = s.scope === 'repo' ? 'repo' : 'global';
+  const base = { group, cwd: null, dir: s.dir, file: s.entry, writes: null, params: [] as CatalogParam[], broken: null, source, parent: null, depth };
+  if (s.kind === 'toolset' || s.children?.length) {
+    const kids = (s.children ?? []).flatMap((c) => scratchItems(c, catalogs, depth + 1));
+    const head: BrowseItem = {
+      ...base,
+      id: `${group}:${s.dir}`,
+      kind: 'toolset',
+      title: s.name,
+      summary: s.summary || `${kids.filter((k) => k.depth === depth + 1).length} tools`,
+      argv,
+      can: [],
+    };
+    for (const k of kids) if (k.depth === depth + 1) k.parent = head.id;
+    return [head, ...kids];
+  }
+  if (s.kind === 'script') {
+    return [{ ...base, id: `${group}:${s.dir}`, kind: 'script', title: s.name, summary: s.summary, argv, can: CAN.script }];
+  }
+  // a bundle of pipes or queries: its items when its list can be read, else the bundle as one row
+  const res = depth === 0 ? catalogs.get(catalogKey(null, s.name)) : undefined;
+  if (res?.ok) {
+    return catalogItems(group, s.name, null, s.dir, s.name, res).map((i) => ({ ...i, file: s.entry }));
+  }
+  return [
+    {
+      ...base,
+      id: `${group}:${s.dir}`,
+      kind: 'bundle',
+      title: s.name,
+      // Not listed yet (a bundle runs only once its folder is trusted): running it asks, then shows its own menu.
+      summary: res && !res.ok ? `${s.summary} (run it once to trust it; then its pipes are listed here)` : s.summary,
+      argv,
+      can: [],
+    },
+  ];
+}
+
+/** Custom commands as rows: plain ones, then each toolset with its tools (and its toolsets inside it). */
+function commandItems(group: GroupId, commands: readonly CommandDoc[], cwd: string, dir: string, source: string): BrowseItem[] {
+  const leaf = (c: CommandDoc, parent: BrowseItem | null, depth: number): BrowseItem => ({
+    id: `${group}:${dir}:${(c.argv ?? [c.name]).join(' ')}`,
     group,
     kind: 'command',
-    title: name,
-    summary,
-    argv: [name],
+    title: parent ? (c.argv ?? c.name.split(' ')).at(-1)! : c.name,
+    summary: c.summary,
+    argv: c.argv ?? [c.name],
     cwd,
     dir,
     file: null,
@@ -262,21 +339,112 @@ function commandItem(group: GroupId, name: string, summary: string, cwd: string,
     can: [],
     broken: null,
     source,
+    parent: parent?.id ?? null,
+    depth,
+  });
+  interface Node {
+    head: BrowseItem;
+    leaves: CommandDoc[];
+    sets: Node[];
+  }
+  const roots: Node[] = [];
+  const byPath = new Map<string, Node>();
+  const node = (words: string[]): Node => {
+    const key = words.join(' ');
+    const have = byPath.get(key);
+    if (have) return have;
+    const up = words.length > 1 ? node(words.slice(0, -1)) : null;
+    const made: Node = {
+      head: {
+        id: `${group}:${dir}:${key}`,
+        group,
+        kind: 'toolset',
+        title: words.at(-1)!,
+        summary: '',
+        argv: words,
+        cwd,
+        dir,
+        file: null,
+        writes: null,
+        params: [],
+        can: [],
+        broken: null,
+        source,
+        parent: up?.head.id ?? null,
+        depth: words.length - 1,
+      },
+      leaves: [],
+      sets: [],
+    };
+    byPath.set(key, made);
+    (up ? up.sets : roots).push(made);
+    return made;
   };
+  const plain: BrowseItem[] = [];
+  for (const c of commands) {
+    if (c.toolset) node(c.toolset.split(' ')).leaves.push(c);
+    else plain.push(leaf(c, null, 0));
+  }
+  const out: BrowseItem[] = [...plain];
+  const emit = (n: Node): void => {
+    const count = n.leaves.length + n.sets.length;
+    n.head.summary = `${count} tool${count === 1 ? '' : 's'}`;
+    out.push(n.head);
+    for (const c of n.leaves) out.push(leaf(c, n.head, n.head.depth + 1));
+    for (const k of n.sets) emit(k);
+  };
+  for (const r of roots) emit(r);
+  return out;
 }
 
 // ---- filtering and rows ----
 
 const norm = (s: string): string => s.toLowerCase();
 
-/** Items matching every word of the query, in the title, summary, source or group name. */
+/**
+ * Items matching every word of the query, in the title, summary, source, group name or command words. A match
+ * keeps the rows it sits under (a tool shows with its toolset), and a toolset or saga that matches keeps all of
+ * its own rows, so `etl` finds the set and what is in it.
+ */
 export function filterItems(items: readonly BrowseItem[], query: string): BrowseItem[] {
   const words = norm(query).split(/\s+/).filter(Boolean);
   if (!words.length) return [...items];
   const label = new Map(GROUPS.map((g) => [g.id, g.label]));
+  const hit = new Set<string>();
+  for (const it of items) {
+    const hay = norm(`${it.title} ${it.summary} ${it.source} ${label.get(it.group) ?? ''} ${it.kind} ${it.argv.join(' ')}`);
+    if (words.every((w) => hay.includes(w))) hit.add(it.id);
+  }
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const keep = new Set<string>();
+  const ancestors = (it: BrowseItem): void => {
+    for (let p = it.parent ? byId.get(it.parent) : undefined; p && !keep.has(p.id); p = p.parent ? byId.get(p.parent) : undefined) keep.add(p.id);
+  };
+  for (const id of hit) {
+    keep.add(id);
+    ancestors(byId.get(id)!);
+  }
+  // the rows under a matching branch come along
+  for (const it of items) {
+    for (let p = it.parent ? byId.get(it.parent) : undefined; p; p = p.parent ? byId.get(p.parent) : undefined) {
+      if (hit.has(p.id)) {
+        keep.add(it.id);
+        break;
+      }
+    }
+  }
+  return items.filter((i) => keep.has(i.id));
+}
+
+/** True when `it` has at least one row under it. */
+export const hasChildren = (items: readonly BrowseItem[], it: BrowseItem): boolean => items.some((x) => x.parent === it.id);
+
+/** The rows left once closed branches hide what is under them. */
+export function openRows(items: readonly BrowseItem[], open: ReadonlySet<string>): BrowseItem[] {
+  const byId = new Map(items.map((i) => [i.id, i]));
   return items.filter((it) => {
-    const hay = norm(`${it.title} ${it.summary} ${it.source} ${label.get(it.group) ?? ''} ${it.kind}`);
-    return words.every((w) => hay.includes(w));
+    for (let p = it.parent ? byId.get(it.parent) : undefined; p; p = p.parent ? byId.get(p.parent) : undefined) if (!open.has(p.id)) return false;
+    return true;
   });
 }
 
@@ -364,17 +532,26 @@ export interface BrowserState {
   /** Editing the batch size in the toggles row. */
   editingBatch: boolean;
   status: string | null;
+  /** Ids of the toolsets and sagas that are open. A filter shows every match, open or not. */
+  open: Set<string>;
 }
 
 export function newState(items: readonly BrowseItem[], opts: Partial<RunOptions> = {}, selectId?: string): BrowserState {
-  const s: BrowserState = { items, query: '', sel: 0, scroll: 0, opts: { ...defaultOptions(), ...opts }, values: {}, editingBatch: false, status: null };
-  const at = selectId ? s.items.findIndex((i) => i.id === selectId) : -1;
-  if (at >= 0) s.sel = at;
+  const s: BrowserState = { items, query: '', sel: 0, scroll: 0, opts: { ...defaultOptions(), ...opts }, values: {}, editingBatch: false, status: null, open: new Set() };
+  const target = selectId ? items.find((i) => i.id === selectId) : undefined;
+  if (target) {
+    // open what the remembered row sits in, so it is on screen
+    const byId = new Map(items.map((i) => [i.id, i]));
+    for (let p = target.parent ? byId.get(target.parent) : undefined; p; p = p.parent ? byId.get(p.parent) : undefined) s.open.add(p.id);
+    const at = view(s).items.findIndex((i) => i.id === target.id);
+    if (at >= 0) s.sel = at;
+  }
   return s;
 }
 
 export const view = (s: BrowserState): ViewData => {
-  const items = filterItems(s.items, s.query);
+  const found = filterItems(s.items, s.query);
+  const items = s.query.trim() ? found : openRows(found, s.open);
   return { items, rows: buildRows(items) };
 };
 
@@ -401,6 +578,18 @@ export function settle(s: BrowserState, height: number, v: ViewData = view(s)): 
   s.scroll = Math.max(0, Math.min(Math.max(0, v.rows.length - height), s.scroll));
 }
 
+/** Open or close a toolset or saga, keeping the selection on the same row (or on its parent when that row is gone). */
+export function setOpen(s: BrowserState, id: string, open: boolean): void {
+  const keep = selected(s)?.id;
+  if (open) s.open.add(id);
+  else s.open.delete(id);
+  if (!keep) return;
+  const v = view(s);
+  let at = v.items.findIndex((i) => i.id === keep);
+  if (at < 0) at = v.items.findIndex((i) => i.id === id);
+  s.sel = Math.max(0, at);
+}
+
 /** Change the filter text; the selection goes back to the first match. */
 export function setQuery(s: BrowserState, query: string): void {
   s.query = query;
@@ -410,6 +599,9 @@ export function setQuery(s: BrowserState, query: string): void {
 
 /** The values typed for an item's parameters. */
 export const valuesOf = (s: BrowserState, id: string): ParamValues => s.values[id] ?? {};
+
+/** The key an item's typed values are stored under: a stage shares its saga's. */
+export const valuesKey = (item: Pick<BrowseItem, 'id' | 'valuesFrom'>): string => item.valuesFrom ?? item.id;
 
 export function setValue(s: BrowserState, id: string, name: string, value: string): void {
   s.values[id] = { ...(s.values[id] ?? {}), [name]: value };

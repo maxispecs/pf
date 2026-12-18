@@ -22,6 +22,7 @@ import {
   selected,
   setQuery,
   shellWord,
+  view,
   type BrowseSources,
   type CatalogResult,
 } from '../src/browse/model.js';
@@ -468,4 +469,185 @@ test('a broken item cannot be run, only looked at', () => {
   assert.ok(!r.buttons.some((b) => b.id === 'run' || b.id === 'copy'));
   assert.equal(actionForInput(s, keys('\r')[0]!, r.buttons, r.listHeight), null);
   assert.ok(selected(s)!.broken);
+});
+
+// ---- toolsets: rows under rows ----
+
+function treeSources(): BrowseSources {
+  return {
+    here: {
+      root: '/dev/tools',
+      pkg: null,
+      commands: [
+        { name: 'lint', summary: 'check it', argv: ['lint'] },
+        { name: 'data fetch', summary: 'get it', argv: ['data', 'fetch'], toolset: 'data' },
+        { name: 'data deep dig', summary: 'dig', argv: ['data', 'deep', 'dig'], toolset: 'data deep' },
+        { name: 'data pack', summary: 'pack it', argv: ['data', 'pack'], toolset: 'data' },
+      ],
+    },
+    library: {
+      scratches: [
+        {
+          name: 'etl', scope: 'global', kind: 'toolset', summary: 'the etl', dir: '/h/actions/etl', entry: null, path: ['etl'],
+          children: [
+            { name: 'fetch', scope: 'global', kind: 'script', summary: 'fetch', dir: '/h/actions/etl/fetch', entry: null, path: ['etl', 'fetch'] },
+            { name: 'clean', scope: 'global', kind: 'script', summary: 'clean', dir: '/h/actions/etl/clean', entry: null, path: ['etl', 'clean'] },
+          ],
+        },
+        { name: 'solo', scope: 'global', kind: 'script', summary: 'one', dir: '/h/actions/solo', entry: null },
+      ],
+      repos: [],
+      imported: [],
+    },
+    catalogs: new Map(),
+  };
+}
+
+test('buildItems: a toolset is a row with its tools after it, one level deeper', () => {
+  const items = buildItems(treeSources());
+  assert.deepEqual(
+    items.map((i) => [i.title, i.kind, i.depth, i.parent ? items.find((p) => p.id === i.parent)!.title : null]),
+    [
+      ['lint', 'command', 0, null],
+      ['data', 'toolset', 0, null],
+      ['fetch', 'command', 1, 'data'],
+      ['pack', 'command', 1, 'data'],
+      ['deep', 'toolset', 1, 'data'],
+      ['dig', 'command', 2, 'deep'],
+      ['etl', 'toolset', 0, null],
+      ['fetch', 'script', 1, 'etl'],
+      ['clean', 'script', 1, 'etl'],
+      ['solo', 'script', 0, null],
+    ],
+  );
+  const by = (t: string) => items.find((i) => i.title === t && i.kind === 'toolset')!;
+  assert.deepEqual(by('data').argv, ['data']);
+  assert.deepEqual(items.find((i) => i.title === 'dig')!.argv, ['data', 'deep', 'dig'], 'a tool runs by its whole path');
+  assert.deepEqual(items.filter((i) => i.title === 'fetch' && i.kind === 'script')[0]!.argv, ['etl', 'fetch']);
+  assert.equal(by('data').summary, '3 tools');
+  assert.deepEqual(by('data').can, []);
+  assert.equal(new Set(items.map((i) => i.id)).size, items.length, 'ids are unique');
+});
+
+test('the tree: closed toolsets hide their tools, Enter and the arrows open and close, a filter shows matches in closed sets', () => {
+  const s = newState(buildItems(treeSources()));
+  const r = () => renderBrowser(s, size, rc);
+  const titles = () => view(s).items.map((i) => i.title);
+  assert.deepEqual(titles(), ['lint', 'data', 'etl', 'solo'], 'closed to start');
+  const act = (text: string) => actionForInput(s, keys(text)[0]!, r().buttons, r().listHeight);
+  const go = (text: string) => {
+    const a = act(text);
+    assert.ok(a, text);
+    assert.ok(applyAction(s, a!, () => undefined));
+    return a!;
+  };
+
+  go('\x1b[B'); // down to data
+  assert.equal(selected(s)!.title, 'data');
+  assert.deepEqual(act('\r'), { type: 'open', open: null }, 'Enter on a toolset opens it, never runs it');
+  assert.deepEqual(act('\x1b[C'), { type: 'open', open: true });
+  go('\x1b[C');
+  assert.deepEqual(titles(), ['lint', 'data', 'fetch', 'pack', 'deep', 'etl', 'solo']);
+  assert.equal(selected(s)!.title, 'data', 'the selection stays on the toolset');
+  assert.deepEqual(act('\x1b[C'), { type: 'move', by: 1 }, 'Right on an open toolset steps into it');
+  go('\x1b[B');
+  assert.equal(selected(s)!.title, 'fetch');
+  assert.deepEqual(act('\x1b[D'), { type: 'parent' }, 'Left on a tool goes to its toolset');
+  go('\x1b[D');
+  assert.equal(selected(s)!.title, 'data');
+  go('\x1b[D');
+  assert.deepEqual(titles(), ['lint', 'data', 'etl', 'solo'], 'Left on an open toolset closes it');
+  assert.equal(selected(s)!.title, 'data');
+
+  // the screen: indent, glyphs, the button names the action
+  const text = r().lines.map(stripAnsi).join('\n');
+  assert.match(text, /\+ data/);
+  assert.match(text, /Open ⏎/);
+  go('\r');
+  const open = r().lines.map(stripAnsi).join('\n');
+  assert.match(open, /- data/);
+  assert.match(open, /^ {4}fetch/m);
+  assert.match(open, /Close ⏎/);
+
+  // a filter finds a tool inside a closed set, and keeps the set above it
+  go('\x1b[D');
+  s.open.clear();
+  setQuery(s, 'dig');
+  assert.deepEqual(titles(), ['data', 'deep', 'dig'], 'the matching tool and the toolsets it sits in');
+  setQuery(s, 'etl');
+  assert.deepEqual(titles(), ['etl', 'fetch', 'clean'], 'a matching toolset brings its own tools');
+  assert.equal(actionForInput(s, keys('\x1b[D')[0]!, [], 5), null, 'with a filter typed, the arrows are for the caret');
+  setQuery(s, '');
+  assert.deepEqual(titles(), ['lint', 'data', 'etl', 'solo']);
+});
+
+test('the tree: a click on a toolset row opens it; running a tool inside runs its whole path', () => {
+  const s = newState(buildItems(treeSources()));
+  const r = renderBrowser(s, size, rc);
+  const row = r.buttons.find((b) => b.id === 'item:1')!;
+  const a = actionForInput(s, press(row.x1 + 1, row.row), r.buttons, r.listHeight);
+  assert.deepEqual(a, { type: 'open', open: null, index: 1 });
+  applyAction(s, a!, () => undefined);
+  assert.equal(selected(s)!.title, 'data');
+  assert.ok(s.open.has(selected(s)!.id));
+  s.sel = view(s).items.findIndex((i) => i.title === 'fetch');
+  const it = selected(s)!;
+  assert.deepEqual(buildArgv(it, s.opts, {}), ['data', 'fetch']);
+  assert.match(commandLine(buildArgv(it, s.opts, {}), it.cwd, '/dev/tools'), /^pf data fetch$/);
+});
+
+test('newState opens what the remembered row sits in', () => {
+  const items = buildItems(treeSources());
+  const dig = items.find((i) => i.title === 'dig')!;
+  const s = newState(items, {}, dig.id);
+  assert.equal(selected(s)!.title, 'dig');
+  assert.deepEqual([...s.open].map((id) => items.find((i) => i.id === id)!.title).sort(), ['data', 'deep']);
+});
+
+test('parseLibrary reads the tools of a toolset and the words of a command', () => {
+  const lib = parseLibrary(
+    JSON.stringify({
+      schema: 1,
+      scratches: [{ name: 'etl', scope: 'repo', kind: 'toolset', summary: 's', dir: '/a', entry: null, path: ['etl'], children: [{ name: 'fetch', scope: 'repo', kind: 'script', summary: '', dir: '/a/fetch', entry: null, path: ['etl', 'fetch'], children: [] }, { nope: 1 }] }],
+      repos: [{ name: 'r', dir: '/r', current: false, kind: 'commands', package: null, commands: [{ name: 'data fetch', summary: 'x', argv: ['data', 'fetch'], toolset: 'data' }, { name: 'plain', summary: 'y' }] }],
+    }),
+  )!;
+  assert.deepEqual(lib.scratches[0]!.children!.map((c) => [c.name, c.path]), [['fetch', ['etl', 'fetch']]]);
+  assert.deepEqual(lib.repos[0]!.commands, [{ name: 'data fetch', summary: 'x', argv: ['data', 'fetch'], toolset: 'data' }, { name: 'plain', summary: 'y' }]);
+});
+
+test('a saga is a row with its stages under it; a stage runs from there and shares the saga values', () => {
+  const sagas = [
+    {
+      name: 'deliver',
+      summary: 'Fetch and pack',
+      usage: 'pf etl deliver [--month <month>] [--from <stage>] [--only <stage>] [--dry-run] [--yes] [--batch-size <n>]',
+      params: [{ name: 'month', flag: '--month', type: 'string' as const, required: true, default: null, help: '', choices: null }],
+      writes: true,
+      stages: [
+        { id: 'download', label: 'Download', limit: 1, steps: [{ id: 'fetch', label: 'fetch', kind: 'pipe' as const, writes: false }] },
+        { id: 'pack', label: 'Pack', limit: 1, steps: [{ id: 'zip', label: 'zip', kind: 'shell' as const, writes: true }] },
+      ],
+    },
+  ];
+  const src: BrowseSources = {
+    here: { root: '/dev/etl', pkg: 'etl', commands: [] },
+    library: null,
+    catalogs: new Map<string, CatalogResult>([[catalogKey('/dev/etl', 'etl'), { ok: true, kind: 'pipes', items: [item('copy')], sagas }]]),
+  };
+  const items = buildItems(src);
+  assert.deepEqual(
+    items.map((i) => [i.kind, i.title, i.depth]),
+    [['pipe', 'etl copy', 0], ['saga', 'etl deliver', 0], ['stage', '1. Download', 1], ['stage', '2. Pack', 1]],
+  );
+  const [, saga, s1, s2] = items;
+  assert.deepEqual(saga!.argv, ['etl', 'deliver']);
+  assert.deepEqual(s2!.argv, ['etl', 'deliver', '--from', 'pack']);
+  assert.equal(s1!.writes, false);
+  assert.equal(s2!.writes, true);
+  assert.equal(s2!.valuesFrom, saga!.id);
+  assert.ok(saga!.can.includes('batch'));
+  const st = newState(items);
+  assert.deepEqual(view(st).items.map((i) => i.title), ['etl copy', 'etl deliver'], 'stages are closed to start');
+  assert.deepEqual(buildArgv(s2!, defaultOptions(), { month: '2026-10' }), ['etl', 'deliver', '--from', 'pack', '--month', '2026-10']);
 });

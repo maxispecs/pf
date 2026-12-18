@@ -3,7 +3,7 @@
  * declare inputs and outputs with the builders of an adapter (`dbSource`, `csvSink`, `memorySource`, ...),
  * couple them with `definePipes` and the chain helpers (`from`, `.map`, `.filter`, `.to`, ...).
  */
-export { definePipes, pipeSpec, pipeUsage, type PipeDef, type PipePackage, type PipeRun, type Transformed } from './define.js';
+export { definePipes, pipeSpec, pipeUsage, type PipeDef, type PipePackage, type PipeRun, type SagaDef, type SagaStageDef, type SagaStepDef, type Transformed } from './define.js';
 export { Flow, from, fromRows, concat, collect, count, DEFAULT_BATCH_SIZE, type FlowSource, type ToResult } from './flow.js';
 export {
   convert,

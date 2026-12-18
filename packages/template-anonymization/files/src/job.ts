@@ -3,7 +3,7 @@ import path from 'node:path';
 import { dbSink, dbSource, sql } from '@pulpfixer/plugin-db/api';
 import { ioRef, loadSpec, type AnonymizationSpec, type ConversionSpec, type IoRef, type PipeDef } from '@pulpfixer/plugin-io/api';
 import { s3Sink, s3Source } from '@pulpfixer/plugin-s3/api';
-import type { Connection, End, Job, Project } from './project.js';
+import type { Connection, DataJob, End, Project } from './project.js';
 
 /**
  * From the project's description of a job to the objects that run it: the spec is loaded (and checked
@@ -20,7 +20,7 @@ export class JobError extends Error {
 }
 
 /** A spec file of the project, read only when it is a regular file that stays inside the project. */
-function specPath(project: Project, job: Job): string {
+function specPath(project: Project, job: DataJob): string {
   const file = path.resolve(project.root, job.spec);
   let real: string;
   try {
@@ -34,7 +34,7 @@ function specPath(project: Project, job: Job): string {
 }
 
 /** Load the spec of a job and check it fits: a policy has the tables the job names, a conversion names none. */
-export function loadJobSpec(project: Project, job: Job): AnonymizationSpec | ConversionSpec {
+export function loadJobSpec(project: Project, job: DataJob): AnonymizationSpec | ConversionSpec {
   const spec = loadSpec(specPath(project, job));
   if (spec.kind === 'anonymization') {
     if (!job.tables) throw new JobError(`job ${job.id}: ${job.spec} is an anonymization policy, so the job must say which of its tables it copies ("tables": [${spec.policy.tables.map((t) => `"${t}"`).join(', ')}])`);
@@ -97,7 +97,7 @@ export function endRef(project: Project, role: 'from' | 'to', end: End, table?: 
 }
 
 /** The pipe a job runs, and the flags that choose its tables. */
-export function jobPipe(project: Project, job: Job): { def: PipeDef; args: string[] } {
+export function jobPipe(project: Project, job: DataJob): { def: PipeDef; args: string[] } {
   const spec = loadJobSpec(project, job);
   const summary = job.summary ?? `${job.id}: ${job.spec}`;
   if (spec.kind === 'anonymization') {
@@ -112,7 +112,7 @@ export function jobPipe(project: Project, job: Job): { def: PipeDef; args: strin
 }
 
 /** Make the folders a job writes local files into (a file sink does not create its folder). Not run for a dry run. */
-export function ensureOutputDirs(project: Project, job: Job): void {
+export function ensureOutputDirs(project: Project, job: DataJob): void {
   const conn = project.connections[job.to.connection]!;
   if (conn.type !== 'file') return;
   for (const table of job.tables ?? [undefined]) {

@@ -50,6 +50,8 @@ export interface MonitoredOptions {
  */
 export function runCmdMonitored(cmd: Cmd, opts: MonitoredOptions): Promise<void> {
   const { monitor } = opts;
+  // The pipe a parent run keeps for a pf child is not this command's: a pf it starts must not write to a stray fd 3.
+  const env = opts.env ?? Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'PF_RUN_EVENTS'));
   return new Promise((resolve, reject) => {
     if (monitor.signal.aborted) return reject(new RunCancelled());
     monitor.emit({ type: 'phase', phase: 'running' });
@@ -57,8 +59,8 @@ export function runCmdMonitored(cmd: Cmd, opts: MonitoredOptions): Promise<void>
     // A group of its own on Unix, so the signal reaches what the shell started too.
     const detached = process.platform !== 'win32';
     const child = cmd.shell
-      ? spawn(cmd.argv[0]!, { cwd: cmd.cwd, stdio: ['ignore', 'pipe', 'pipe'], shell: true, env: opts.env ?? process.env, detached })
-      : spawn(cmd.argv[0]!, cmd.argv.slice(1), { cwd: cmd.cwd, stdio: ['ignore', 'pipe', 'pipe'], env: opts.env ?? process.env, detached });
+      ? spawn(cmd.argv[0]!, { cwd: cmd.cwd, stdio: ['ignore', 'pipe', 'pipe'], shell: true, env, detached })
+      : spawn(cmd.argv[0]!, cmd.argv.slice(1), { cwd: cmd.cwd, stdio: ['ignore', 'pipe', 'pipe'], env, detached });
 
     let lines = 0;
     const out = new LineSplitter();

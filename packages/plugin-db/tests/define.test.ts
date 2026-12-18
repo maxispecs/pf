@@ -317,3 +317,45 @@ test('cancelling a running query closes the connection and fails with RunCancell
   await assert.rejects(pending, (e: unknown) => e instanceof RunCancelled);
   assert.ok(d.closed >= 1, 'the connection was closed');
 });
+
+test('a saga of queries: validated at definition, run in stages, with --from and a failing step', async () => {
+  freshHome();
+  const d = installFake();
+  putConnection('billing', { driver: 'fake', form: 'params', params: { host: 'h' }, secrets: {} });
+  d.respond = () => ({ rows: [{ id: 1 }] });
+  const sagas = {
+    close: {
+      summary: 'Fix then report',
+      params: { month: { required: true }, id: { type: 'number' as const, default: 7 } },
+      stages: [
+        { id: 'fix', label: 'Fix', steps: [{ query: 'fix', params: (p: Record<string, unknown>) => ({ id: p.id }) }] },
+        { id: 'report', steps: [{ query: 'monthly' }] },
+      ],
+    },
+  };
+  assert.throws(() => packageWith({ sagas: { x: { summary: '', stages: [{ id: 's', steps: [{ pipe: 'p' }] }] } } }), /no pipes/);
+  assert.throws(() => packageWith({ sagas: { x: { summary: '', stages: [{ id: 's', steps: [{ query: 'nope' }] }] } } }), /does not have/);
+  assert.throws(() => packageWith({ sagas: { monthly: { summary: '', stages: [{ id: 's', steps: [{ query: 'fix' }] }] } } }), /both a saga and a pipe or query/);
+  const p = packageWith({ sagas });
+
+  const r = await run(p, 'close', '--month', '2026-10', '--yes');
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stderr, /stage 1\/2 Fix/);
+  assert.match(r.stderr, /stage 2\/2 report/);
+  assert.ok(d.log.some((l) => /UPDATE/.test(l.text)));
+  assert.ok(d.log.some((l) => /FROM revenue WHERE period = \?/.test(l.text) && l.values[0] === '2026-10'));
+
+  d.log.length = 0;
+  assert.equal((await run(p, 'close', '--month', 'x', '--from', 'report')).code, 0);
+  assert.ok(!d.log.some((l) => /UPDATE/.test(l.text)), 'the first stage was skipped');
+
+  const dry = await run(p, 'close', '--month', 'x', '--dry-run');
+  assert.equal(dry.code, 0, dry.stderr);
+  assert.equal((await run(p, 'close', '--month', 'x', '--from', 'nope')).code, 2);
+
+  const cat = queryCatalog({ name: 'revrec', summary: '', connection: 'billing', queries: { monthly: { summary: 's', run: () => [] }, fix: { summary: 'f', writes: true, run: () => [] } }, sagas });
+  assert.equal(cat.sagas![0]!.writes, true);
+  assert.equal(cat.sagas![0]!.stages[1]!.steps[0]!.writes, false);
+  const list = await run(p);
+  assert.match(list.stdout, /saga: fix > report/);
+});

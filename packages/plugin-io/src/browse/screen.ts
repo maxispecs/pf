@@ -12,6 +12,7 @@ import {
   newState,
   selected,
   setValue,
+  valuesKey,
   valuesOf,
   type BrowseItem,
   type BrowserState,
@@ -78,14 +79,14 @@ export function browseOnce(s: BrowserState, deps: BrowseDeps, o: { cwd: string; 
         case 'quit':
           return done({ type: 'quit' });
         case 'run':
-          if (item && !item.broken) return done({ type: 'run', item, argv: buildArgv(item, s.opts, valuesOf(s, item.id), a.dry ?? undefined) });
+          if (item && !item.broken && item.kind !== 'toolset') return done({ type: 'run', item, argv: buildArgv(item, s.opts, valuesOf(s, valuesKey(item)), a.dry ?? undefined) });
           return;
         case 'params':
           if (item) return done({ type: 'params', item });
           return;
         case 'copy': {
           if (!item) return;
-          const line = commandLine(buildArgv(item, s.opts, valuesOf(s, item.id)), item.cwd, o.cwd);
+          const line = commandLine(buildArgv(item, s.opts, valuesOf(s, valuesKey(item))), item.cwd, o.cwd);
           return flash(deps.copy(line) ? c.green('copied: ') + line : c.yellow('no clipboard tool found; the command is shown above'));
         }
         case 'editor':
@@ -188,14 +189,14 @@ export async function askParams(s: BrowserState, item: BrowseItem): Promise<void
   const c = err();
   process.stderr.write(`${c.bold(item.title)} ${c.dim('parameters (Enter keeps the value, Esc stops)')}\n`);
   for (const p of item.params) {
-    const current = valuesOf(s, item.id)[p.name] ?? (p.default !== null ? String(p.default) : '');
+    const current = valuesOf(s, valuesKey(item))[p.name] ?? (p.default !== null ? String(p.default) : '');
     const hint = [p.type, p.required ? 'required' : null, p.choices ? p.choices.join('|') : null].filter(Boolean).join(', ');
     const v = await ask(`${p.flag} ${c.dim(`(${hint})`)}${p.help ? c.dim(` ${p.help}`) : ''}`, {
       initial: current,
       validate: (t) => (p.type === 'number' && t !== '' && !Number.isFinite(Number(t)) ? 'a number' : p.choices && t !== '' && !p.choices.includes(t) ? `one of ${p.choices.join(', ')}` : null),
     });
     if (v === null) break;
-    setValue(s, item.id, p.name, v);
+    setValue(s, valuesKey(item), p.name, v);
   }
 }
 

@@ -68,17 +68,27 @@ export default ({ io, db, csv, pdf, excel, mx }) =>
 
 **Trust.** Nothing is imported to list or show an action. A bundle's code runs only after you confirm its folder (the same question and `~/.pf/own-trust.json` as a [pipe or query checkout](/plugins/writing-a-pipe-package#running-pf-in-the-package-repo)); without a terminal an untrusted bundle is not loaded. A script is yours: it runs when you run it, and `--dry-run` shows the line first.
 
+### A toolset
+
+```bash
+pf action new etl --toolset                # a folder that holds other actions
+pf action new etl/fetch --summary "Fetch the files"   # a tool inside it (the toolset is created when missing)
+```
+
+A toolset's `action.json` is `{ "summary": "...", "toolset": true }` (no `run`, no `package`), and its subfolders are actions again: `etl/fetch/action.json` is a script, a bundle or a toolset. `pf etl` opens the submenu and `pf etl fetch [args]` runs the tool; a toolset may sit in another up to three levels. A folder in a toolset that has no `action.json` is reported as a problem and skipped (dot folders and `node_modules` are not tools), and symlinks are not followed. A bundle inside a toolset is still trusted folder by folder. A shortcut on a tool runs its whole path.
+
 ## `pf action`
 
 ```bash
 pf action                          # list: this repo's, then the global ones (--json for tools)
-pf action new <name> [--script|--pipes|--queries|--bundle] [--repo|--global] [--summary <text>] [--dry-run]
+pf action new <name> [--script|--pipes|--queries|--bundle|--toolset] [--repo|--global] [--summary <text>] [--dry-run]
+pf action new <set>/<name>         # a tool inside a toolset
 pf action run <name> [args]        # the same as pf <name> [args]
 pf action shortcut <name> bk b     # short names that run it (--remove takes them off)
 pf action rm <name> [--yes] [--dry-run]
 ```
 
-A folder pf cannot read (bad JSON, an unknown key, a bad name) is reported by `pf action` and skipped; the others still work. The manifest is strict: unknown keys are errors. Fields: `summary` (required), exactly one of `run` or `package`, and optionally `shortcuts`, `icon` (a codicon), `featured`, `when` (`changes`, `unpushed`, `pfBehind`), `group`, `contains`, and `interactive` (a boolean, only with `run`: the script reads the keyboard, so pf does not capture its output).
+A folder pf cannot read (bad JSON, an unknown key, a bad name) is reported by `pf action` and skipped; the others still work. The manifest is strict: unknown keys are errors. Fields: `summary` (required), exactly one of `run`, `package` or `"toolset": true`, and optionally `shortcuts`, `icon` (a codicon), `featured`, `when` (`changes`, `unpushed`, `pfBehind`), `group`, `contains`, and `interactive` (a boolean, only with `run`: the script reads the keyboard, so pf does not capture its output).
 
 ## Your own shortcuts
 

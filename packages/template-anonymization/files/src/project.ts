@@ -56,7 +56,8 @@ export interface End {
   mode?: 'create' | 'overwrite';
 }
 
-export interface Job {
+/** A job that copies data: one mxspec spec applied to one table or file, from one end to another. */
+export interface DataJob {
   id: string;
   summary?: string;
   /** The mxspec file, relative to the project. */
@@ -71,10 +72,37 @@ export interface Job {
   to: End;
 }
 
+/**
+ * A job that runs another `pf` command in the project folder (`"pf": ["excel-pack", "build"]`): a step that is not
+ * a copy, such as packing the anonymized files for delivery. pf runs it with no shell, and its progress comes up
+ * into the run view. It writes (so a run asks first) unless `"writes": false`. Under `--dry-run` it is skipped
+ * unless `"dry": true` says the command takes `--dry-run`; `"yes": true` adds `--yes` (the run already asked).
+ */
+export interface PfJob {
+  id: string;
+  summary?: string;
+  pf: string[];
+  writes: boolean;
+  dry: boolean;
+  yes: boolean;
+}
+
+export type Job = DataJob | PfJob;
+
+export const isPfJob = (job: Job): job is PfJob => 'pf' in job;
+
+/** One stage of a set: the jobs run in parallel, and a stage starts when the one before it has worked. */
+export interface SetStage {
+  /** Names the stage for `--from` / `--only` and in the run view. `stage-1`, `stage-2`, ... for a plain list. */
+  id: string;
+  /** Shown in the run view (the id when absent). */
+  label?: string;
+  jobs: string[];
+}
+
 export interface JobSet {
   summary?: string;
-  /** Jobs of one stage run in parallel; a stage starts when the one before it has worked. */
-  stages: string[][];
+  stages: SetStage[];
 }
 
 export interface Project {
@@ -220,9 +248,32 @@ function parseEnd(v: unknown, p: string, role: 'from' | 'to', connections: Recor
 }
 
 const JOB_KEYS = ['summary', 'spec', 'tables', 'from', 'to'] as const;
+const PF_JOB_KEYS = ['summary', 'pf', 'writes', 'dry', 'yes'] as const;
+const MAX_PF_WORDS = 32;
+
+function parsePfJob(id: string, v: Obj, p: string): PfJob {
+  checkKeys(v, PF_JOB_KEYS, p);
+  const words = v.pf;
+  if (!Array.isArray(words) || words.length === 0 || words.length > MAX_PF_WORDS) throw new SpecError(at(p, 'pf'), `must be the words after "pf", a list of 1 to ${MAX_PF_WORDS} texts (for example ["excel-pack", "build"])`);
+  const pf = words.map((w: unknown, i: number) => {
+    if (typeof w !== 'string' || w === '' || /[\u0000-\u001f]/.test(w)) throw new SpecError(`${at(p, 'pf')}[${i}]`, 'must be a non-empty text without control characters');
+    return w;
+  });
+  const flag = (key: 'writes' | 'dry' | 'yes', fallback: boolean): boolean => {
+    const value = v[key];
+    if (value === undefined) return fallback;
+    if (typeof value !== 'boolean') throw new SpecError(at(p, key), 'must be true or false');
+    return value;
+  };
+  const job: PfJob = { id, pf, writes: flag('writes', true), dry: flag('dry', false), yes: flag('yes', false) };
+  const summary = optString(v, 'summary', p);
+  if (summary !== undefined) job.summary = summary;
+  return job;
+}
 
 function parseJob(id: string, v: unknown, p: string, connections: Record<string, Connection>): Job {
-  if (!isObject(v)) throw new SpecError(p, 'a job is an object with "spec", "from" and "to"');
+  if (!isObject(v)) throw new SpecError(p, 'a job is an object with "spec", "from" and "to" (or "pf" for a pf command)');
+  if (v.pf !== undefined) return parsePfJob(id, v, p);
   checkKeys(v, JOB_KEYS, p);
   const spec = relPath(needString(v, 'spec', p), at(p, 'spec'), 'spec');
   if (!spec.endsWith('.mxspec.json')) throw new SpecError(at(p, 'spec'), 'must be an mxspec file named <name>.mxspec.json');
@@ -232,7 +283,7 @@ function parseJob(id: string, v: unknown, p: string, connections: Record<string,
     tables = v.tables.map((t: unknown, i: number) => matches(t, TABLE, `${at(p, 'tables')}[${i}]`, 'the table name'));
     if (new Set(tables.map((t) => t.toLowerCase())).size !== tables.length) throw new SpecError(at(p, 'tables'), 'names a table twice');
   }
-  const job: Job = { id, spec, ...(tables ? { tables } : {}), from: parseEnd(v.from, at(p, 'from'), 'from', connections, tables), to: parseEnd(v.to, at(p, 'to'), 'to', connections, tables) };
+  const job: DataJob = { id, spec, ...(tables ? { tables } : {}), from: parseEnd(v.from, at(p, 'from'), 'from', connections, tables), to: parseEnd(v.to, at(p, 'to'), 'to', connections, tables) };
   const summary = optString(v, 'summary', p);
   if (summary !== undefined) job.summary = summary;
   return job;
@@ -256,7 +307,7 @@ interface Place {
 }
 
 /** The places an end touches, one per table of the job (a job without tables touches one). */
-function places(project: Pick<Project, 'connections'>, job: Job, end: End): Place[] {
+function places(project: Pick<Project, 'connections'>, job: DataJob, end: End): Place[] {
   const conn = project.connections[end.connection]!;
   return (job.tables ?? [undefined]).map((table) => {
     const fill = (s: string): string => s.replace(/\{table\}/g, table ?? '');
@@ -267,7 +318,7 @@ function places(project: Pick<Project, 'connections'>, job: Job, end: End): Plac
 }
 
 /** Does this job write where it reads? (a policy that overwrote its own input would replace real data with fakes) */
-function sameEnds(project: Project, job: Job): string | undefined {
+function sameEnds(project: Project, job: DataJob): string | undefined {
   const from = places(project, job, job.from);
   const to = places(project, job, job.to);
   for (const a of from) {
@@ -282,14 +333,16 @@ function sameEnds(project: Project, job: Job): string | undefined {
 
 function wire(project: Project): void {
   for (const job of Object.values(project.jobs)) {
+    if (isPfJob(job)) continue;
     const same = sameEnds(project, job);
     if (same) throw new SpecError(`jobs.${job.id}`, `reads from and writes to the same place (${same}): that would overwrite the real data with fakes. Write to another database, bucket or folder`);
   }
   for (const [name, set] of Object.entries(project.sets)) {
     set.stages.forEach((stage, i) => {
       const seen = new Map<string, string>();
-      for (const id of stage) {
+      for (const id of stage.jobs) {
         const job = project.jobs[id]!;
+        if (isPfJob(job)) continue;
         for (const t of places(project, job, job.to)) {
           const key = `${t.kind}|${t.connection}|${t.place}`;
           const other = seen.get(key);
@@ -301,6 +354,8 @@ function wire(project: Project): void {
   }
 }
 
+const STAGE_KEYS = ['id', 'label', 'jobs'] as const;
+
 function parseSets(v: unknown, jobs: Record<string, Job>): Record<string, JobSet> {
   if (!isObject(v) || Object.keys(v).length === 0) throw new SpecError('sets', 'must name at least one set: an object of set name to { "stages": [[job ids]] }');
   const sets: Record<string, JobSet> = {};
@@ -309,17 +364,35 @@ function parseSets(v: unknown, jobs: Record<string, Job>): Record<string, JobSet
     matches(name, NAME, p, 'the set name');
     if (!isObject(raw)) throw new SpecError(p, 'a set is an object with "stages"');
     checkKeys(raw, ['summary', 'stages'], p);
-    if (!Array.isArray(raw.stages) || raw.stages.length === 0) throw new SpecError(at(p, 'stages'), 'must be a list of stages, each a list of job ids that may run in parallel');
+    if (!Array.isArray(raw.stages) || raw.stages.length === 0) throw new SpecError(at(p, 'stages'), 'must be a list of stages: each a list of job ids that may run in parallel, or { "id", "label", "jobs" }');
     const used = new Set<string>();
-    const stages = raw.stages.map((stage: unknown, i: number) => {
-      const sp = `${at(p, 'stages')}[${i}]`;
-      if (!Array.isArray(stage) || stage.length === 0) throw new SpecError(sp, 'a stage is a non-empty list of job ids');
-      return stage.map((id: unknown, j: number) => {
+    const ids = new Set<string>();
+    const jobList = (list: unknown, sp: string): string[] => {
+      if (!Array.isArray(list) || list.length === 0) throw new SpecError(sp, 'a stage is a non-empty list of job ids');
+      return list.map((id: unknown, j: number) => {
         if (typeof id !== 'string' || !Object.hasOwn(jobs, id)) throw new SpecError(`${sp}[${j}]`, `${typeof id === 'string' ? `"${id}"` : 'this'} is not one of the jobs (${Object.keys(jobs).join(', ')})`);
         if (used.has(id)) throw new SpecError(`${sp}[${j}]`, `job "${id}" is in this set twice`);
         used.add(id);
         return id;
       });
+    };
+    const stages = raw.stages.map((stage: unknown, i: number): SetStage => {
+      const sp = `${at(p, 'stages')}[${i}]`;
+      let result: SetStage;
+      if (Array.isArray(stage)) {
+        result = { id: `stage-${i + 1}`, jobs: jobList(stage, sp) };
+      } else if (isObject(stage)) {
+        checkKeys(stage, STAGE_KEYS, sp);
+        const id = matches(needString(stage, 'id', sp), NAME, at(sp, 'id'), 'the stage id');
+        const label = optString(stage, 'label', sp);
+        if (label !== undefined && (label.trim() === '' || label.length > 80)) throw new SpecError(at(sp, 'label'), 'must be 1 to 80 characters');
+        result = { id, ...(label !== undefined ? { label } : {}), jobs: jobList(stage.jobs, at(sp, 'jobs')) };
+      } else {
+        throw new SpecError(sp, 'a stage is a list of job ids, or { "id", "label", "jobs" }');
+      }
+      if (ids.has(result.id)) throw new SpecError(sp, `the stage id "${result.id}" is used twice in this set`);
+      ids.add(result.id);
+      return result;
     });
     const summary = optString(raw, 'summary', p);
     sets[name] = { ...(summary !== undefined ? { summary } : {}), stages };

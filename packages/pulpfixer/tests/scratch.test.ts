@@ -336,3 +336,91 @@ test('help lists configured shortcuts with where they come from', () => {
   const r = pf(repo(), home, 'help');
   assert.match(r.out, /pf vv\s+= pf versions\s+\(yours\)/);
 });
+
+test('a toolset action: pf action new makes tools under it, pf <set> <tool> runs them, pf <set> lists them', () => {
+  const home = mkRepo({});
+  const dir = repo();
+  const made = pf(dir, home, 'action', 'new', 'etl/fetch', '--global', '--summary', 'Fetch things');
+  assert.equal(made.code, 0, made.err);
+  const set = path.join(home, 'actions', 'etl');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(set, 'action.json'), 'utf8')), { schema: 1, summary: 'etl tools', toolset: true });
+  assert.deepEqual(fs.readdirSync(path.join(set, 'fetch')).sort(), ['action.json', 'run.sh']);
+  fs.writeFileSync(path.join(set, 'fetch', 'run.sh'), '#!/bin/sh\necho "fetched path=$PF_ACTION_PATH name=$PF_ACTION args=$*"\n', { mode: 0o755 });
+
+  // a second tool goes into the existing toolset; a toolset inside it too
+  assert.equal(pf(dir, home, 'action', 'new', 'etl/pack', '--summary', 'Pack').code, 0);
+  assert.equal(pf(dir, home, 'action', 'new', 'etl/more/deep', '--summary', 'Deep').code, 0);
+  assert.ok(fs.existsSync(path.join(set, 'more', 'deep', 'run.sh')));
+
+  const run = pf(dir, home, 'etl', 'fetch', 'one');
+  assert.equal(run.code, 0, run.err);
+  assert.match(run.out, /fetched path=etl\/fetch name=fetch args=one/);
+  assert.match(pf(dir, home, 'action', 'run', 'etl/fetch', 'two').out, /args=two/);
+  assert.match(pf(dir, home, 'etl', 'more', 'deep').out, /hello from deep/);
+
+  const list = pf(dir, home, 'etl');
+  assert.equal(list.code, 0, list.err);
+  assert.match(list.out, /pf etl fetch/);
+  assert.match(list.out, /pf etl pack/);
+  assert.match(list.out, /pf etl more/);
+
+  const bad = pf(dir, home, 'etl', 'nope');
+  assert.equal(bad.code, 2);
+  assert.match(bad.err, /no tool "nope"/);
+
+  const tree = pf(dir, home, 'action', 'list');
+  assert.match(tree.out, /pf etl\s+global · toolset \(3\)/);
+  assert.match(tree.out, / {2}pf etl fetch\s+global · script/);
+  assert.match(tree.out, / {4}pf etl more deep/);
+  const doc = JSON.parse(pf(dir, home, 'action', 'list', '--json').out) as { actions: { name: string; children?: { name: string; path: string[] }[] }[] };
+  assert.deepEqual(doc.actions[0]!.children!.map((c) => c.name), ['fetch', 'more', 'pack']);
+});
+
+test('a tool cannot be made under something that is not a toolset, nor where a toolset is not', () => {
+  const home = mkRepo({});
+  const dir = repo();
+  assert.equal(pf(dir, home, 'action', 'new', 'solo', '--global').code, 0);
+  const under = pf(dir, home, 'action', 'new', 'solo/tool', '--global');
+  assert.equal(under.code, 1);
+  assert.match(under.err, /solo is not a toolset/);
+  assert.equal(pf(dir, home, 'action', 'new', 'set', '--toolset', '--global').code, 0);
+  const wrongScope = pf(dir, home, 'action', 'new', 'set/x', '--repo');
+  assert.equal(wrongScope.code, 2);
+  assert.match(wrongScope.err, /goes where its toolset is/);
+  assert.equal(pf(dir, home, 'action', 'new', 'qq/rr/ss/tt/uu').code, 2);
+  const deepSet = pf(dir, home, 'action', 'new', 'qq/rr/ss/tt', '--toolset', '--global');
+  assert.equal(deepSet.code, 2);
+  assert.match(deepSet.err, /nest at most 3/);
+  const dry = pf(dir, home, 'action', 'new', 'fresh/tool', '--global', '--dry-run');
+  assert.equal(dry.code, 0);
+  assert.ok(!fs.existsSync(path.join(home, 'actions', 'fresh')));
+});
+
+test('a shortcut on a tool runs it, pf actions lists the tools under a menu, and rm deletes only the tool', () => {
+  const home = mkRepo({});
+  const dir = repo();
+  assert.equal(pf(dir, home, 'action', 'new', 'etl/fetch', '--global', '--summary', 'Fetch').code, 0);
+  assert.equal(pf(dir, home, 'action', 'shortcut', 'etl/fetch', 'ef').code, 0);
+  assert.match(pf(dir, home, 'ef').out, /hello from fetch/);
+
+  const doc = JSON.parse(pf(dir, home, 'actions', '--json', '--all').out) as { actions: { id: string; argv: string[]; menu?: string; origin: string; kind?: string }[] };
+  const tool = doc.actions.find((a) => a.id === 'scratch:etl:fetch');
+  assert.deepEqual(tool?.argv, ['etl', 'fetch']);
+  assert.equal(tool?.menu, 'etl');
+  assert.equal(tool?.origin, 'scratch');
+  assert.ok(!doc.actions.some((a) => a.id === 'scratch:etl'), 'the toolset is a menu, not a button');
+
+  const ctx = buildContext(dir);
+  withHome(home, () => {
+    const entries = entriesFor(ctx).filter((e) => e.origin === 'scratch');
+    assert.deepEqual(entries.map((e) => e.name), ['etl']);
+    assert.equal(entries[0]!.kind, 'toolset');
+    assert.equal(entries[0]!.cli, 'pf etl');
+    assert.equal(entries[0]!.id, undefined);
+  });
+
+  const rm = pf(dir, home, 'action', 'rm', 'etl/fetch', '--yes');
+  assert.equal(rm.code, 0, rm.err);
+  assert.ok(!fs.existsSync(path.join(home, 'actions', 'etl', 'fetch')));
+  assert.ok(fs.existsSync(path.join(home, 'actions', 'etl', 'action.json')));
+});

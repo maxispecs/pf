@@ -85,6 +85,10 @@ A query that changes data must say `writes: true`. Without it, `db.exec`, `db.in
 
 `pf <package> list --json` lists the queries with their params and `writes`; `pf io` in the checkout is the [browser](/plugins/io#the-browser) that runs them.
 
+## Sagas
+
+A package can also declare [sagas](/plugins/io#sagas): `sagas: { close: { summary, params, stages: [{ id: 'fix', steps: [{ query: 'fix' }] }, { id: 'report', steps: [{ query: 'monthly' }, { run: 'node scripts/mail.mjs' }] }] } }`. `pf <package> close --month 2026-10 [--from <stage>] [--only <stage>] [--db <connection>] [--dry-run] [--yes]` runs the stages in order with one question for every step that writes (a query with `writes: true`, a `pf` or `run` step unless `writes: false`). A query step's rows are counted, not printed. Query and saga names share one name space.
+
 ## Publishing with clearance
 
 Name the package `@pulpfixer/query-<name>` and add `"@pulpfixer/plugin-db"` and `"@pulpfixer/kit"` as dependencies. Cellars treats the `@pulpfixer/query-` prefix as **clearance**: a package first published under it is created restricted, so only users with the clearance role can see or install it, and everyone else gets a 404 (the same as a package that does not exist).

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { loadRepoConfig, loadUserConfig, parseShortcuts, setRepoConfigSection, setUserConfigSection, userConfigPath } from '../src/config.js';
-import { actionsDir, findScratchAction, kindOf, listScratchActions, parseActionManifest, scanScratchActions, writeActionManifest } from '../src/scratch-actions.js';
+import { actionsDir, findScratchAction, findScratchPath, flattenActions, kindOf, listScratchActions, parseActionManifest, parseActionRef, scanScratchActions, writeActionManifest } from '../src/scratch-actions.js';
 import { json, mkRepo } from './helpers.js';
 
 function withHome<T>(home: string, fn: () => T): T {
@@ -197,4 +197,103 @@ test('a config file that is not an object is never overwritten', () => {
     assert.equal(fs.readFileSync(userConfigPath(), 'utf8'), '[1]');
     assert.equal(setUserConfigSection('shortcuts', { a: { target: ['x'] } }, { dryRun: true }).ok, false);
   });
+});
+
+test('a toolset manifest has no run or package, and is its own kind', () => {
+  const r = parseActionManifest({ summary: 'ETL tools', toolset: true });
+  assert.ok(r.ok);
+  assert.equal(r.manifest.toolset, true);
+  assert.equal(kindOf(r.manifest), 'toolset');
+  assert.deepEqual(r.manifest.contains, []);
+  for (const extra of [{ run: './x.sh' }, { package: { entry: 'a.mjs' } }, { interactive: true }, { contains: ['pipes'] }]) {
+    const bad = parseActionManifest({ summary: 's', toolset: true, ...extra });
+    assert.ok(!bad.ok, JSON.stringify(extra));
+    assert.match(bad.error, /toolset/);
+  }
+  const notBool = parseActionManifest({ summary: 's', toolset: 'yes', run: 'x' });
+  assert.ok(!notBool.ok);
+  assert.match(notBool.error, /"toolset" must be true or false/);
+});
+
+function makeAction(base: string, rel: string, manifest: unknown, files: Record<string, string> = {}) {
+  const dir = path.join(base, rel);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'action.json'), JSON.stringify(manifest));
+  for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), text);
+}
+
+test('the scan reads a toolset with its tools, nested, and reports a bad tool without failing', () => {
+  const home = mkRepo({});
+  const base = path.join(home, 'actions');
+  makeAction(base, 'etl', { summary: 'ETL', toolset: true });
+  makeAction(base, 'etl/fetch', { summary: 'Fetch', run: './f.sh', shortcuts: ['ef'] });
+  makeAction(base, 'etl/more', { summary: 'More', toolset: true });
+  makeAction(base, 'etl/more/pack', { summary: 'Pack', run: './p.sh' });
+  makeAction(base, 'etl/broken', { summary: 'x' });
+  fs.mkdirSync(path.join(base, 'etl', '.git'));
+  fs.mkdirSync(path.join(base, 'etl', 'node_modules'));
+  fs.mkdirSync(path.join(base, 'etl', 'loose'));
+  makeAction(base, 'solo', script);
+  withHome(home, () => {
+    const { actions, problems } = scanScratchActions();
+    assert.deepEqual(actions.map((a) => a.name), ['etl', 'solo']);
+    const etl = actions[0]!;
+    assert.equal(etl.kind, 'toolset');
+    assert.deepEqual(etl.path, ['etl']);
+    assert.deepEqual(etl.children.map((a) => a.name), ['fetch', 'more']);
+    assert.deepEqual(etl.children[0]!.path, ['etl', 'fetch']);
+    assert.deepEqual(etl.children[1]!.children[0]!.path, ['etl', 'more', 'pack']);
+    assert.equal(actions[1]!.children.length, 0);
+    const bad = problems.map((p) => path.relative(fs.realpathSync(base), p.dir)).sort();
+    assert.deepEqual(bad, ['etl/broken', 'etl/loose']);
+
+    assert.deepEqual(flattenActions(actions).map((a) => a.path.join('/')), ['etl', 'etl/fetch', 'etl/more', 'etl/more/pack', 'solo']);
+    assert.equal(findScratchPath(['etl', 'more', 'pack'])?.manifest.summary, 'Pack');
+    assert.equal(findScratchPath(['etl', 'nope']), undefined);
+    assert.equal(findScratchPath(['fetch']), undefined);
+    // a name is a top-level action; a shortcut may belong to a tool
+    assert.equal(findScratchAction('fetch'), undefined);
+    assert.deepEqual(findScratchAction('ef')?.path, ['etl', 'fetch']);
+  });
+});
+
+test('toolsets nest three deep, and a deeper one is a problem', () => {
+  const home = mkRepo({});
+  const base = path.join(home, 'actions');
+  makeAction(base, 'a', { summary: 's', toolset: true });
+  makeAction(base, 'a/b', { summary: 's', toolset: true });
+  makeAction(base, 'a/b/c', { summary: 's', toolset: true });
+  makeAction(base, 'a/b/c/d', { summary: 's', toolset: true });
+  makeAction(base, 'a/b/c/leaf', { summary: 's', run: 'x' });
+  withHome(home, () => {
+    const { actions, problems } = scanScratchActions();
+    const c = actions[0]!.children[0]!.children[0]!;
+    assert.deepEqual(c.children.map((x) => x.name), ['leaf']);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0]!.error, /nest at most 3/);
+  });
+});
+
+test('symlinked tools are skipped, and parseActionRef takes up to four names', () => {
+  const home = mkRepo({});
+  const base = path.join(home, 'actions');
+  makeAction(base, 'set', { summary: 's', toolset: true });
+  const outside = mkRepo({});
+  makeAction(outside, 'x', { summary: 'x', run: 'x' });
+  fs.symlinkSync(path.join(outside, 'x'), path.join(base, 'set', 'sneaky'));
+  withHome(home, () => assert.equal(listScratchActions()[0]!.children.length, 0));
+  assert.deepEqual(parseActionRef('a/b'), ['a', 'b']);
+  assert.equal(parseActionRef('a/b/c/d/e'), null);
+  assert.equal(parseActionRef('a//b'), null);
+  assert.equal(parseActionRef('A/b'), null);
+});
+
+test('a toolset manifest round-trips through writeActionManifest', () => {
+  const home = mkRepo({});
+  const dir = path.join(home, 'actions', 'set');
+  writeActionManifest(dir, { schema: 1, summary: 'Set', shortcuts: [], toolset: true, contains: [] });
+  const doc = JSON.parse(fs.readFileSync(path.join(dir, 'action.json'), 'utf8')) as Record<string, unknown>;
+  assert.equal(doc.toolset, true);
+  assert.ok(!('contains' in doc));
+  withHome(home, () => assert.equal(listScratchActions()[0]?.kind, 'toolset'));
 });

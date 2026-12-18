@@ -1,14 +1,17 @@
 import os from 'node:os';
 import path from 'node:path';
 import type { Context } from '@pulpfixer/kit/context';
+import { runSession, sessionExit } from '@pulpfixer/kit/run-monitor';
+import { runSaga, SagaError, SagaFailed } from '@pulpfixer/kit/saga';
 import type { Command, Entry } from '@pulpfixer/kit/types';
-import { confirm } from '@pulpfixer/kit/ui/prompt';
 import { takeFlag, takeOption } from '@pulpfixer/kit/util';
 import { definePipes, readKey } from '@pulpfixer/plugin-io/api';
 import { endRef, ensureOutputDirs, jobPipe, loadJobSpec } from './job.js';
-import { jobsOf, planRun, UsageError, type Plan } from './plan.js';
-import { describeEnd, loadProject, PROJECT_FILE, type Project } from './project.js';
-import { runStages, spawnJobs, type JobResult, type StartJob } from './runner.js';
+import { planSaga, processLauncher, type Launcher } from './launch.js';
+import { jobsOf, planRun, selectStages, UsageError, type Plan } from './plan.js';
+import { describeEnd, isPfJob, loadProject, PROJECT_FILE, type Project } from './project.js';
+
+export type { JobLaunch, Launcher } from './launch.js';
 
 /** The command and the folder name of this project: `pf {{name}} ...`. */
 export const NAME = '{{name}}';
@@ -17,9 +20,11 @@ export const SUMMARY = '{{summary}}';
 const USAGE = `Usage:
   pf ${NAME} check                                  validate the project and every spec it uses (reads no data and no key)
   pf ${NAME} connections                            the connections and what they point at
-  pf ${NAME} plan [--set <name> | --job <id>]       the stages a run would go through
-  pf ${NAME} run [--set <name> | --job <id>] [--jobs <n>] [--dry-run] [--yes] [--batch-size <n>]
-                                                  run the jobs, the jobs of a stage in parallel processes
+  pf ${NAME} plan [--set <name> | --job <id>] [--from <stage> | --only <stage>]
+                                                  the stages a run would go through
+  pf ${NAME} run [--set <name> | --job <id>] [--from <stage> | --only <stage>] [--jobs <n>] [--dry-run] [--yes] [--batch-size <n>] [--plain]
+                                                  run the saga: its stages in order, the jobs of a stage in parallel processes,
+                                                  with the stage and each job's progress on the run screen
   pf ${NAME} job <id> [--dry-run] [--yes] [--batch-size <n>]
                                                   one job in this process (what run starts for each job)`;
 
@@ -47,24 +52,27 @@ function wholeNumber(raw: string | undefined, flag: string, max: number): number
   return n;
 }
 
-const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
-
 function describePlan(project: Project, plan: Plan, limit: number): string[] {
   const lines = [`${plan.label}: ${plan.jobs} job${plan.jobs === 1 ? '' : 's'} in ${plan.stages.length} stage${plan.stages.length === 1 ? '' : 's'}, up to ${limit} at once`];
   plan.stages.forEach((stage, i) => {
-    lines.push(`  stage ${i + 1}${stage.length > 1 ? ' (in parallel)' : ''}`);
-    for (const id of stage) {
-      const job = project.jobs[id]!;
-      const tables = job.tables ? ` [${job.tables.join(', ')}]` : '';
-      lines.push(`    ${id}${tables}: ${describeEnd(project, job.from, job.tables?.[0])}  ->  ${describeEnd(project, job.to, job.tables?.[0])}`);
-    }
+    lines.push(`  stage ${i + 1} ${stage.id}${stage.label !== stage.id ? ` (${stage.label})` : ''}${stage.jobs.length > 1 ? ', in parallel' : ''}`);
+    for (const id of stage.jobs) lines.push(`    ${describeJob(project, id)}`);
   });
   return lines;
+}
+
+/** One line about a job: what it reads and writes, or the command it runs. Holds no secret. */
+function describeJob(project: Project, id: string): string {
+  const job = project.jobs[id]!;
+  if (isPfJob(job)) return `${id}: pf ${job.pf.join(' ')}`;
+  const tables = job.tables ? ` [${job.tables.join(', ')}]` : '';
+  return `${id}${tables}: ${describeEnd(project, job.from, job.tables?.[0])}  ->  ${describeEnd(project, job.to, job.tables?.[0])}`;
 }
 
 /** Everything a job needs that can be known without reading data: its spec, its ends, its key. */
 function checkJob(project: Project, id: string, withKey: boolean): void {
   const job = project.jobs[id]!;
+  if (isPfJob(job)) return;
   const spec = loadJobSpec(project, job);
   for (const table of job.tables ?? [undefined]) {
     endRef(project, 'from', job.from, table);
@@ -79,8 +87,10 @@ function check(ctx: Context): number {
   const policies = new Set<string>();
   for (const id of ids) {
     checkJob(project, id, false);
-    const spec = loadJobSpec(project, project.jobs[id]!);
-    if (spec.kind === 'anonymization') policies.add(`${project.jobs[id]!.spec} (key ${spec.policy.key})`);
+    const job = project.jobs[id]!;
+    if (isPfJob(job)) continue;
+    const spec = loadJobSpec(project, job);
+    if (spec.kind === 'anonymization') policies.add(`${job.spec} (key ${spec.policy.key})`);
   }
   out(`${PROJECT_FILE}: ${Object.keys(project.connections).length} connections, ${ids.length} jobs, ${Object.keys(project.sets).length} sets`);
   for (const p of policies) out(`  policy ${p}`);
@@ -101,62 +111,67 @@ function plan(ctx: Context, args: string[]): number {
   const rest = [...args];
   const set = takeOption(rest, '--set');
   const job = takeOption(rest, '--job');
+  const from = takeOption(rest, '--from');
+  const only = takeOption(rest, '--only');
   if (rest.length) return usageError(`unexpected ${rest.join(' ')}`);
   const project = loadProject(ctx.cwd);
-  for (const line of describePlan(project, planRun(project, { set, job }), defaultJobs())) out(line);
+  for (const line of describePlan(project, selectStages(planRun(project, { set, job }), { from, only }), defaultJobs())) out(line);
   return 0;
 }
 
-/** How `run` starts a job: this same program, as a child process (replaceable in tests). */
-export interface Launcher {
-  start(project: Project, argsFor: (id: string) => string[], logDir: string): StartJob;
-}
-
-export const processLauncher: Launcher = {
-  start: (project, argsFor, logDir) => spawnJobs({ command: [process.execPath, ...process.execArgv, process.argv[1]!], argsFor, cwd: project.root, logDir, say }),
-};
-
 const stamp = (d: Date): string => d.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
+
+const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
 
 async function run(ctx: Context, args: string[], launcher: Launcher): Promise<number> {
   const rest = [...args];
   const dryRun = takeFlag(rest, '--dry-run', '-n');
   const yes = takeFlag(rest, '--yes', '-y');
+  const plain = takeFlag(rest, '--plain', '--no-ui');
   const set = takeOption(rest, '--set');
   const jobOpt = takeOption(rest, '--job');
+  const from = takeOption(rest, '--from');
+  const only = takeOption(rest, '--only');
   const limit = wholeNumber(takeOption(rest, '--jobs'), '--jobs', 64) ?? defaultJobs();
   const batch = wholeNumber(takeOption(rest, '--batch-size'), '--batch-size', 1_000_000);
   if (rest.length) return usageError(`unexpected ${rest.join(' ')}`);
 
   const project = loadProject(ctx.cwd);
-  const chosen = planRun(project, { set, job: jobOpt });
+  const full = planRun(project, { set, job: jobOpt });
+  const chosen = selectStages(full, { from, only });
   // Everything that can be wrong before data moves is wrong now: a bad spec, an end, a missing key.
   for (const id of jobsOf(chosen)) checkJob(project, id, true);
 
-  for (const line of describePlan(project, chosen, limit)) say(line);
-  if (!dryRun && !yes && !(await confirm(`Run ${chosen.jobs} job${chosen.jobs === 1 ? '' : 's'} now? Outputs are written.`, false, { flag: '--yes' }))) {
-    say('nothing was run');
+  const logDir = path.join(project.root, '.pf', 'logs', `${stamp(new Date())}-${full.label.replace(/[^a-z0-9]+/g, '-')}`);
+  const t0 = Date.now();
+  const session = await runSession({
+    title: `${NAME} ${full.label}`,
+    dryRun,
+    plain,
+    start: ({ monitor, dryRun: dry, resumeFrom }) => {
+      // "Run again from here" in the view resumes at the stage that failed.
+      const plan = resumeFrom === undefined ? chosen : selectStages(full, { from: resumeFrom });
+      return runSaga(planSaga({ project, plan, name: NAME, limit, batch, logDir, launcher, describe: (id) => describeJob(project, id) }), { monitor, dryRun: dry, yes });
+    },
+  });
+  if (session.ok) {
+    if (!session.value?.ran) return 1;
+    say(`${dryRun ? 'dry run: ' : ''}${chosen.jobs} job${chosen.jobs === 1 ? '' : 's'} in ${chosen.stages.length} stage${chosen.stages.length === 1 ? '' : 's'} worked in ${seconds(Date.now() - t0)}`);
+    return 0;
+  }
+  if (session.cancelled) {
+    say(`${NAME} ${full.label} was cancelled`);
+    return sessionExit(session);
+  }
+  const e = session.error;
+  if (e instanceof SagaError) return usageError(e.message);
+  if (e instanceof SagaFailed) {
+    say(`error: ${e.message}`);
+    say(`  the logs of the jobs are in ${path.relative(process.cwd(), logDir) || logDir}`);
+    say(`  resume with: pf ${NAME} run ${jobOpt !== undefined ? `--job ${jobOpt}` : `--set ${full.label}`} --from ${e.stage}`);
     return 1;
   }
-
-  const logDir = path.join(project.root, '.pf', 'logs', `${stamp(new Date())}-${chosen.label.replace(/[^a-z0-9]+/g, '-')}`);
-  const argsFor = (id: string): string[] => [NAME, 'job', id, '--yes', ...(dryRun ? ['--dry-run'] : []), ...(batch !== undefined ? ['--batch-size', String(batch)] : [])];
-  const t0 = Date.now();
-  const { ok, results } = await runStages(chosen.stages, launcher.start(project, argsFor, logDir), {
-    limit,
-    onStart: (id) => say(`start  ${id}`),
-    onDone: (r) => say(`${r.status === 'ok' ? 'done ' : r.status === 'failed' ? 'FAILED' : 'skip  '} ${r.id}${r.status === 'skipped' ? '  (an earlier job failed)' : `  ${seconds(r.ms)}`}`),
-  });
-  summarize(results, Date.now() - t0, dryRun);
-  return ok ? 0 : 1;
-}
-
-function summarize(results: JobResult[], ms: number, dryRun: boolean): void {
-  const width = Math.max(...results.map((r) => r.id.length));
-  say('');
-  for (const r of results) say(`  ${r.status.padEnd(7)} ${r.id.padEnd(width)}  ${r.status === 'skipped' ? '' : seconds(r.ms)}${r.status === 'failed' && r.log ? `  see ${path.relative(process.cwd(), r.log)}` : ''}`);
-  const bad = results.filter((r) => r.status !== 'ok').length;
-  say(bad === 0 ? `${dryRun ? 'dry run: ' : ''}${results.length} job${results.length === 1 ? '' : 's'} worked in ${seconds(ms)}` : `${results.filter((r) => r.status === 'failed').length} failed, ${results.filter((r) => r.status === 'skipped').length} skipped (${seconds(ms)})`);
+  return failWith(e);
 }
 
 async function job(ctx: Context, args: string[]): Promise<number> {
@@ -165,19 +180,21 @@ async function job(ctx: Context, args: string[]): Promise<number> {
   if (!id || id.startsWith('-')) return usageError('name the job: pf ' + NAME + ' job <id>');
   const project = loadProject(ctx.cwd);
   if (!Object.hasOwn(project.jobs, id)) throw new UsageError(`no job "${id}" (jobs: ${Object.keys(project.jobs).join(', ')})`);
-  const { def, args: choose } = jobPipe(project, project.jobs[id]!);
-  if (!rest.includes('--dry-run') && !rest.includes('-n')) ensureOutputDirs(project, project.jobs[id]!);
+  const data = project.jobs[id]!;
+  if (isPfJob(data)) throw new UsageError(`job "${id}" runs pf ${data.pf.join(' ')}: it is not a data job, \`pf ${NAME} run\` starts it`);
+  const { def, args: choose } = jobPipe(project, data);
+  if (!rest.includes('--dry-run') && !rest.includes('-n')) ensureOutputDirs(project, data);
   const pipes = definePipes({ name: NAME, summary: SUMMARY, pipes: { job: def } });
   return pipes.commands[0]!.run(ctx, ['job', ...choose, ...rest]);
 }
 
 /** `pf {{name}}`: the project's command. `launcher` is how `run` starts jobs. */
-export function projectCommand(launcher: Launcher = processLauncher): Command {
+export function projectCommand(launcher: Launcher = processLauncher()): Command {
   return {
     name: NAME,
     summary: SUMMARY,
     group: 'Tools',
-    usage: `pf ${NAME} [check|connections|plan|run|job] [--set <name>] [--job <id>] [--jobs <n>] [--dry-run] [--yes]`,
+    usage: `pf ${NAME} [check|connections|plan|run|job] [--set <name>] [--job <id>] [--from <stage>] [--jobs <n>] [--dry-run] [--yes]`,
     async run(ctx, args) {
       const [sub, ...rest] = args;
       try {

@@ -118,6 +118,10 @@ A conversion or an anonymization policy can also be an **mxspec** file, pf's JSO
 - `pf io check specs/orders.mxspec.json` validates a spec and shows what it does (it reads no data and no key); `pf io convert specs/orders.mxspec.json sample.csv --limit 5` runs it over a file (add `--table users` for a policy). Use them before wiring the spec into a pipe. A spec error names the JSON path of the problem; fix it there, never work around it in code.
 - Do the same review for a JSON policy as for a code one: a rule for every column, and no `keep` on a column that could identify a person.
 
+### Sagas
+
+A delivery that is several pipes and other commands in order is a **saga**: `sagas: { deliver: { summary, params?, stages: [{ id, label?, limit?, steps: [{ pipe: 'name', params? }, { pf: ['words'], writes?, dry?, yes? }, { run: 'shell line', writes?, cwd? }] }] } }` next to `pipes`. `pf {{name}} deliver [--from <stage>] [--only <stage>] [--dry-run] [--yes]` runs the stages in order under the progress screen and asks once. Keep every pipe runnable on its own; a `pf` or `run` step writes unless `writes: false` and is skipped under `--dry-run` (a `pf` step may say `dry: true` when the command takes `--dry-run`). Pipe, saga and query names share one name space, and a pipe step must name a pipe of this package. Test a saga through `plugin.commands[0].run(ctx, ['deliver', '--yes'])` with memory ends.
+
 ## Running pf in this repo
 
 The global pf, run here, treats this checkout as `@pulpfixer/pipe-{{name}}`. The menu and `pf actions --all` list one action per pipe (`{{name}}:<pipe>`, icon `play`) and a dry-run twin (`{{name}}:<pipe>:dry-run`, icon `beaker`). None is a button until `pf actions feature {{name}}:<pipe>`. The first run asks before loading this build; `pf repo` remembers the yes. Update `@pulpfixer/plugin-io` when the command works but the actions do not appear.

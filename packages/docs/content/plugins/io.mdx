@@ -90,16 +90,63 @@ The outputs are closed after the body ran, and each is told whether the pipe wor
 - an **EventBridge** output holds its events until the pipe has worked and sends them then, so a failed pipe sends nothing (EventBridge cannot take an event back, so a call that fails part-way leaves the earlier events sent, and the error says how many);
 - if one output fails to commit, the outputs after it are told to discard.
 
+## Sagas
+
+A **saga** is one named run in **stages** that go in order (download, anonymize, pack), each stage with **steps** that may run side by side. A step is a pipe or query of the same package (run in this process), a `pf` command (a child process whose progress comes up to the screen) or a shell command. A pipe package declares sagas next to its pipes, a query package next to its queries:
+
+```ts
+export default definePipes({
+  name: 'delivery',
+  summary: 'Monthly delivery',
+  pipes: { 'fetch-users': { ... }, 'fetch-orders': { ... }, 'anon-users': { ... } },
+  sagas: {
+    deliver: {
+      summary: 'Fetch, anonymize and pack a month',
+      params: { month: { required: true, help: 'YYYY-MM' } },
+      stages: [
+        { id: 'download', label: 'Download', steps: [{ pipe: 'fetch-users' }, { pipe: 'fetch-orders' }] },
+        { id: 'anonymize', limit: 2, steps: [{ pipe: 'anon-users', params: (p) => ({ month: p.month }) }] },
+        { id: 'pack', steps: [{ pf: ['excel-pack', 'build'] }, { run: 'tar czf out.tgz out/', cwd: 'build' }] },
+      ],
+    },
+  },
+});
+```
+
+`pf delivery deliver --month 2026-10 [--from <stage>] [--only <stage>] [--dry-run] [--yes] [--plain]` runs it (a pipe package adds `--batch-size`, a query package `--db`). Pipes, queries and sagas share one name space (a clash is an error when the package loads), and a pipe or query step must name one the package has.
+
+| Step | Runs | Notes |
+|------|------|-------|
+| `{ pipe: 'name', params? }` | the pipe, in this process | `params` is an object or a function of the saga's parameters; without it, parameters of the same name are passed on |
+| `{ query: 'name', params? }` | the query, in this process | the rows are counted, not printed |
+| `{ pf: ['words', ...] }` or `pf: (p) => [...]` | `pf <words>` as a child process, no shell | writes unless `writes: false`; `yes: true` adds `--yes`; **skipped under `--dry-run`** unless `dry: true` (then it gets `--dry-run`) |
+| `{ run: 'shell line' }` or `run: (p) => '...'` | the line through the shell, in the folder pf runs in or `cwd` | writes unless `writes: false`; skipped under `--dry-run` |
+
+A step has an `id` (unique in its stage, derived from what it runs when absent) and a `label`. A stage has `id`, optional `label` and `limit` (steps at once, default 1).
+
+What a saga promises:
+
+- **One question** for the whole saga, listing every step that changes data; none under `--dry-run` or when nothing writes. The steps then run with the question answered.
+- Stages **in order**. After a step fails no new step starts, the running ones finish, and the later stages are skipped. There is **no transaction across stages**: a stage that finished stays done, and the error names the stage to resume from (`--from <stage>`).
+- `--from <stage>` starts at a stage, `--only <stage>` runs just that one (they exclude each other; an unknown stage is exit 2).
+- Cancel stops the running steps (a pipe rolls back; a child pf gets SIGTERM, then SIGKILL).
+
+On a terminal the progress screen adds the saga: the header says `stage 2 of 3: anonymize`, finished and later stages take a line each, the current stage lists its steps with a status, and the running steps show their own phase and **progress bars**. Log lines carry a dim `stage › step` prefix, and `t` switches the log between every step and the selected one (the up and down arrows pick a step). After a failure a **Resume from <stage>** button (`u`) starts again at the stage that failed. Without a terminal the plain lines say `== stage 2/3 anonymize` and `-- users done 3.1s`, with `[step]` in front of log lines while steps run in parallel.
+
+A `pf` step shows its progress because the child reports it: when `PF_RUN_EVENTS=fd:3` is set, a pf run writes its run events as JSON lines (`{ "v": 1, "e": ... }`) to file descriptor 3 instead of opening a screen, and `runPfMonitored` (kit) validates them (64 KiB per line, known shapes) and feeds them to the step. The child's plain output goes to the step's log. A saga inside a child is flattened into notes of the parent step.
+
+`pf <package> list` prints each saga with its stages, and `list --json` adds `sagas` (additive: name, summary, usage, params, writes, stages with steps `id`, `label`, `kind`, `writes`). In the [browser](#the-browser) a saga is a row you open to see its stages; Enter on the saga runs it all, Enter on a stage runs it **from that stage** with the saga's parameter values. The menu and `pf actions` get an entry and a dry-run entry per saga (group `sagas`).
+
 ## The browser
 
 `pf io` in a terminal (also `pf io browse`) lists **everything pf can run** in one screen, grouped:
 
 - **This repo**: when you are in a pipe or query package checkout, its pipes or queries, and the custom commands of its `pulpfixer.json`;
-- **Scratch (this repo)** and **Scratch (global)**: your [scratch actions](/commands/scratch-actions): scripts, and the pipes and queries of a bundle;
+- **Scratch (this repo)** and **Scratch (global)**: your [scratch actions](/commands/scratch-actions): scripts, and the pipes and queries of a bundle (a toolset is a row that opens to its tools);
 - **Scratch repos**: the repos in your repos folder (`pf suite config reposDir`) that are pipe or query packages or have custom commands;
 - **Imported**: pipe and query packages installed with `pf plugin install`.
 
-Type to filter (every word must match the name, summary, source or group). Move with the arrows, click a row to select it. The strip below shows what the item is, the exact command (`$ pf billing copy --from ...`) and its parameters. Clickable toggles set `--dry-run`, `--yes` ("skip the question"), `--plain` and `--batch-size`; only the ones the item's command accepts can be switched. Buttons: **Run** (Enter), **Dry run** (Ctrl-D), **Params** (Ctrl-P: asks for each parameter), **Editor** (Ctrl-O, `cursor <folder>`), **Reveal** (Ctrl-R, the file manager), **Copy** (Ctrl-Y, the command on the clipboard), **Quit** (Esc). Tab flips the dry-run toggle.
+Rows that hold others (a **toolset**, a [saga](#sagas)) open with Enter (toolset) or the right arrow and close with the left arrow, which on a child goes to its parent; a filter shows every match with its parents. Type to filter (every word must match the name, summary, source or group). Move with the arrows, click a row to select it. The strip below shows what the item is, the exact command (`$ pf billing copy --from ...`) and its parameters. Clickable toggles set `--dry-run`, `--yes` ("skip the question"), `--plain` and `--batch-size`; only the ones the item's command accepts can be switched. Buttons: **Run** (Enter), **Dry run** (Ctrl-D), **Params** (Ctrl-P: asks for each parameter), **Editor** (Ctrl-O, `cursor <folder>`), **Reveal** (Ctrl-R, the file manager), **Copy** (Ctrl-Y, the command on the clipboard), **Quit** (Esc). Tab flips the dry-run toggle.
 
 Run leaves the screen, runs `pf <command>` as a child on your terminal (the progress screen above, with *Back to browser* in place of *Quit*), waits for a key and comes back to the same row; the last item you ran is selected next time. An item that cannot load (a package that fails to import, a checkout that is not trusted yet) is listed dimmed with the reason and cannot be run. A bundle that is not trusted yet is listed as one row: running it asks, then its pipes are listed.
 

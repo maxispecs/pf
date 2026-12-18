@@ -3,7 +3,7 @@ import { findScratchAction } from '@pulpfixer/kit/scratch-actions';
 import { err } from '@pulpfixer/kit/ui/palette';
 import { badge, termLine } from '@pulpfixer/kit/ui/text';
 import { allCommands, findCommand } from './commands/index.js';
-import { runCustom } from './menu.js';
+import { runCustomPath } from './menu.js';
 import { runScratchAction } from './scratch.js';
 import { findConfiguredShortcut, reservedWith } from './shortcutconfig.js';
 
@@ -16,7 +16,8 @@ export async function runTarget(ctx: Context, argv: string[]): Promise<number | 
   if (!first) return null;
   const cmd = findCommand(first);
   if (cmd) return cmd.run(ctx, rest);
-  if (ctx.config.commands[first]) return runCustom(ctx, first, rest);
+  const custom = await runCustomPath(ctx, argv);
+  if (custom !== null) return custom;
   const action = findScratchAction(first, ctx.repo?.root);
   if (action) return runScratchAction(ctx, action, rest);
   return null;

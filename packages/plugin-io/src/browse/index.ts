@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { Context } from '@pulpfixer/kit/context';
+import { listTools } from '@pulpfixer/kit/config';
 import { detectPackageRepo } from '@pulpfixer/kit/detect/package-repo';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { canUseScreen } from '@pulpfixer/kit/ui/screen';
@@ -23,7 +24,10 @@ export function hereOf(ctx: Context): BrowseSources['here'] {
   return {
     root,
     pkg: pkg?.name ?? null,
-    commands: Object.entries(ctx.config.commands).map(([name, def]) => ({ name, summary: def.description ?? def.run })),
+    commands: [
+      ...Object.entries(ctx.config.commands).map(([name, def]) => ({ name, summary: def.description ?? def.run, argv: [name] })),
+      ...listTools(ctx.config).map((t) => ({ name: t.path.join(' '), summary: t.cmd.description ?? t.cmd.run, argv: t.path, toolset: t.toolset.join(' ') })),
+    ],
   };
 }
 
@@ -51,6 +55,8 @@ export function itemsDocument(items: readonly BrowseItem[], cwd: string): unknow
       params: i.params.map((p) => ({ name: p.name, flag: p.flag, type: p.type, required: p.required })),
       broken: i.broken,
       source: i.source,
+      parent: i.parent,
+      depth: i.depth,
     })),
   };
 }
@@ -61,12 +67,13 @@ function printList(items: readonly BrowseItem[], cwd: string): void {
     process.stdout.write(`${c.dim('Nothing to run yet.')} ${c.dim('Make a scratch with')} ${termLine('pf sdk', c)}\n`);
     return;
   }
-  const width = Math.min(34, Math.max(...items.map((i) => i.title.length)));
+  const width = Math.min(34, Math.max(...items.map((i) => i.title.length + 2 * i.depth)));
   for (const row of buildRows(items)) {
     if (row.type === 'header') process.stdout.write(`\n${c.bold(row.label)} ${c.dim(String(row.count))}\n`);
     else {
       const i = items[row.index]!;
-      process.stdout.write(`  ${i.broken ? c.dim(i.title.padEnd(width)) : i.title.padEnd(width)}  ${c.dim(i.broken ?? i.summary)}${i.writes === true ? c.yellow('  writes') : ''}\n`);
+      const title = `${'  '.repeat(i.depth)}${i.title}`.padEnd(width);
+      process.stdout.write(`  ${i.broken ? c.dim(title) : title}  ${c.dim(i.broken ?? i.summary)}${i.writes === true ? c.yellow('  writes') : ''}\n`);
     }
   }
   process.stdout.write(`\n${c.dim(`Run one with pf <name> [pipe]; in a terminal, ${commandLine(['io'], null, cwd)} opens the browser.`)}\n`);

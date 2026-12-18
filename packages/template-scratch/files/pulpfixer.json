@@ -13,6 +13,15 @@
       "group": "Sample",
       "icon": "list-tree",
       "featured": true
+    },
+    "sample": {
+      "description": "Sample tools: a toolset opens a submenu (pf sample hello, pf sample count <file>)",
+      "group": "Sample",
+      "icon": "tools",
+      "commands": {
+        "hello": { "run": "pnpm --silent start hello", "description": "Greet someone: pf sample hello [name]" },
+        "count": { "run": "pnpm --silent start count", "description": "Lines, words and characters of a file: pf sample count <file>" }
+      }
     }
   },
   "actions": {

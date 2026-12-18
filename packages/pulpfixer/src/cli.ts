@@ -7,7 +7,7 @@ import { runConfigured } from './userrun.js';
 import { suggestCreate } from './unknown.js';
 import { runDevCycle } from './devcycle.js';
 import { localRoot, runLocalMenu } from './local.js';
-import { printList, runCustom, runMenu } from './menu.js';
+import { printList, runCustomPath, runMenu } from './menu.js';
 import { printBanner } from '@pulpfixer/kit/ui/banner';
 import { printLost } from '@pulpfixer/kit/ui/lost';
 import { printActionArt } from './art/index.js';
@@ -80,7 +80,7 @@ export function wantsLogo(first: string | undefined): boolean {
 }
 
 function suggest(name: string, ctx: Context): string[] {
-  const names = [...allCommands().map((x) => x.name), ...Object.keys(ctx.config.commands)];
+  const names = [...allCommands().map((x) => x.name), ...Object.keys(ctx.config.commands), ...Object.keys(ctx.config.toolsets ?? {})];
   return names.filter((n) => n.startsWith(name.slice(0, 2)) || n.includes(name) || name.includes(n)).slice(0, 4);
 }
 
@@ -142,7 +142,8 @@ export async function main(argv: string[]): Promise<number> {
     printActionArt(cmd.name, rest);
     return cmd.run(ctx, rest);
   }
-  if (ctx.config.commands[first]) return runCustom(ctx, first, rest);
+  const custom = await runCustomPath(ctx, argv);
+  if (custom !== null) return custom;
   // Your shortcuts, the repo's shortcuts and scratch actions come after everything pf itself has.
   const configured = await runConfigured(ctx, first, rest);
   if (configured !== null) return configured;

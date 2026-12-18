@@ -49,17 +49,38 @@ It follows the [mxspec principles](/mxspec): data not code, strict keys with a g
 
 **What `check` refuses**: an unknown connection, job or set; a path with `..`; a job that **writes where it reads** (it would replace real data with fakes); two jobs of one stage that write the same place; a spec of the wrong kind for the job (a policy without `tables`, a conversion with them) or with a table the policy does not have.
 
+## Stages, labels and `pf` jobs
+
+A run is a [saga](/plugins/io#sagas): the stages of a set in order, each job a step. A stage is a list of job ids, or an object that names it:
+
+```json
+"sets": {
+  "deliver": {
+    "summary": "Anonymize, then pack for delivery",
+    "stages": [
+      { "id": "download", "label": "Download", "jobs": ["fetch-dump"] },
+      { "id": "anonymize", "label": "Anonymize the tables", "jobs": ["users", "orders"] },
+      { "id": "pack", "label": "Pack for delivery", "jobs": ["orders-archive", "zip"] }
+    ]
+  }
+}
+```
+
+A plain list gets the id `stage-1`, `stage-2`, ... Ids are unique in a set, `label` is optional. Both forms can be mixed. `pf <name> run --from <stage>` starts at a stage and `--only <stage>` runs one (also for `plan`).
+
+A job that is not a copy is a **`pf` job**: `"zip": { "pf": ["excel-pack", "build"] }` runs `pf excel-pack build` in the project folder, with no shell. Keys: `pf` (the words after `pf`, 1 to 32 texts), `summary`, `writes` (default `true`: the run asks before it, set `false` for a read), `dry` (default `false`: under `--dry-run` the job is **skipped** unless `dry: true` says the command takes `--dry-run`, which pf then adds) and `yes` (adds `--yes`, since the run already asked). A pf job has no spec, ends or tables, and is not checked for writing the same place as another job of its stage.
+
 ## Running
 
 ```
 pf <name> check                              validate the project and every spec (no data, no key)
 pf <name> connections                        what each connection points at
-pf <name> plan [--set <name> | --job <id>]   the stages a run goes through
-pf <name> run [--set <name> | --job <id>] [--jobs <n>] [--dry-run] [--yes] [--batch-size <n>]
+pf <name> plan [--set <name> | --job <id>] [--from <stage> | --only <stage>]   the stages a run goes through
+pf <name> run [--set <name> | --job <id>] [--from <stage> | --only <stage>] [--jobs <n>] [--dry-run] [--yes] [--batch-size <n>] [--plain]
 pf <name> job <id>                           one job in this process (what run starts for each job)
 ```
 
-`run` checks every job first (specs, ends and the keys, which it only reads to know they exist), shows the plan, asks once, then starts one `pf <name> job <id> --yes` **child process** per job, at most `--jobs` at a time (default up to 4). Each child reads the key itself, so the key is never on a command line or in the runner; its output is shown with the job id in front and kept in `.pf/logs/<time>-<set>/<id>.log` (mode 0600). When a job fails, no new job starts in its stage, the running ones finish and the later stages are skipped. Exit code 0 when every job worked, 1 on a failure, 2 for a usage error. Without a terminal, `run` needs `--yes` (or `--dry-run`).
+`run` checks every job first (specs, ends and the keys, which it only reads to know they exist), shows the plan, asks once, then starts one `pf <name> job <id> --yes` **child process** per job, at most `--jobs` at a time (default up to 4). Each child reads the key itself, so the key is never on a command line or in the runner; its progress comes up into the run screen (the stage, each job's bars and log) and its output is kept in `.pf/logs/<time>-<set>/<id>.log` (mode 0600). When a job fails, no new job starts in its stage, the running ones finish and the later stages are skipped; the message names the stage to resume from (`--from`), and the screen has a **Resume** button. Exit code 0 when every job worked, 1 on a failure, 130 when cancelled, 2 for a usage error. Without a terminal (or with `--plain`) the plain lines are printed, and `run` needs `--yes` (or `--dry-run`).
 
 Keyed rules give the same fake for the same value in every process, so a foreign key still matches across tables copied by different jobs. The one exception is a `scrub` rule with `known`, which learns names from the earlier tables **of its own process**: put those tables in one job, in the policy's order.
 

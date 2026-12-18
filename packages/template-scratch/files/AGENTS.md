@@ -10,13 +10,13 @@
 | `src/cli.ts` | `main(args, io)`: the commands (`hello`, `count`, `help`), returns the exit code; output goes through `io` so tests can capture it |
 | `src/index.ts` | the entry point: runs `main` on the command line arguments |
 | `tests/*.test.ts` | `node:test` tests for the library and the CLI |
-| `pulpfixer.json` | pf's view of the repo: `hello` and `list` (`pf hello`, `pf list`), the featured `dev`, `test` and `repo` buttons, and the `id` that `pf rp` owns (keep it) |
+| `pulpfixer.json` | pf's view of the repo: `hello` and `list` (`pf hello`, `pf list`), the `sample` toolset (`pf sample hello`, `pf sample count <file>`), the featured `dev`, `test` and `repo` buttons, and the `id` that `pf rp` owns (keep it) |
 
 ## Running it
 
 - `pf r` (`pnpm dev`): runs the CLI and reruns it on every change.
 - `pnpm start <command> [args]`: runs it once (`pnpm start count README.md`).
-- `pf hello [name]`: the sample command from `pulpfixer.json`. Add a command there to make anything here a `pf <command>` and a menu entry.
+- `pf hello [name]`: the sample command from `pulpfixer.json`. Add a command there to make anything here a `pf <command>` and a menu entry; group related ones in a **toolset** (a `commands` entry that holds `commands` instead of a `run`, like `sample`: `pf sample hello` opens as a submenu in the menu).
 - `pf list`: lists this repo's commands (`pnpm ask`, which `pf rp` installs). The Repo Identity card also shows dev, test and pf repo.
 - `pnpm test`, `pnpm typecheck` (or `pf test`).
 

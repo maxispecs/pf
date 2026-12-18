@@ -38,6 +38,28 @@ Older pf versions called it `pf.json`. pf still reads a `pf.json` when the repo 
 
 Built-in names (`dev`, `build`, `test`, `lint`, `install`) override detection. `deploy:staging`, `deploy:production`, `publish:staging` and `doc` override those commands. A plain `deploy` entry is the repo's own deploy when it names no environment: `pf deploy` (`pf d`) runs it when there is no staging or production target, and always asks first, like production. Any other name shows up in the menu and runs with `pf <name>`, for example `pf seed`.
 
+### Toolsets
+
+A `commands` entry that holds `commands` instead of a `run` is a **toolset**: `pf data` opens a submenu of its tools and `pf data fetch [args]` runs one of them. Tools may be toolsets again, up to three levels.
+
+```json
+{
+  "commands": {
+    "data": {
+      "description": "Data tools",
+      "icon": "database",
+      "commands": {
+        "fetch": { "run": "pnpm start fetch" },
+        "clean": { "run": "pnpm start clean", "description": "Remove temp files" },
+        "reports": { "commands": { "monthly": { "run": "pnpm start report monthly" } } }
+      }
+    }
+  }
+}
+```
+
+The toolset itself takes `description`, `group`, `icon`, `featured`, `when` and `menu`. A tool takes the same fields as a command (`run`, `description`, `cwd`, `icon`, ...). Names are short names (lowercase letters, digits, `-` and `_`). An entry that is neither (no `run`, no `commands`) is dropped, as before; an older pf ignores a toolset. With no terminal `pf data` prints the list of tools. In `pf actions` a tool's id is `data:fetch` and its default `menu` is `data`, so the Repo Identity card groups the tools under one parent icon (an `actions` override still wins). The [`pf io` browser](/plugins/io#the-browser) shows a toolset as a row you open with Enter or the right arrow.
+
 ## actions
 
 ```json
