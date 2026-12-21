@@ -25,6 +25,8 @@
 	let actionButtons = [];
 	/** The parent icon whose menu is open. Page state: a refresh that does not change the buttons leaves it open. */
 	let openMenuId = null;
+	/** The open menu stays until closed (a click or key opened it); an unpinned one is a hover and closes on leaving. */
+	let menuPinned = false;
 
 	// A native `title` tooltip does not show reliably in this webview, so the buttons' labels are drawn as a hint.
 	const HINT_DELAY_MS = 400;
@@ -67,6 +69,10 @@
 
 	function showHint(anchor, immediate) {
 		clearTimeout(hintTimer);
+		// The open menu replaces the hint of its own icon.
+		if (anchor.dataset.menu && anchor.dataset.menu === openMenuId) {
+			return;
+		}
 		hintAnchor = anchor;
 		if (immediate || hintShown || Date.now() - hintClosedAt < HINT_WARM_MS) {
 			placeHint();
@@ -206,10 +212,59 @@
 		return button.items.filter(item => item && typeof item.id === 'string' && item.id && typeof item.label === 'string');
 	}
 
+	/**
+	 * A click on a parent icon. A menu opened by hovering stays open (the click pins it, so leaving does not close it);
+	 * a click on a pinned one closes it. Keyboard and touch have no hover, so for them this is the way in.
+	 */
 	function toggleMenu(id) {
-		openMenuId = openMenuId === id ? null : id;
+		if (openMenuId === id && menuPinned) {
+			openMenuId = null;
+		} else {
+			openMenuId = id;
+			menuPinned = true;
+		}
 		syncMenu();
 	}
+
+	// The menu also opens when the pointer rests on its parent icon and closes shortly after it leaves both.
+	const MENU_OPEN_MS = 120;
+	const MENU_CLOSE_MS = 250;
+	let menuTimer = 0;
+
+	function scheduleMenu(id) {
+		clearTimeout(menuTimer);
+		if (id) {
+			if (openMenuId === id) {
+				return;
+			}
+			menuTimer = setTimeout(() => {
+				hideHint();
+				openMenuId = id;
+				menuPinned = false;
+				syncMenu();
+			}, openMenuId ? 0 : MENU_OPEN_MS);
+		} else if (openMenuId && !menuPinned) {
+			menuTimer = setTimeout(() => {
+				if (!menuPinned) {
+					openMenuId = null;
+					syncMenu();
+				}
+			}, MENU_CLOSE_MS);
+		}
+	}
+
+	document.addEventListener('mouseover', event => {
+		const target = event.target instanceof Element ? event.target : null;
+		const opener = target ? target.closest('[data-menu]') : null;
+		if (opener && opener.dataset.menu) {
+			scheduleMenu(opener.dataset.menu);
+		} else if (target && target.closest('.action-menu')) {
+			clearTimeout(menuTimer);
+		} else {
+			scheduleMenu(null);
+		}
+	});
+	document.documentElement.addEventListener('mouseleave', () => scheduleMenu(null));
 
 	/**
 	 * The open menu, an overlay under its icon (inline under the card when the view is too short; see placeMenu).
@@ -228,6 +283,7 @@
 		}
 		if (!parent) {
 			openMenuId = null;
+			menuPinned = false;
 			return;
 		}
 		const menu = h('div', 'action-menu');

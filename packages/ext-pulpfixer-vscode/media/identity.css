@@ -240,9 +240,9 @@ body.compact .lines { display: none; }
 	display: flex;
 	flex-direction: column;
 	margin-top: 4px;
-	padding: 2px;
+	padding: 1px;
 	border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
-	border-radius: 6px;
+	border-radius: 5px;
 	background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
 }
 /* The overlay: over the rows below the card, under its icon. identity.js sets `left` / `top` and keeps it in view. */
@@ -252,7 +252,7 @@ body.compact .lines { display: none; }
 	left: 0;
 	z-index: 20;
 	width: max-content;
-	min-width: 140px;
+	min-width: 96px;
 	max-width: calc(100vw - 8px);
 	margin: 0;
 	box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
@@ -260,14 +260,16 @@ body.compact .lines { display: none; }
 .action-menu-item {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 5px;
 	width: 100%;
-	padding: 3px 6px;
+	padding: 1px 6px 1px 4px;
 	border: none;
-	border-radius: 4px;
+	border-radius: 3px;
 	background: transparent;
 	color: var(--vscode-menu-foreground, var(--vscode-foreground));
 	font: inherit;
+	font-size: 0.9em;
+	line-height: 1.4;
 	text-align: left;
 	cursor: pointer;
 }
@@ -278,7 +280,7 @@ body.compact .lines { display: none; }
 	outline: none;
 }
 .action-menu-item[class*='kind-'] .codicon { color: var(--act-color, inherit); }
-.action-menu-item .codicon { font-size: 16px; flex: none; }
+.action-menu-item .codicon { font-size: 14px; flex: none; }
 .action-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions-hint { font-size: 0.9em; color: var(--vscode-descriptionForeground); }
 /* The buttons' hover hint, drawn like the workbench's own hover. identity.js sets `left` / `top` and keeps it in view. */
