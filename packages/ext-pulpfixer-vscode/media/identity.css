@@ -235,7 +235,7 @@ body.compact .lines { display: none; }
 .act-menu.act-open { background: color-mix(in srgb, var(--act-color, var(--vscode-foreground)) 22%, transparent); }
 .card.compact .act-menu { min-width: 18px; padding: 0; }
 .card.compact .act-menu .codicon-chevron-down { font-size: 8px; }
-/* Under the card, full width, so a short sidebar view scrolls the list instead of clipping a popup. */
+/* The list is a block under the card, full width, so a view too short for an overlay scrolls it instead of clipping it. */
 .action-menu {
 	display: flex;
 	flex-direction: column;
@@ -244,6 +244,18 @@ body.compact .lines { display: none; }
 	border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
 	border-radius: 6px;
 	background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+}
+/* The overlay: over the rows below the card, under its icon. identity.js sets `left` / `top` and keeps it in view. */
+.action-menu.action-menu-overlay {
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: 20;
+	width: max-content;
+	min-width: 140px;
+	max-width: calc(100vw - 8px);
+	margin: 0;
+	box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
 }
 .action-menu-item {
 	display: flex;

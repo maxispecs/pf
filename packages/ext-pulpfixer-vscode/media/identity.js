@@ -212,11 +212,11 @@
 	}
 
 	/**
-	 * The open menu, drawn under the card so a short sidebar view scrolls it instead of clipping a popup.
+	 * The open menu, an overlay under its icon (inline under the card when the view is too short; see placeMenu).
 	 * Rebuilt from `openMenuId`; a refresh that replaces the card calls this again and the menu stays open.
 	 */
 	function syncMenu() {
-		const existing = root.querySelector('.action-menu');
+		const existing = document.querySelector('.action-menu');
 		if (existing) {
 			existing.remove();
 		}
@@ -258,6 +258,44 @@
 			});
 			menu.append(row);
 		}
+		placeMenu(menu);
+	}
+
+	/**
+	 * Draws the open menu as an overlay under its parent icon (above it when there is no room below), on top of
+	 * the rows below the card. A webview cannot draw outside its own view, so when the list fits neither below nor
+	 * above in the view's current height it goes back to being a block under the card, which the view scrolls.
+	 */
+	function placeMenu(menu) {
+		const opener = root.querySelector('[data-menu="' + CSS.escape(openMenuId || '') + '"]');
+		if (opener) {
+			document.body.append(menu);
+			menu.classList.add('action-menu-overlay');
+			const margin = 4;
+			const gap = 2;
+			const a = opener.getBoundingClientRect();
+			const vw = document.documentElement.clientWidth;
+			const vh = document.documentElement.clientHeight;
+			const w = menu.offsetWidth;
+			const ht = menu.offsetHeight;
+			const below = a.bottom + gap;
+			const above = a.top - gap - ht;
+			let top = null;
+			if (below + ht <= vh - margin) {
+				top = below;
+			} else if (above >= margin) {
+				top = above;
+			}
+			if (top !== null && w <= vw - 2 * margin) {
+				const left = Math.max(margin, Math.min(a.left, vw - w - margin));
+				menu.style.setProperty('left', Math.round(left) + 'px');
+				menu.style.setProperty('top', Math.round(top) + 'px');
+				return;
+			}
+			menu.classList.remove('action-menu-overlay');
+			menu.style.removeProperty('left');
+			menu.style.removeProperty('top');
+		}
 		const card = root.querySelector('.card');
 		if (card) {
 			card.after(menu);
@@ -265,6 +303,16 @@
 			root.append(menu);
 		}
 	}
+
+	/** The view was resized or scrolled: the parent icon moved, so the open menu is placed again. */
+	function replaceMenu() {
+		const menu = document.querySelector('.action-menu');
+		if (menu && openMenuId) {
+			placeMenu(menu);
+		}
+	}
+	window.addEventListener('resize', replaceMenu);
+	window.addEventListener('scroll', replaceMenu, true);
 
 	let logoKey = '';
 	let logoEl = null;
@@ -524,8 +572,8 @@
 		}
 		updateAgentTime();
 		root.replaceChildren(...children);
-		syncMenu();
 		fitCard();
+		syncMenu();
 		if (hintShown) {
 			placeHint();
 		}
@@ -563,7 +611,10 @@
 	let fitFrame = 0;
 	new ResizeObserver(() => {
 		cancelAnimationFrame(fitFrame);
-		fitFrame = requestAnimationFrame(fitCard);
+		fitFrame = requestAnimationFrame(() => {
+			fitCard();
+			replaceMenu();
+		});
 	}).observe(document.body);
 
 	let agentTimes = [];
