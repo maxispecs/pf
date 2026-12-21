@@ -253,7 +253,8 @@ body.compact .lines { display: none; }
 	z-index: 20;
 	width: max-content;
 	min-width: 96px;
-	max-width: calc(100vw - 8px);
+	/* Narrow: a longer label is cut with an ellipsis (its full text is the hover hint). */
+	max-width: min(150px, calc(100vw - 8px));
 	margin: 0;
 	box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
 }
@@ -268,7 +269,6 @@ body.compact .lines { display: none; }
 	background: transparent;
 	color: var(--vscode-menu-foreground, var(--vscode-foreground));
 	font: inherit;
-	font-size: 0.9em;
 	line-height: 1.4;
 	text-align: left;
 	cursor: pointer;
@@ -280,7 +280,7 @@ body.compact .lines { display: none; }
 	outline: none;
 }
 .action-menu-item[class*='kind-'] .codicon { color: var(--act-color, inherit); }
-.action-menu-item .codicon { font-size: 14px; flex: none; }
+.action-menu-item .codicon { font-size: 16px; flex: none; }
 .action-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions-hint { font-size: 0.9em; color: var(--vscode-descriptionForeground); }
 /* The buttons' hover hint, drawn like the workbench's own hover. identity.js sets `left` / `top` and keeps it in view. */
@@ -288,7 +288,7 @@ body.compact .lines { display: none; }
 	position: fixed;
 	top: 0;
 	left: 0;
-	z-index: 10;
+	z-index: 30;
 	max-width: calc(100vw - 8px);
 	padding: 2px 6px;
 	border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-widget-border, transparent));

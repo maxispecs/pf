@@ -315,6 +315,13 @@
 			menu.append(row);
 		}
 		placeMenu(menu);
+		// A label cut by the narrow overlay shows its full text as the hover hint.
+		for (const row of menu.querySelectorAll('.action-menu-item')) {
+			const label = row.querySelector('.action-menu-label');
+			if (label && label.scrollWidth > label.clientWidth) {
+				row.dataset.hint = label.textContent || '';
+			}
+		}
 	}
 
 	/**
