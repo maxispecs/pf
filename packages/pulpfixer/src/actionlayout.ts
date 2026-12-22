@@ -56,6 +56,27 @@ export function menuIds(actions: readonly SlotAction[], menus: Readonly<Record<s
 }
 
 /**
+ * A top-level slot is a menu id or an action id. An action outside any menu whose id is also a menu's
+ * (`ui` beside the parent `ui`) would be the same slot, so it is written `action:ui`.
+ */
+export const ACTION_SLOT = 'action:';
+
+/** The top-level slot of an action that is not in a menu. */
+export function actionSlot(id: string, menus: ReadonlySet<string>): string {
+  return menus.has(id) ? `${ACTION_SLOT}${id}` : id;
+}
+
+/** The action a slot stands for, when the slot is not a menu. */
+function slotAction<T extends { id: string; menu?: string }>(slot: string, byId: ReadonlyMap<string, T>, menus: ReadonlySet<string>): T | undefined {
+  if (menus.has(slot)) return undefined;
+  const direct = byId.get(slot);
+  if (direct) return direct;
+  if (!slot.startsWith(ACTION_SLOT)) return undefined;
+  const id = slot.slice(ACTION_SLOT.length);
+  return menus.has(id) ? byId.get(id) : undefined;
+}
+
+/**
  * Members of one menu: `items` first (only ids that really belong), then members the list left out,
  * in the order `actions` has them.
  */
@@ -86,8 +107,9 @@ export function childIds(actions: readonly SlotAction[], menuId: string, items: 
 export function materializeOrder(actions: readonly SlotAction[], menus: Readonly<Record<string, SlotMenu>>): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
+  const knownMenus = menuIds(actions, menus);
   for (const action of actions) {
-    const slot = action.menu ?? action.id;
+    const slot = action.menu ?? actionSlot(action.id, knownMenus);
     if (seen.has(slot)) continue;
     seen.add(slot);
     out.push(slot);
@@ -112,18 +134,23 @@ export function displayOrder(
 ): string[] {
   if (!buttonOrder?.length) return materializeOrder(actions, menus);
   const knownMenus = menuIds(actions, menus);
-  const actionIds = new Set(actions.map((action) => action.id));
+  const known = new Set(actions.map((action) => action.id));
+  for (const action of actions) {
+    if (!action.menu) known.add(actionSlot(action.id, knownMenus));
+  }
   const out: string[] = [];
   const seen = new Set<string>();
   for (const id of buttonOrder) {
-    if (seen.has(id) || (!knownMenus.has(id) && !actionIds.has(id))) continue;
+    if (seen.has(id) || (!knownMenus.has(id) && !known.has(id))) continue;
     seen.add(id);
     out.push(id);
   }
   for (const action of actions) {
-    if (action.menu || seen.has(action.id)) continue;
-    seen.add(action.id);
-    out.push(action.id);
+    if (action.menu) continue;
+    const slot = actionSlot(action.id, knownMenus);
+    if (seen.has(slot)) continue;
+    seen.add(slot);
+    out.push(slot);
   }
   for (const id of knownMenus) {
     if (!seen.has(id)) {
@@ -162,7 +189,7 @@ export function expandActions<T extends { id: string; menu?: string }>(
       takeChildren(slot);
       continue;
     }
-    const action = byId.get(slot);
+    const action = slotAction(slot, byId, knownMenus);
     if (!action || consumed.has(action.id) || action.menu) continue;
     consumed.add(action.id);
     out.push(action);
@@ -198,7 +225,7 @@ function swapDisplayed(order: readonly string[], displayed: readonly string[], i
 
 /** Top-level slots the settings page shows: every menu, and every featured action that is not in one. The moving id counts too. */
 function topDisplayed(actions: readonly SlotAction[], order: readonly string[], menus: ReadonlySet<string>, moving: string): string[] {
-  const featured = new Set(actions.filter((action) => action.featured && !action.menu).map((action) => action.id));
+  const featured = new Set(actions.filter((action) => action.featured && !action.menu).map((action) => actionSlot(action.id, menus)));
   return order.filter((slot) => menus.has(slot) || featured.has(slot) || slot === moving);
 }
 
@@ -213,9 +240,15 @@ export function planMove(
   id: string,
   dir: 'up' | 'down',
 ): ({ ok: true } & LayoutWrite) | { ok: false; error: string } {
-  const action = actions.find((item) => item.id === id);
   const knownMenus = menuIds(actions, menus);
   const order = displayOrder(actions, menus, buttonOrder);
+  const byId = new Map(actions.map((item) => [item.id, item]));
+  const own = id.startsWith(ACTION_SLOT) ? slotAction(id, byId, knownMenus) : undefined;
+  if (own && !own.menu) {
+    const swapped = swapDisplayed(order, topDisplayed(actions, order, knownMenus, id), id, dir);
+    return { ok: true, buttonOrder: swapped.order, items: {}, changed: swapped.changed || !sameList(buttonOrder, swapped.order), placed: swapped.changed };
+  }
+  const action = byId.get(id);
   if (action?.menu) {
     const menuId = action.menu;
     const children = childIds(actions, menuId, menus[menuId]?.items);
@@ -257,23 +290,99 @@ export function planAssignMenu(
   if (current === menu) return { ok: true, menu, buttonOrder: displayOrder(actions, menus, buttonOrder), items: {}, changed: false };
   const order = displayOrder(actions, menus, buttonOrder);
   const items: Record<string, string[]> = {};
+  const knownMenus = menuIds(actions, menus);
   if (menu === '') {
     if (current) items[current] = childIds(actions, current, menus[current]?.items).filter((child) => child !== id);
+    // The parent it leaves stays, so an action named like it needs the `action:` slot.
+    const own = actionSlot(id, new Set([...knownMenus, current]));
     const at = order.indexOf(current);
-    const next = order.filter((slot) => slot !== id);
-    next.splice(at >= 0 ? at : next.length, 0, id);
+    const next = order.filter((slot) => slot !== own);
+    next.splice(at >= 0 ? at : next.length, 0, own);
     return { ok: true, menu: '', buttonOrder: next, items, changed: true };
   }
   if (current) items[current] = childIds(actions, current, menus[current]?.items).filter((child) => child !== id);
   items[menu] = [...childIds(actions, menu, menus[menu]?.items).filter((child) => child !== id), id];
-  const at = order.indexOf(id);
-  const next = order.filter((slot) => slot !== id);
+  // An action in a menu has no top-level slot of its own; `id` there may be a parent's slot.
+  const own = current ? undefined : actionSlot(id, knownMenus);
+  const at = own ? order.indexOf(own) : -1;
+  const next = order.filter((slot) => slot !== own);
   if (!next.includes(menu)) {
     const parentAt = current ? next.indexOf(current) : -1;
     const insert = at >= 0 ? at : parentAt >= 0 ? parentAt : next.length;
     next.splice(insert, 0, menu);
   }
   return { ok: true, menu, buttonOrder: next, items, changed: true };
+}
+
+/** Where `planPlace` puts something. */
+export interface Place {
+  /** Absent: `id` is a top-level slot (a parent, or `action:x`). `''`: the action goes to the top level. A name: into that menu. */
+  menu?: string;
+  /** The sibling it lands before: a top-level slot, or an action of the menu. Absent: last. */
+  before?: string;
+}
+
+/** `list` with `item` moved before `before`, or last. */
+function insertBefore(list: readonly string[], item: string, before: string | undefined): string[] {
+  const next = list.filter((entry) => entry !== item);
+  const at = before === undefined ? -1 : next.indexOf(before);
+  next.splice(at >= 0 ? at : next.length, 0, item);
+  return next;
+}
+
+/** Put a parent or an action at an exact place (a drag and drop). A parent an action leaves stays, even when empty. */
+export function planPlace(
+  actions: readonly SlotAction[],
+  menus: Readonly<Record<string, SlotMenu>>,
+  buttonOrder: readonly string[] | undefined,
+  id: string,
+  place: Place,
+): ({ ok: true; menu?: string } & LayoutWrite) | { ok: false; error: string } {
+  const knownMenus = menuIds(actions, menus);
+  const order = displayOrder(actions, menus, buttonOrder);
+  const { menu, before } = place;
+  const done = (next: string[], items: Record<string, string[]>, moved: boolean, assigned?: string) => {
+    const placed = moved || !sameList(order, next);
+    return { ok: true as const, ...(assigned !== undefined ? { menu: assigned } : {}), buttonOrder: next, items, changed: moved || !sameList(buttonOrder, next), placed };
+  };
+
+  if (menu === undefined) {
+    if (!order.includes(id)) return { ok: false, error: `${id} is not a parent or a top-level action.` };
+    if (before !== undefined && !order.includes(before)) return { ok: false, error: `${before} is not a parent or a top-level action.` };
+    return done(before === id ? order : insertBefore(order, id, before), {}, false);
+  }
+
+  const action = actions.find((item) => item.id === id);
+  if (!action) return { ok: false, error: `no such action: ${id}.` };
+  const current = action.menu ?? '';
+  const changes = current !== menu;
+  const items: Record<string, string[]> = {};
+  const children = (menuId: string) => childIds(actions, menuId, menus[menuId]?.items);
+  if (current && changes) items[current] = children(current).filter((child) => child !== id);
+
+  if (menu === '') {
+    const own = actionSlot(id, new Set([...knownMenus, ...(current ? [current] : [])]));
+    if (before !== undefined && before !== own && !order.includes(before)) return { ok: false, error: `${before} is not a parent or a top-level action.` };
+    const next = before === own && order.includes(own) ? order.slice() : insertBefore(order, own, before);
+    return done(next, items, changes, changes ? '' : undefined);
+  }
+
+  const siblings = children(menu);
+  if (before !== undefined && !siblings.includes(before)) return { ok: false, error: `${before} is not in menu ${menu}.` };
+  const reordered = before === id ? siblings : insertBefore(siblings, id, before);
+  const childMoved = !sameList(siblings, reordered);
+  if (childMoved) items[menu] = reordered;
+  let next = order;
+  if (changes) {
+    const own = current ? undefined : actionSlot(id, knownMenus);
+    const at = own ? order.indexOf(own) : -1;
+    next = order.filter((slot) => slot !== own);
+    if (!next.includes(menu)) {
+      const parentAt = current ? next.indexOf(current) : -1;
+      next.splice(at >= 0 ? at : parentAt >= 0 ? parentAt : next.length, 0, menu);
+    }
+  }
+  return done(next, items, changes || childMoved, changes ? menu : undefined);
 }
 
 /** Drop a parent and leave its actions as their own buttons, in their menu order, where the parent was. */
@@ -290,7 +399,8 @@ export function planRelease(
   const at = order.indexOf(menuId);
   const next = order.filter((slot) => slot !== menuId && !children.includes(slot));
   next.splice(at >= 0 ? Math.min(at, next.length) : next.length, 0, ...children);
-  return { ok: true, buttonOrder: next, clear: children };
+  // With the parent gone, an action of the same name no longer needs the `action:` slot.
+  return { ok: true, buttonOrder: next.map((slot) => (slot === `${ACTION_SLOT}${menuId}` ? menuId : slot)), clear: children };
 }
 
 function named(actions: readonly SlotAction[], pattern: RegExp): SlotAction[] {
@@ -356,7 +466,7 @@ function placeGroup(order: readonly string[], menuId: string, members: readonly 
   const next: string[] = [];
   for (const slot of order) {
     if (slot === menuId) continue;
-    if (memberSet.has(slot)) {
+    if (memberSet.has(slot.startsWith(ACTION_SLOT) ? slot.slice(ACTION_SLOT.length) : slot)) {
       if (earliest < 0) earliest = next.length;
       continue;
     }

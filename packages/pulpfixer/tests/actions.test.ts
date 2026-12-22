@@ -339,3 +339,93 @@ test('pf actions ends the table with the pf version and its build stack', () => 
   assert.match(none.out, /No featured actions/);
   assert.match(none.out.trimEnd().split('\n').at(-1) ?? '', /^pf \S+ \(\S+/);
 });
+
+test('pf actions edit renames an action and gives it an icon, without touching whether it is a button', () => {
+  const dir = repo({ commands: { seed: { run: 'x', description: 'Seed the database', icon: 'database' } } });
+  const find = (id: string) => listActions(buildContext(dir)).find((a) => a.id === id)!;
+  assert.equal(pf(dir, 'actions', 'edit', 'seed', '--label=Fill it', '--icon', 'beaker').code, 0);
+  assert.deepEqual(loadRepoConfig(dir).actions?.seed, { label: 'Fill it', icon: 'beaker' });
+  assert.equal(find('seed').label, 'Fill it');
+  assert.equal(find('seed').defaultLabel, 'Seed the database');
+  assert.equal(find('seed').icon, 'beaker');
+  assert.equal(find('seed').defaultIcon, 'database');
+  assert.equal(find('seed').featured, false);
+  // featuring and moving keep the name
+  assert.equal(pf(dir, 'actions', 'feature', 'seed').code, 0);
+  assert.equal(pf(dir, 'actions', 'move', 'seed', '--menu', 'tools').code, 0);
+  assert.equal(loadRepoConfig(dir).actions?.seed?.label, 'Fill it');
+  // pf's own command and a default action can be renamed too
+  assert.equal(pf(dir, 'actions', 'edit', 'agent', '--label=-help me').code, 0);
+  assert.equal(find('agent').label, '-help me');
+  assert.equal(pf(dir, 'actions', 'edit', 'seed', '--reset-label', '--reset-icon').code, 0);
+  assert.equal(find('seed').label, 'Seed the database');
+  assert.equal(find('seed').defaultLabel, undefined);
+  assert.equal(find('seed').icon, 'database');
+  assert.deepEqual(loadRepoConfig(dir).actions?.seed, { featured: true, menu: 'tools' });
+  assert.equal(pf(dir, 'actions', 'edit', 'agent', '--reset-label').code, 0);
+  assert.equal(loadRepoConfig(dir).actions?.agent, undefined);
+});
+
+test('pf actions edit refuses what it cannot store and writes nothing', () => {
+  const dir = repo({ id: 'x-1' });
+  const file = path.join(dir, 'pulpfixer.json');
+  const before = fs.readFileSync(file, 'utf8');
+  for (const args of [['nope', '--label', 'x'], ['build', '--label', '  '], ['build', '--label', 'a'.repeat(121)], ['build', '--label', 'a\nb'], ['build', '--icon', 'No Good'], ['build'], ['build', '--label', 'x', '--reset-label']]) {
+    assert.equal(pf(dir, 'actions', 'edit', ...args).code, 1, args.join(' '));
+  }
+  assert.equal(pf(dir, 'actions', 'edit', 'build', '--label', 'x', '--dry-run').code, 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
+test('pf actions move --before and --last place parents and actions, and --feature adds the button', () => {
+  const dir = repo({
+    commands: { admin: { run: 'x', description: 'Admin', featured: true, menu: 'services' }, web: { run: 'y', description: 'Web', featured: true, menu: 'services' } },
+    menus: { services: {}, later: {} },
+  });
+  const order = () => actionsDocument(buildContext(dir), true).order ?? [];
+  assert.equal(pf(dir, 'actions', 'move', 'later', '--before', 'services').code, 0);
+  assert.ok(order().indexOf('later') === order().indexOf('services') - 1);
+  assert.equal(pf(dir, 'actions', 'move', 'later', '--last').code, 0);
+  assert.equal(order().at(-1), 'later');
+  assert.equal(pf(dir, 'actions', 'move', 'build', '--menu', 'services', '--before', 'web', '--feature').code, 0);
+  assert.deepEqual(loadRepoConfig(dir).menus?.services?.items, ['admin', 'build', 'web']);
+  assert.deepEqual(loadRepoConfig(dir).actions?.build, { featured: true, menu: 'services' });
+  assert.equal(pf(dir, 'actions', 'move', 'build', '--menu', '', '--before', 'later').code, 0);
+  assert.equal(loadRepoConfig(dir).actions?.build?.menu, '');
+  assert.ok(order().indexOf('build') === order().indexOf('later') - 1);
+  assert.deepEqual(loadRepoConfig(dir).menus?.services?.items, ['admin', 'web']);
+  const file = path.join(dir, 'pulpfixer.json');
+  const before = fs.readFileSync(file, 'utf8');
+  assert.equal(pf(dir, 'actions', 'move', 'web', '--menu', 'services', '--before', 'admin', '--dry-run').code, 0);
+  for (const args of [['web', '--before', 'admin'], ['web', '--menu', 'services', '--before', 'build'], ['build', '--feature', '--last'], ['build', '--last', '--before', 'later'], ['build', '--last', '--up']]) {
+    assert.equal(pf(dir, 'actions', 'move', ...args).code, 1, args.join(' '));
+  }
+  assert.equal(pf(dir, 'actions', 'feature', 'build', '--last').code, 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
+test('a parent named like its action keeps both when the action leaves it', () => {
+  const dir = repo({ commands: { ui: { run: 'x', description: 'UI', featured: true, menu: 'ui' }, kiosk: { run: 'y', description: 'Kiosk', featured: true, menu: 'ui' } } });
+  assert.equal(pf(dir, 'actions', 'move', 'ui', '--menu', '', '--before', 'ui').code, 0);
+  const doc = actionsDocument(buildContext(dir), true);
+  assert.ok(doc.order?.includes('action:ui') && doc.order.includes('ui'));
+  const ids2 = doc.actions.map((a) => a.id);
+  assert.ok(ids2.indexOf('ui') < ids2.indexOf('kiosk'));
+});
+
+test('pf actions menu --reset-label and --reset-icon, and a toolset menu keeps its own name and icon', () => {
+  const dir = repo({
+    commands: { data: { icon: 'database', commands: { fetch: { run: 'x' }, clean: { run: 'y' } } } },
+    menus: { services: { label: 'Services', icon: 'server' } },
+  });
+  assert.equal(pf(dir, 'actions', 'menu', 'services', '--reset-label', '--reset-icon').code, 0);
+  assert.deepEqual(loadRepoConfig(dir).menus?.services, {});
+  const data = () => listMenus(buildContext(dir)).find((m) => m.id === 'data');
+  assert.deepEqual(data(), { id: 'data', label: 'data', icon: 'database' });
+  assert.equal(pf(dir, 'actions', 'move', 'data:clean', '--menu', 'data', '--before', 'data:fetch').code, 0);
+  assert.deepEqual(data(), { id: 'data', label: 'data', icon: 'database', items: ['data:clean', 'data:fetch'] });
+});
+
+test('the actions document says which writes this pf has', () => {
+  assert.deepEqual(actionsDocument(buildContext(repo()), true).supports, ['place', 'edit']);
+});

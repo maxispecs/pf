@@ -4,7 +4,10 @@ import { themeKindName } from './apply.ts';
 import { mergePalette, normalizeHex, parsePalette } from './presets.ts';
 import { LogoService, pickLogoPath, webviewLogoSrc } from './logoService.ts';
 import { readConfig, repoName, resetBgTone, updateBgTone } from './settings.ts';
-import { buttonLayout, isMenuId, statusNotice } from './actions.ts';
+import { ACTION_SLOT, buttonLayout, isActionLabel, isMenuId, statusNotice } from './actions.ts';
+import { codicons } from './iconUi.ts';
+import { CodiconChoice, normalizeIcon } from './icon.ts';
+import type { RepoAction } from './actions.ts';
 import type { ActionsService } from './actionsService.ts';
 import { configFilePath, onDidChangeRepoConfig, primaryFolder } from './store.ts';
 import { CATEGORY_PALETTE, categoriesPage, categoryEditFromMessage } from './categories.ts';
@@ -21,18 +24,19 @@ type InboundMessage =
 	| { type: 'preview'; input: Partial<PreviewInput> }
 	| { type: 'pickLogo' }
 	| { type: 'clearLogo' }
-	| { type: 'pickIcon' }
 	| { type: 'addPalette'; color: unknown; label: unknown }
 	| { type: 'removePalette'; color: unknown }
 	| { type: 'randomize' }
 	| { type: 'clearTone' }
 	| { type: 'reset' }
 	| { type: 'setFeatured'; id: unknown; featured: unknown }
-	| { type: 'editMenu'; id: unknown; menu?: unknown }
+	| { type: 'editMenu'; id: unknown }
 	| { type: 'moveAction'; id: unknown; dir: unknown }
-	| { type: 'promoteMenu'; id: unknown; promote: unknown }
 	| { type: 'removeMenu'; id: unknown }
-	| { type: 'addMenu' }
+	| { type: 'placeAction'; id: unknown; menu?: unknown; before?: unknown; feature?: unknown }
+	| { type: 'removeButton'; id: unknown }
+	| { type: 'saveAction'; id: unknown; label?: unknown; icon?: unknown }
+	| { type: 'saveMenu'; id: unknown; create?: unknown; label?: unknown; icon?: unknown; promoteSingle?: unknown; move?: unknown }
 	| { type: 'applySuggestion'; id: unknown }
 	| { type: 'refreshActions' }
 	| { type: 'categoryEdit'; edit: unknown }
@@ -41,34 +45,15 @@ type InboundMessage =
 
 export type SettingsTab = 'tone' | 'logo' | 'actions' | 'versions';
 
-/** What the menu picker chose. `create` means the name is new and still needs a label and an icon. */
-interface MenuPick {
-	menu: string;
-	create?: boolean;
-}
-
-/** A menu label pf will store: plain text, at most 120 characters. Empty is the menu's name. */
-function menuLabelProblem(value: string): string | undefined {
-	if (value.trim().length > 120) {
-		return 'At most 120 characters';
-	}
-	for (const ch of value) {
-		const code = ch.codePointAt(0) ?? 0;
-		if (code <= 0x1f || code === 0x7f) {
-			return 'Plain text';
-		}
-	}
-	return undefined;
-}
-
-const ICON_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+/** What the menu picker chose. `create` opens the page's new parent dialog. */
+type MenuPick = { menu: string } | { create: true };
 
 /**
- * Which menu an action sits under. The rows are the repo's menus; "New menu..." asks for a short name.
+ * Which menu an action sits under, for use without a mouse. The rows are the repo's menus and "New menu...".
  * Returns undefined when cancelled.
  */
 async function pickActionMenu(current: string, menus: readonly { id: string; label: string }[]): Promise<MenuPick | undefined> {
-	type Item = vscode.QuickPickItem & { pick: MenuPick | 'new' };
+	type Item = vscode.QuickPickItem & { pick: MenuPick };
 	const items: Item[] = [];
 	if (current) {
 		items.push({ label: '$(circle-slash) Not in a menu', description: 'Its own button', pick: { menu: '' } });
@@ -80,28 +65,31 @@ async function pickActionMenu(current: string, menus: readonly { id: string; lab
 			pick: { menu: menu.id },
 		});
 	}
-	items.push({ label: '$(add) New menu...', pick: 'new' });
+	items.push({ label: '$(add) New menu...', pick: { create: true } });
 	const picked = await vscode.window.showQuickPick(items, { title: 'Menu', placeHolder: 'The parent icon this action sits under' });
-	if (!picked) {
-		return undefined;
+	return picked?.pick;
+}
+
+/** A name or icon field from the page: absent leaves it, `null` resets it, and anything invalid is refused. */
+function nameFields(label: unknown, icon: unknown): { label?: string | null; icon?: string | null } | undefined {
+	const out: { label?: string | null; icon?: string | null } = {};
+	if (label === null) {
+		out.label = null;
+	} else if (label !== undefined) {
+		if (typeof label !== 'string' || !isActionLabel(label)) {
+			return undefined;
+		}
+		out.label = label.trim();
 	}
-	if (picked.pick !== 'new') {
-		return picked.pick;
+	if (icon === null) {
+		out.icon = null;
+	} else if (icon !== undefined) {
+		if (typeof icon !== 'string' || !normalizeIcon(icon)) {
+			return undefined;
+		}
+		out.icon = normalizeIcon(icon);
 	}
-	const name = await vscode.window.showInputBox({
-		title: 'New menu',
-		prompt: 'A short name, such as services',
-		placeHolder: 'services',
-		validateInput: value => (isMenuId(value.trim()) ? undefined : 'A letter, then lowercase letters, digits and dashes'),
-	});
-	if (name === undefined) {
-		return undefined;
-	}
-	const id = name.trim();
-	if (menus.some(m => m.id === id)) {
-		return { menu: id };
-	}
-	return { menu: id, create: true };
+	return out;
 }
 
 function nonce(): string {
@@ -121,6 +109,8 @@ export class SettingsPanel implements vscode.Disposable {
 	/** A tab the page should switch to with its next state (set before the page has loaded, too). */
 	private requestedTab: SettingsTab | undefined;
 	private ready = false;
+	/** The bundled font's glyphs, for the page's icon grid. */
+	private glyphs: CodiconChoice[] = [];
 
 	static show(context: vscode.ExtensionContext, logos: LogoService, actions: ActionsService, versions: VersionsService, tab?: SettingsTab): void {
 		if (SettingsPanel.instance) {
@@ -222,6 +212,9 @@ export class SettingsPanel implements vscode.Disposable {
 </head>
 <body>
 <div id="app"><p class="muted">Loading...</p></div>
+<script nonce="${n}" src="${media('dom.js')}"></script>
+<script nonce="${n}" src="${media('icon-picker.js')}"></script>
+<script nonce="${n}" src="${media('actions-editor.js')}"></script>
 <script nonce="${n}" src="${media('settings.js')}"></script>
 </body>
 </html>`;
@@ -280,14 +273,15 @@ export class SettingsPanel implements vscode.Disposable {
 	/** What the Actions tab draws: the ordered buttons, the unticked actions, and the groups pf suggests. */
 	private actionsState() {
 		const layout = buttonLayout(this.actions.actions, this.actions.menus, this.actions.order);
-		const row = ({ id, group, label, icon, featured, when, argv, menu }: { id: string; group?: string; label: string; icon: string; featured: boolean; when: string[]; argv: string[]; menu?: string }) => ({
+		const row = ({ id, group, label, defaultLabel, icon, defaultIcon, featured, when, argv }: RepoAction) => ({
 			id,
 			group: group ?? '',
 			label,
+			defaultLabel: defaultLabel ?? '',
 			icon,
+			defaultIcon: defaultIcon ?? '',
 			featured,
 			when,
-			menu: menu ?? '',
 			command: `pf ${argv.join(' ')}`,
 		});
 		return {
@@ -297,60 +291,47 @@ export class SettingsPanel implements vscode.Disposable {
 			buttons: layout.buttons,
 			available: layout.available.map(row),
 			suggestions: this.actions.suggestions.map(({ id, label, icon, summary }) => ({ id, label, icon, summary })),
+			canPlace: this.actions.supports.includes('place'),
+			canName: this.actions.supports.includes('edit'),
 		};
 	}
 
-	/** Asks for a new parent's name, label and icon, then writes it with `pf actions menu`. */
-	private async addMenu(): Promise<void> {
-		const name = await vscode.window.showInputBox({
-			title: 'New parent icon',
-			prompt: 'A short name, such as services',
-			placeHolder: 'services',
-			validateInput: value => (isMenuId(value.trim()) ? undefined : 'A letter, then lowercase letters, digits and dashes'),
-		});
-		if (name === undefined) {
-			return;
+	/** Every parent the repo has, defined or only named by an action. */
+	private menuNames(): Map<string, string> {
+		const names = new Map(this.actions.menus.map(m => [m.id, m.label]));
+		for (const action of this.actions.actions) {
+			if (action.menu && !names.has(action.menu)) {
+				names.set(action.menu, action.menu);
+			}
 		}
-		const id = name.trim();
-		if (this.actions.menus.some(menu => menu.id === id) || this.actions.actions.some(action => action.menu === id)) {
-			void vscode.window.showWarningMessage(`pulpfixer: ${id} is already a parent icon.`);
-			return;
-		}
-		const defined = await this.defineNewMenu(id);
-		if (!defined) {
-			return;
+		return names;
+	}
+
+	/** True for something `pf actions move --before` can name: an action, a parent, or the `action:` slot beside one. */
+	private isSlot(value: string): boolean {
+		const menus = this.menuNames();
+		return menus.has(value)
+			|| this.actions.actions.some(a => a.id === value)
+			|| (value.startsWith(ACTION_SLOT) && menus.has(value.slice(ACTION_SLOT.length)));
+	}
+
+	/** Puts an action in a parent ('' takes it out). One that was not a button becomes one, as a drag does. */
+	private async moveToMenu(action: RepoAction, menu: string): Promise<void> {
+		const adding = menu !== '' && !action.menu && !action.featured;
+		const moved = await this.report(this.actions.setActionMenu(action.id, menu), 'move the action');
+		if (moved && adding) {
+			await this.report(this.actions.setFeatured([action.id], true), 'show the action');
 		}
 	}
 
-	/** Asks for the new parent's label and icon, then writes it with `pf actions menu`. False when cancelled or the write failed. */
-	private async defineNewMenu(name: string): Promise<boolean> {
-		const label = await vscode.window.showInputBox({
-			title: `Menu ${name}`,
-			prompt: 'Label of the parent icon. Leave this empty to use the name.',
-			placeHolder: name,
-			validateInput: menuLabelProblem,
-		});
-		if (label === undefined) {
-			return false;
-		}
-		const icon = await vscode.window.showInputBox({
-			title: `Icon for ${name}`,
-			prompt: 'A codicon name, such as server. Leave this empty for the default.',
-			placeHolder: 'server',
-			validateInput: value => (value.trim() === '' || ICON_NAME.test(value.trim()) ? undefined : 'Lowercase letters, digits and dashes'),
-		});
-		if (icon === undefined) {
-			return false;
-		}
-		const failure = await this.actions.defineMenu(name, {
-			...(label.trim() ? { label: label.trim() } : {}),
-			...(icon.trim() ? { icon: icon.trim() } : {}),
-		});
+	/** Reports a failed write and redraws from what is stored. */
+	private async report(write: Promise<string | undefined>, what: string): Promise<boolean> {
+		const failure = await write;
 		if (failure) {
-			void vscode.window.showErrorMessage(`pulpfixer: could not save the menu. ${failure}`);
-			return false;
+			void vscode.window.showErrorMessage(`pulpfixer: could not ${what}. ${failure}`);
 		}
-		return true;
+		this.postState();
+		return !failure;
 	}
 
 	/** Switches the page to a tab (the Repo Identity card's edit button opens the actions one). */
@@ -370,6 +351,8 @@ export class SettingsPanel implements vscode.Disposable {
 		switch (message.type) {
 			case 'ready':
 				this.ready = true;
+				this.glyphs = await codicons(this.context.extensionUri).catch(() => []);
+				void this.panel.webview.postMessage({ type: 'icons', icons: this.glyphs });
 				this.postState();
 				return;
 			case 'preview': {
@@ -404,10 +387,6 @@ export class SettingsPanel implements vscode.Disposable {
 			}
 			case 'clearLogo':
 				await updateBgTone(this.context, 'logo', undefined);
-				return;
-			case 'pickIcon':
-				// No payload: the picker and the write are the extension's own (`bgTone.pickIcon`).
-				await vscode.commands.executeCommand('bgTone.pickIcon');
 				return;
 			case 'addPalette': {
 				const color = normalizeHex(message.color);
@@ -459,19 +438,6 @@ export class SettingsPanel implements vscode.Disposable {
 				}
 				return;
 			}
-			case 'promoteMenu': {
-				const id = message.id;
-				if (typeof id !== 'string' || typeof message.promote !== 'boolean') {
-					this.postState();
-					return;
-				}
-				const failure = await this.actions.setPromoteSingle(id, message.promote);
-				if (failure) {
-					void vscode.window.showErrorMessage(`pulpfixer: could not update the parent. ${failure}`);
-					this.postState();
-				}
-				return;
-			}
 			case 'removeMenu': {
 				const id = message.id;
 				if (typeof id !== 'string') {
@@ -485,9 +451,65 @@ export class SettingsPanel implements vscode.Disposable {
 				}
 				return;
 			}
-			case 'addMenu':
-				await this.addMenu();
+			case 'placeAction': {
+				// The page names ids only: each is checked against pf's own list before it reaches pf.
+				const { id, menu, before, feature } = message;
+				const menus = this.menuNames();
+				const action = typeof id === 'string' ? this.actions.actions.find(a => a.id === id) : undefined;
+				const okMenu = menu === undefined || menu === '' || (typeof menu === 'string' && isMenuId(menu) && menus.has(menu));
+				const okId = menu === undefined ? typeof id === 'string' && this.isSlot(id) : !!action;
+				const okBefore = before === undefined || (typeof before === 'string' && this.isSlot(before));
+				if (typeof id !== 'string' || !okId || !okMenu || !okBefore) {
+					this.postState();
+					return;
+				}
+				await this.report(this.actions.place(id, {
+					...(typeof menu === 'string' ? { menu } : {}),
+					...(typeof before === 'string' ? { before } : {}),
+					...(feature === true && typeof menu === 'string' ? { feature: true } : {}),
+				}), 'move it');
 				return;
+			}
+			case 'removeButton': {
+				const id = message.id;
+				if (typeof id !== 'string' || !this.actions.actions.some(a => a.id === id)) {
+					this.postState();
+					return;
+				}
+				await this.report(this.actions.removeButton(id), 'remove the button');
+				return;
+			}
+			case 'saveAction': {
+				const id = message.id;
+				const fields = nameFields(message.label, message.icon);
+				if (typeof id !== 'string' || !fields || !this.actions.actions.some(a => a.id === id)) {
+					this.postState();
+					return;
+				}
+				await this.report(this.actions.editAction(id, fields), 'save the action');
+				return;
+			}
+			case 'saveMenu': {
+				const { id, create, promoteSingle, move } = message;
+				const fields = nameFields(message.label, message.icon);
+				const exists = typeof id === 'string' && this.menuNames().has(id);
+				if (typeof id !== 'string' || !isMenuId(id) || !fields || (create === true ? exists : !exists)) {
+					if (create === true && exists) {
+						void vscode.window.showWarningMessage(`pulpfixer: ${String(id)} is already a parent icon.`);
+					}
+					this.postState();
+					return;
+				}
+				const saved = await this.report(this.actions.saveMenu(id, {
+					...fields,
+					...(typeof promoteSingle === 'boolean' ? { promoteSingle } : {}),
+				}), 'save the parent');
+				const moved = typeof move === 'string' ? this.actions.actions.find(a => a.id === move) : undefined;
+				if (saved && moved) {
+					await this.moveToMenu(moved, id);
+				}
+				return;
+			}
 			case 'applySuggestion': {
 				const id = message.id;
 				if (typeof id !== 'string' || !this.actions.suggestions.some(suggestion => suggestion.id === id)) {
@@ -502,43 +524,25 @@ export class SettingsPanel implements vscode.Disposable {
 				return;
 			}
 			case 'editMenu': {
-				// Only an action id comes from the page. The menu, its label and its icon are chosen here.
-				// `menu: ''` takes the action out without a picker (the "Not in a menu" button).
+				// Only an action id comes from the page; the parent is picked here.
 				const id = message.id;
 				const action = typeof id === 'string' ? this.actions.actions.find(a => a.id === id) : undefined;
-				if (action && message.menu === '') {
-					const failure = await this.actions.setActionMenu(action.id, '');
-					if (failure) {
-						void vscode.window.showErrorMessage(`pulpfixer: could not save the menu. ${failure}`);
-						this.postState();
-					}
-					return;
-				}
 				if (!action) {
 					this.postState();
 					return;
 				}
-				const known = new Map(this.actions.menus.map(m => [m.id, m.label]));
-				for (const other of this.actions.actions) {
-					if (other.menu && !known.has(other.menu)) {
-						known.set(other.menu, other.menu);
-					}
-				}
-				const choice = await pickActionMenu(action.menu ?? '', [...known.entries()].map(([menuId, label]) => ({ id: menuId, label })));
-				if (!choice || choice.menu === (action.menu ?? '')) {
+				const choice = await pickActionMenu(action.menu ?? '', [...this.menuNames()].map(([menuId, label]) => ({ id: menuId, label })));
+				if (!choice) {
 					return;
 				}
-				if (choice.create && !known.has(choice.menu)) {
-					const defined = await this.defineNewMenu(choice.menu);
-					if (!defined) {
-						return;
-					}
+				if ('create' in choice) {
+					void this.panel.webview.postMessage({ type: 'newMenu', action: action.id });
+					return;
 				}
-				const failure = await this.actions.setActionMenu(action.id, choice.menu);
-				if (failure) {
-					void vscode.window.showErrorMessage(`pulpfixer: could not save the menu. ${failure}`);
-					this.postState();
+				if (choice.menu === (action.menu ?? '')) {
+					return;
 				}
+				await this.moveToMenu(action, choice.menu);
 				return;
 			}
 			case 'refreshActions':

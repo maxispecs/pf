@@ -61,6 +61,8 @@ export interface ActionMenu {
 /** Per-action overrides in the `actions` section of `pulpfixer.json`, keyed by action id (`install`, `deploy:staging`, a custom command's name). */
 export interface ActionOverride {
   featured?: boolean;
+  /** The name editors show for the action (button tooltip, menu row). Absent: pf's own. See `isActionLabel`. */
+  label?: string;
   icon?: string;
   when?: string[];
   /**
@@ -84,6 +86,13 @@ export function parseWhen(v: unknown): string[] | undefined {
   if (!list) return undefined;
   const known = new Set<string>(ACTION_CONDITIONS);
   return [...new Set(list.filter((x): x is string => typeof x === 'string' && known.has(x.trim())).map((x) => x.trim()))];
+}
+
+/** A name `actions.<id>.label` may hold: one line of plain text, not blank, at most 120 characters once trimmed. */
+export function isActionLabel(v: unknown): v is string {
+  if (typeof v !== 'string') return false;
+  const text = v.trim();
+  return text !== '' && text.length <= 120 && !/[\u0000-\u001f\u007f]/.test(text);
 }
 
 /** A codicon name: lowercase letters, digits and dashes (`rocket`, `cloud-upload`). */
@@ -448,6 +457,7 @@ export function parseActionOverrides(v: unknown): Record<string, ActionOverride>
     const menu = parseMenuRef(o.menu);
     const entry: ActionOverride = {
       ...(typeof o.featured === 'boolean' ? { featured: o.featured } : {}),
+      ...(isActionLabel(o.label) ? { label: o.label.trim() } : {}),
       ...(typeof o.icon === 'string' && ICON_NAME.test(o.icon) ? { icon: o.icon } : {}),
       ...(when ? { when } : {}),
       ...(menu !== undefined ? { menu } : {}),

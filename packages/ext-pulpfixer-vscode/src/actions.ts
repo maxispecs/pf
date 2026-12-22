@@ -13,8 +13,12 @@ export interface RepoAction {
 	id: string;
 	/** Tooltip text. */
 	label: string;
+	/** pf's own label, set while the repo renames the action. */
+	defaultLabel?: string;
 	/** Codicon name. */
 	icon: string;
+	/** pf's own icon, set while the repo overrides it. */
+	defaultIcon?: string;
 	featured: boolean;
 	/** Conditions that must all hold for the button to show (`changes`, `unpushed`, `pfBehind`); empty: always. */
 	when: string[];
@@ -53,8 +57,11 @@ export interface PfInfo {
 	stack: string | null;
 }
 
+/** Writes a newer pf has: `place` (`actions move --before/--last`), `edit` (`actions edit`, menu resets). */
+export type PfFeature = 'place' | 'edit';
+
 export type ParsedActions =
-	| { ok: true; repo: string | null; pf: PfInfo | null; menus: RepoMenu[]; actions: RepoAction[]; order: string[]; suggestions: ActionSuggestion[] }
+	| { ok: true; repo: string | null; pf: PfInfo | null; menus: RepoMenu[]; actions: RepoAction[]; order: string[]; suggestions: ActionSuggestion[]; supports: PfFeature[] }
 	| { ok: false; reason: string };
 
 /** What a `when` condition is checked against. `null` / `undefined` means "could not be read". */
@@ -168,13 +175,17 @@ export function parseAction(raw: unknown): RepoAction | undefined {
 	}
 	const icon = typeof raw.icon === 'string' && ICON_NAME.test(raw.icon) ? raw.icon : FALLBACK_ICON;
 	const group = cleanText(raw.group);
+	const defaultLabel = cleanText(raw.defaultLabel);
+	const defaultIcon = typeof raw.defaultIcon === 'string' && ICON_NAME.test(raw.defaultIcon) ? raw.defaultIcon : undefined;
 	const menu = typeof raw.menu === 'string' && MENU_ID.test(raw.menu) ? raw.menu : undefined;
 	return {
 		id,
 		...(group ? { group } : {}),
 		...(menu ? { menu } : {}),
 		label: cleanText(raw.label) ?? id,
+		...(defaultLabel ? { defaultLabel } : {}),
 		icon,
+		...(defaultIcon ? { defaultIcon } : {}),
 		featured: raw.featured === true,
 		when: Array.isArray(raw.when) ? raw.when.map(cleanText).filter((c): c is string => c !== undefined) : [],
 		argv: args as string[],
@@ -242,7 +253,17 @@ export function parseActions(stdout: string): ParsedActions {
 		actions,
 		order: parseOrder(doc.order),
 		suggestions: parseSuggestions(doc.suggestions),
+		supports: (['place', 'edit'] as const).filter(f => Array.isArray(doc.supports) && doc.supports.includes(f)),
 	};
+}
+
+/** The prefix pf gives the top-level slot of an action that shares its id with a parent (`action:ui`). */
+export const ACTION_SLOT = 'action:';
+
+/** True for a name `pf actions edit --label` stores: one line of plain text, at most 120 characters. */
+export function isActionLabel(value: string): boolean {
+	const text = value.trim();
+	return text !== '' && text.length <= MAX_TEXT && !CONTROL.test(text);
 }
 
 /** The stored top-level order. A bad entry is dropped; a missing array is none (an older pf). */
@@ -442,8 +463,16 @@ export function groupActionButtons(actions: readonly RepoAction[], menus: readon
 export interface LayoutButton {
 	kind: 'action' | 'menu';
 	id: string;
+	/** The top-level slot `pf actions move` takes (the id, or `action:<id>` beside a parent of that name). '' inside a parent. */
+	slot: string;
+	/** The parent an action row sits in; ''  at the top level. */
+	menu: string;
 	label: string;
+	/** pf's own label while the repo renames the action, else ''. */
+	defaultLabel: string;
 	icon: string;
+	/** pf's own icon while the repo overrides it, else ''. */
+	defaultIcon: string;
 	/** 0 on the card's row, 1 for an action inside a parent. */
 	depth: 0 | 1;
 	featured: boolean;
@@ -471,12 +500,17 @@ export function buttonLayout(actions: readonly RepoAction[], menus: readonly Rep
 		}
 	}
 	const actionById = new Map(actions.map(action => [action.id, action]));
+	const slotOf = (action: RepoAction) => (menuNames.has(action.id) ? ACTION_SLOT + action.id : action.id);
+	const topAction = (slot: string) => {
+		const id = slot.startsWith(ACTION_SLOT) && menuNames.has(slot.slice(ACTION_SLOT.length)) ? slot.slice(ACTION_SLOT.length) : menuNames.has(slot) ? '' : slot;
+		return actionById.get(id);
+	};
 	const slots: string[] = [];
 	const seen = new Set<string>();
-	const add = (id: string) => {
-		if (!seen.has(id) && (menuNames.has(id) || actionById.has(id))) {
-			seen.add(id);
-			slots.push(id);
+	const add = (slot: string) => {
+		if (!seen.has(slot) && (menuNames.has(slot) || topAction(slot))) {
+			seen.add(slot);
+			slots.push(slot);
 		}
 	};
 	for (const id of order) {
@@ -484,44 +518,48 @@ export function buttonLayout(actions: readonly RepoAction[], menus: readonly Rep
 	}
 	if (!order.length) {
 		for (const action of actions) {
-			add(action.menu ?? action.id);
+			add(action.menu ?? slotOf(action));
 		}
 	} else {
 		for (const action of actions) {
 			if (!action.menu) {
-				add(action.id);
+				add(slotOf(action));
 			}
 		}
 	}
 	for (const id of menuNames) {
 		add(id);
 	}
-	const top: { kind: 'action' | 'menu'; id: string }[] = [];
+	const top: { kind: 'action' | 'menu'; slot: string }[] = [];
 	for (const slot of slots) {
 		if (menuNames.has(slot)) {
-			top.push({ kind: 'menu', id: slot });
+			top.push({ kind: 'menu', slot });
 			continue;
 		}
-		const action = actionById.get(slot);
+		const action = topAction(slot);
 		if (action?.featured && !action.menu) {
-			top.push({ kind: 'action', id: slot });
+			top.push({ kind: 'action', slot });
 		}
 	}
 	const buttons: LayoutButton[] = [];
-	top.forEach((slot, index) => {
+	top.forEach(({ kind, slot }, index) => {
 		const canUp = index > 0;
 		const canDown = index < top.length - 1;
-		if (slot.kind === 'action') {
-			buttons.push(layoutAction(actionById.get(slot.id)!, 0, canUp, canDown));
+		if (kind === 'action') {
+			buttons.push(layoutAction(topAction(slot)!, slot, canUp, canDown));
 			return;
 		}
-		const menu = menuById.get(slot.id);
-		const children = childrenOf(actions, slot.id, menu?.items);
+		const menu = menuById.get(slot);
+		const children = childrenOf(actions, slot, menu?.items);
 		buttons.push({
 			kind: 'menu',
-			id: slot.id,
-			label: menu?.label || slot.id,
+			id: slot,
+			slot,
+			menu: '',
+			label: menu?.label || slot,
+			defaultLabel: '',
 			icon: menu?.icon || DEFAULT_MENU_ICON,
+			defaultIcon: '',
 			depth: 0,
 			featured: false,
 			command: '',
@@ -533,7 +571,7 @@ export function buttonLayout(actions: readonly RepoAction[], menus: readonly Rep
 			count: children.length,
 		});
 		children.forEach((child, childIndex) => {
-			buttons.push(layoutAction(child, 1, childIndex > 0, childIndex < children.length - 1));
+			buttons.push(layoutAction(child, '', childIndex > 0, childIndex < children.length - 1));
 		});
 	});
 	return { buttons, available: actions.filter(action => !action.featured && !action.menu) };
@@ -562,13 +600,18 @@ function childrenOf(actions: readonly RepoAction[], menuId: string, items: reado
 	return out;
 }
 
-function layoutAction(action: RepoAction, depth: 0 | 1, canUp: boolean, canDown: boolean): LayoutButton {
+/** A top-level row has a `slot`; a row inside a parent has none. */
+function layoutAction(action: RepoAction, slot: string, canUp: boolean, canDown: boolean): LayoutButton {
 	return {
 		kind: 'action',
 		id: action.id,
+		slot,
+		menu: slot ? '' : action.menu ?? '',
 		label: action.label,
+		defaultLabel: action.defaultLabel ?? '',
 		icon: action.icon,
-		depth,
+		defaultIcon: action.defaultIcon ?? '',
+		depth: slot ? 0 : 1,
 		featured: action.featured,
 		command: `pf ${action.argv.join(' ')}`,
 		when: action.when,

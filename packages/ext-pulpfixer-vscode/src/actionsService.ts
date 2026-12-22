@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { ActionSuggestion, PfInfo, RepoAction, RepoMenu, buttonArgv, commandLine, isMenuId, isMissingInterpreter, mergePath, parseActions } from './actions.ts';
+import { ACTION_SLOT, ActionSuggestion, PfFeature, PfInfo, RepoAction, RepoMenu, buttonArgv, commandLine, isMenuId, isMissingInterpreter, mergePath, parseActions } from './actions.ts';
 import { primaryFolder } from './store.ts';
 
 /** Files whose change can add or remove an action (what pf's detection reads, plus its own config). */
@@ -26,6 +26,22 @@ export type ActionsStatus =
 export function pfCommand(): string {
 	const value = vscode.workspace.getConfiguration('bgTone').get<string>('pfPath', 'pf');
 	return typeof value === 'string' && value.trim() !== '' ? value.trim() : 'pf';
+}
+
+/** `--label=` so a name that starts with a dash is not read as a flag; an icon name never does. */
+function nameArgs(to: { label?: string | null; icon?: string | null }): string[] {
+	const args: string[] = [];
+	if (to.label === null) {
+		args.push('--reset-label');
+	} else if (to.label !== undefined) {
+		args.push(`--label=${to.label}`);
+	}
+	if (to.icon === null) {
+		args.push('--reset-icon');
+	} else if (to.icon !== undefined) {
+		args.push('--icon', to.icon);
+	}
+	return args;
 }
 
 /** Pause before a finished button terminal closes, so a last line of output is not lost to a flash. */
@@ -120,6 +136,7 @@ export class ActionsService implements vscode.Disposable {
 	private menuList: RepoMenu[] = [];
 	private orderList: string[] = [];
 	private suggestionList: ActionSuggestion[] = [];
+	private supportList: PfFeature[] = [];
 	/** The pf that printed the list (null: none, or an older pf that prints no `pf` block). */
 	private pfInfo: PfInfo | null = null;
 	private state: ActionsStatus = { type: 'loading' };
@@ -204,6 +221,11 @@ export class ActionsService implements vscode.Disposable {
 		return this.suggestionList;
 	}
 
+	/** The writes this pf has beyond the first ones (empty for an older pf). */
+	get supports(): readonly PfFeature[] {
+		return this.supportList;
+	}
+
 	get featured(): RepoAction[] {
 		return this.all.filter(a => a.featured);
 	}
@@ -229,6 +251,7 @@ export class ActionsService implements vscode.Disposable {
 		this.menuList = next.menus;
 		this.orderList = next.order;
 		this.suggestionList = next.suggestions;
+		this.supportList = next.supports ?? [];
 		this.state = next.status;
 		this.pfInfo = next.pf ?? null;
 		this.emitter.fire();
@@ -242,7 +265,7 @@ export class ActionsService implements vscode.Disposable {
 		return this.state.type === 'ready' ? this.pfInfo?.stack ?? null : undefined;
 	}
 
-	private async load(): Promise<{ status: ActionsStatus; actions: RepoAction[]; menus: RepoMenu[]; order: string[]; suggestions: ActionSuggestion[]; pf?: PfInfo | null }> {
+	private async load(): Promise<{ status: ActionsStatus; actions: RepoAction[]; menus: RepoMenu[]; order: string[]; suggestions: ActionSuggestion[]; supports?: PfFeature[]; pf?: PfInfo | null }> {
 		const folder = primaryFolder();
 		if (!folder || folder.uri.scheme !== 'file') {
 			return { status: { type: 'unavailable', reason: 'local folders only' }, actions: [], menus: [], order: [], suggestions: [] };
@@ -256,7 +279,7 @@ export class ActionsService implements vscode.Disposable {
 			const { stdout } = await this.runPf(args, cwd);
 			const parsed = parseActions(stdout);
 			return parsed.ok
-				? { status: { type: 'ready' }, actions: parsed.actions, menus: parsed.menus, order: parsed.order, suggestions: parsed.suggestions, pf: parsed.pf }
+				? { status: { type: 'ready' }, actions: parsed.actions, menus: parsed.menus, order: parsed.order, suggestions: parsed.suggestions, supports: parsed.supports, pf: parsed.pf }
 				: { status: { type: 'error', reason: parsed.reason }, actions: [], menus: [], order: [], suggestions: [] };
 		} catch (e) {
 			const err = e as NodeJS.ErrnoException & { stderr?: string };
@@ -381,14 +404,6 @@ export class ActionsService implements vscode.Disposable {
 		return result;
 	}
 
-	/** Turns a parent's "one visible child is that action" flag on or off. */
-	setPromoteSingle(id: string, promote: boolean): Promise<string | undefined> {
-		const flag = promote ? '--promote-single' : '--no-promote-single';
-		const result = this.writes.then(() => this.runActionWrite(['actions', 'menu', id, flag], id));
-		this.writes = result.then(() => undefined);
-		return result;
-	}
-
 	/** Drops a parent and leaves its actions as their own buttons (`pf actions menu remove --release`). */
 	removeMenu(id: string): Promise<string | undefined> {
 		const result = this.writes.then(() => this.runActionWrite(['actions', 'menu', 'remove', id, '--release'], id));
@@ -403,11 +418,49 @@ export class ActionsService implements vscode.Disposable {
 		return result;
 	}
 
-	/** Runs one pf write that names an id the page already showed, then reloads. */
-	private async runActionWrite(args: string[], id: string): Promise<string | undefined> {
+	/**
+	 * A drag and drop: a parent (no `menu`) or an action (`menu` `''` is the top level) lands before `before`,
+	 * or last. `feature` also makes it a button (dragged from Available).
+	 */
+	place(id: string, to: { menu?: string; before?: string; feature?: boolean }): Promise<string | undefined> {
+		const args = [
+			'actions', 'move', id,
+			...(to.menu !== undefined ? ['--menu', to.menu] : []),
+			...(to.before ? ['--before', to.before] : ['--last']),
+			...(to.feature ? ['--feature'] : []),
+		];
+		return this.queue(args, id);
+	}
+
+	/** Takes an action off the card: out of its parent and not featured. */
+	removeButton(id: string): Promise<string | undefined> {
+		return this.queue(['actions', 'unfeature', id, '--menu', ''], id);
+	}
+
+	/** An action's own name and icon (`pf actions edit`). `null` goes back to pf's; absent leaves it. */
+	editAction(id: string, to: { label?: string | null; icon?: string | null }): Promise<string | undefined> {
+		return this.queue(['actions', 'edit', id, ...nameArgs(to)], id);
+	}
+
+	/** Creates or changes a parent. `null` goes back to the default; absent leaves it. */
+	saveMenu(name: string, to: { label?: string | null; icon?: string | null; promoteSingle?: boolean }): Promise<string | undefined> {
+		const args = ['actions', 'menu', name, ...nameArgs(to), ...(to.promoteSingle === undefined ? [] : [to.promoteSingle ? '--promote-single' : '--no-promote-single'])];
+		return this.queue(args);
+	}
+
+	private queue(args: string[], id?: string): Promise<string | undefined> {
+		const result = this.writes.then(() => this.runActionWrite(args, id));
+		this.writes = result.then(() => undefined);
+		return result;
+	}
+
+	/** Runs one pf write, then reloads. An `id` must be one the page already showed. */
+	private async runActionWrite(args: string[], id?: string): Promise<string | undefined> {
 		const folder = primaryFolder();
+		const bare = id?.startsWith(ACTION_SLOT) ? id.slice(ACTION_SLOT.length) : id;
 		const known =
-			this.all.some(action => action.id === id || action.menu === id) ||
+			id === undefined ||
+			this.all.some(action => action.id === bare || action.menu === id) ||
 			this.menuList.some(menu => menu.id === id) ||
 			this.suggestionList.some(suggestion => suggestion.id === id);
 		if (!folder || !known) {
@@ -415,41 +468,6 @@ export class ActionsService implements vscode.Disposable {
 		}
 		if (!vscode.workspace.isTrusted) {
 			return 'the workspace is not trusted';
-		}
-		try {
-			await this.runPf(args, folder.uri.fsPath);
-		} catch (e) {
-			const err = e as Error & { stderr?: string };
-			return (err.stderr ?? '').trim().split('\n').pop() || err.message;
-		}
-		await this.refresh();
-		return undefined;
-	}
-
-	/** Writes one parent icon (`pf actions menu`). Icon and label are optional; pf fills in the defaults. */
-	defineMenu(name: string, opts: { icon?: string; label?: string } = {}): Promise<string | undefined> {
-		const result = this.writes.then(() => this.writeMenu(name, opts));
-		this.writes = result.then(() => undefined);
-		return result;
-	}
-
-	private async writeMenu(name: string, opts: { icon?: string; label?: string }): Promise<string | undefined> {
-		const folder = primaryFolder();
-		if (!folder) {
-			return undefined;
-		}
-		if (!isMenuId(name)) {
-			return `"${name}" is not a menu name`;
-		}
-		if (!vscode.workspace.isTrusted) {
-			return 'the workspace is not trusted';
-		}
-		const args = ['actions', 'menu', name];
-		if (opts.icon) {
-			args.push('--icon', opts.icon);
-		}
-		if (opts.label) {
-			args.push('--label', opts.label);
 		}
 		try {
 			await this.runPf(args, folder.uri.fsPath);

@@ -1,10 +1,13 @@
-// Webview script for the Repo Settings page. Plain DOM only: the page runs under a strict CSP
-// (no inline styles/scripts), so styles are applied through the CSSOM and text via textContent.
+// Webview script for the Repo Settings page. Plain DOM only (`dom.js`), under a strict CSP. The Actions
+// tab is `actions-editor.js` and the icon selector `icon-picker.js`.
 (function () {
 	'use strict';
 
 	const vscode = acquireVsCodeApi();
 	const app = document.getElementById('app');
+	const { h, icons } = window.PF;
+	/** A codicon class suffix; anything else is never put in a class name. */
+	const ICON_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 	/** @type {any} */
 	let state = null;
@@ -13,39 +16,10 @@
 
 	const EMOJI_CHOICES = ['🟦', '🟩', '🟥', '🟧', '🟪', '🟨', '⬛', '🚀', '🧪', '🛠️', '📦', '🔥'];
 
-	/** One-click picks for the repo icon (codicon names); "Choose icon..." opens the whole list. */
+	/** One-click picks for the repo icon (codicon names); "Choose icon..." opens the whole grid. */
 	const ICON_CHOICES = ['rocket', 'database', 'globe', 'server', 'terminal', 'package', 'beaker', 'bug', 'tools', 'cloud', 'lock', 'book'];
 
 	// ---------- helpers ----------
-
-	function h(tag, props, ...children) {
-		const el = document.createElement(tag);
-		for (const [key, value] of Object.entries(props || {})) {
-			if (value === undefined || value === null || value === false) {
-				continue;
-			}
-			if (key === 'class') {
-				el.className = value;
-			} else if (key === 'style') {
-				for (const [prop, v] of Object.entries(value)) {
-					el.style.setProperty(prop, v);
-				}
-			} else if (key.startsWith('on')) {
-				el.addEventListener(key.slice(2).toLowerCase(), value);
-			} else if (key === 'text') {
-				el.textContent = value;
-			} else {
-				el.setAttribute(key, value === true ? '' : String(value));
-			}
-		}
-		for (const child of children.flat()) {
-			if (child === undefined || child === null || child === false) {
-				continue;
-			}
-			el.append(child.nodeType ? child : document.createTextNode(String(child)));
-		}
-		return el;
-	}
 
 	function post(message) {
 		vscode.postMessage(message);
@@ -84,8 +58,7 @@
 
 	function build() {
 		buildTabs();
-		ui.actionsNotice = h('p', { class: 'banner hidden' });
-		ui.actionsList = h('div', { class: 'actions-list' });
+		ui.actions = window.PF.actionsEditor.create({ post });
 		ui.versionsNotice = h('p', { class: 'banner hidden' });
 		ui.categoriesList = h('div', { class: 'cat-list' });
 		ui.packagesList = h('div', { class: 'cat-list' });
@@ -246,7 +219,11 @@
 					h('div', { class: 'grow' },
 						h('div', { class: 'row tight' }, ui.iconName),
 						h('div', { class: 'row tight' },
-							h('button', { class: 'primary', text: 'Choose icon...', onclick: () => post({ type: 'pickIcon' }) }),
+							h('button', {
+								class: 'primary',
+								text: 'Choose icon...',
+								onclick: () => icons.pick({ title: 'Repo icon', current: state.config.icon || '', clearText: 'No icon', onPick: name => setSetting('icon', name) }),
+							}),
 							ui.clearIcon),
 						ui.iconChips,
 						ui.iconNote))),
@@ -261,11 +238,9 @@
 				h('section', { class: 'card' },
 					h('h2', { text: 'Repo actions' }),
 					h('p', { class: 'hint muted small' },
-						'The actions pf offers in this repo (its menu), and pf\u2019s own commands (push, agent, update, ...). Tick the ones to show as buttons on the Repo Identity card, and move them to set the order. ',
-						'A parent icon holds several actions; add one, or apply a suggested group. ',
-						'The choice is saved in ', h('code', { text: 'pulpfixer.json' }), ', so it is committed.'),
-					ui.actionsNotice,
-					ui.actionsList,
+						'The buttons of the Repo Identity card, in order. A parent icon holds several actions in a menu. ',
+						'Click an icon or a name to change it. Saved in ', h('code', { text: 'pulpfixer.json' }), ', so it is committed.'),
+					ui.actions.el,
 					h('div', { class: 'row' },
 						h('button', { text: 'Refresh', title: 'Ask pf for the list again', onclick: () => post({ type: 'refreshActions' }) })))),
 
@@ -336,208 +311,6 @@
 					}
 				},
 			})));
-	}
-
-	// ---------- actions tab ----------
-
-	const ICON_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-	let actionsKey = null;
-
-	const WHEN_TEXT = { changes: 'there are uncommitted files', unpushed: 'there are unpushed commits', pfBehind: 'the installed pf is older than this repo' };
-	function whenText(condition) {
-		return WHEN_TEXT[condition] || condition;
-	}
-
-	function iconOf(name) {
-		return 'codicon codicon-' + (ICON_NAME.test(name) ? name : 'terminal');
-	}
-
-	function moveButtons(id, canUp, canDown, canEdit, label) {
-		return [
-			h('button', {
-				class: 'icon',
-				type: 'button',
-				title: 'Move up',
-				'aria-label': 'Move ' + label + ' up',
-				disabled: !canEdit || !canUp,
-				onclick: () => {
-					actionsKey = null;
-					post({ type: 'moveAction', id, dir: 'up' });
-				},
-			}, h('span', { class: 'codicon codicon-arrow-up', 'aria-hidden': 'true' })),
-			h('button', {
-				class: 'icon',
-				type: 'button',
-				title: 'Move down',
-				'aria-label': 'Move ' + label + ' down',
-				disabled: !canEdit || !canDown,
-				onclick: () => {
-					actionsKey = null;
-					post({ type: 'moveAction', id, dir: 'down' });
-				},
-			}, h('span', { class: 'codicon codicon-arrow-down', 'aria-hidden': 'true' })),
-		];
-	}
-
-	function featureBox(item) {
-		const box = h('input', {
-			type: 'checkbox',
-			'data-action-id': item.id,
-			onchange: e => {
-				actionsKey = null; // a refused change re-renders from the stored state
-				post({ type: 'setFeatured', id: item.id, featured: e.target.checked });
-			},
-		});
-		box.checked = !!item.featured;
-		return box;
-	}
-
-	function menuButton(item, canEdit) {
-		const menuName = typeof item.menu === 'string' ? item.menu : '';
-		return h('button', {
-			class: 'action-menu-btn',
-			type: 'button',
-			text: menuName || 'Menu',
-			disabled: !canEdit,
-			title: menuName ? 'In the ' + menuName + ' menu. Change it...' : 'Put this action under a parent icon...',
-			onclick: event => {
-				event.preventDefault();
-				post({ type: 'editMenu', id: item.id });
-			},
-		});
-	}
-
-	function actionLabel(item) {
-		return h('span', { class: 'text' }, item.label,
-			item.command ? h('span', { class: 'muted small' }, h('code', { text: item.command }), '  ' + item.id) : h('span', { class: 'muted small', text: item.id }),
-			item.when && item.when.length ? h('span', { class: 'muted small', text: 'Shown only when ' + item.when.map(whenText).join(' and ') }) : null);
-	}
-
-	function renderActions() {
-		const a = state.actions || { status: 'loading', notice: '', canEdit: false, buttons: [], available: [], suggestions: [] };
-		const key = JSON.stringify(a);
-		if (key === actionsKey) {
-			return;
-		}
-		actionsKey = key;
-		const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.actionId : undefined;
-		const canEdit = !!a.canEdit;
-
-		ui.actionsNotice.textContent = a.notice;
-		ui.actionsNotice.classList.toggle('hidden', !a.notice);
-
-		const rows = [];
-		for (const suggestion of a.suggestions || []) {
-			rows.push(h('div', { class: 'suggest' },
-				h('span', { class: iconOf(suggestion.icon), 'aria-hidden': 'true' }),
-				h('span', { class: 'text' }, suggestion.summary || suggestion.label),
-				h('button', {
-					type: 'button',
-					text: 'Group',
-					disabled: !canEdit,
-					title: 'Group these actions under ' + (suggestion.label || suggestion.id),
-					onclick: () => {
-						actionsKey = null;
-						post({ type: 'applySuggestion', id: suggestion.id });
-					},
-				})));
-		}
-
-		rows.push(h('h3', { class: 'action-group', text: 'Buttons' }));
-		const buttons = a.buttons || [];
-		if (!buttons.length) {
-			rows.push(h('p', {
-				class: 'muted',
-				text: a.status === 'loading' ? 'Loading the repo actions...' : a.notice ? '' : 'No buttons yet. Tick an action below, or add a parent icon.',
-			}));
-		}
-		for (const item of buttons) {
-			if (item.kind === 'menu') {
-				const promote = h('input', {
-					type: 'checkbox',
-					title: 'When only one action is showing, show that action',
-					'aria-label': 'When only one action of ' + item.label + ' is showing, show that action',
-					disabled: !canEdit,
-					onchange: e => {
-						actionsKey = null;
-						post({ type: 'promoteMenu', id: item.id, promote: e.target.checked });
-					},
-				});
-				promote.checked = !!item.promoteSingle;
-				rows.push(h('div', { class: 'action-row' },
-					h('span', { class: iconOf(item.icon), 'aria-hidden': 'true' }),
-					h('span', { class: 'text' }, item.label,
-						h('span', { class: 'muted small', text: item.count ? item.count + (item.count === 1 ? ' action' : ' actions') : 'No actions yet. Move one here.' })),
-					h('label', { class: 'check promote' }, promote, h('span', { text: 'Only one shows as that action' })),
-					...moveButtons(item.id, item.canUp, item.canDown, canEdit, item.label),
-					h('button', {
-						class: 'icon danger',
-						type: 'button',
-						title: 'Remove this parent. Its actions become their own buttons.',
-						'aria-label': 'Remove ' + item.label,
-						disabled: !canEdit,
-						onclick: () => {
-							actionsKey = null;
-							post({ type: 'removeMenu', id: item.id });
-						},
-					}, h('span', { class: 'codicon codicon-trash', 'aria-hidden': 'true' }))));
-				continue;
-			}
-			const out = item.depth === 1
-				? h('button', {
-					class: 'action-menu-btn',
-					type: 'button',
-					text: 'Not in a menu',
-					disabled: !canEdit,
-					title: 'Show this action as its own button',
-					onclick: event => {
-						event.preventDefault();
-						actionsKey = null;
-						post({ type: 'editMenu', id: item.id, menu: '' });
-					},
-				})
-				: menuButton(item, canEdit);
-			rows.push(h('div', { class: 'action-row' + (item.depth ? ' child' : '') },
-				h('label', { class: 'check' }, featureBox(item),
-					h('span', { class: iconOf(item.icon), 'aria-hidden': 'true' }),
-					actionLabel(item)),
-				...moveButtons(item.id, item.canUp, item.canDown, canEdit, item.label),
-				out));
-		}
-		rows.push(h('div', { class: 'row' },
-			h('button', {
-				type: 'button',
-				text: 'Add parent icon',
-				disabled: !canEdit,
-				onclick: () => post({ type: 'addMenu' }),
-			})));
-
-		rows.push(h('h3', { class: 'action-group', text: 'Available' }));
-		const available = a.available || [];
-		if (!available.length) {
-			rows.push(h('p', { class: 'muted', text: buttons.length ? 'Every action is already a button.' : '' }));
-		}
-		let lastGroup = null;
-		const grouped = new Set(available.map(item => item.group || '')).size > 1;
-		for (const item of available) {
-			const group = item.group || '';
-			if (grouped && group !== lastGroup) {
-				rows.push(h('h3', { class: 'action-group minor', text: group || 'Other' }));
-			}
-			lastGroup = group;
-			rows.push(h('div', { class: 'action-row' },
-				h('label', { class: 'check' }, featureBox(item),
-					h('span', { class: iconOf(item.icon), 'aria-hidden': 'true' }),
-					actionLabel(item)),
-				menuButton(item, canEdit)));
-		}
-		ui.actionsList.replaceChildren(...rows);
-		if (focused) {
-			const again = ui.actionsList.querySelector('[data-action-id="' + CSS.escape(focused) + '"]');
-			if (again) {
-				again.focus();
-			}
-		}
 	}
 
 	// ---------- versions tab ----------
@@ -814,7 +587,7 @@
 		}
 		// No image: the chosen codicon (its name becomes a class, so it is checked), else the text.
 		return typeof icon === 'string' && ICON_NAME.test(icon)
-			? h('span', { class: 'codicon codicon-' + icon, title: icon })
+			? icons.node(icon)
 			: h('span', { class: 'muted', text: fallbackText });
 	}
 
@@ -975,7 +748,7 @@
 		renderLogo();
 		renderIcon();
 		renderMock(state.preview);
-		renderActions();
+		ui.actions.render(state.actions);
 		renderVersions();
 	}
 
@@ -992,6 +765,14 @@
 			if (state.requestTab) {
 				showTab(state.requestTab, true);
 			}
+		} else if (message.type === 'icons') {
+			icons.set(message.icons);
+			ui.actions.redraw();
+			if (state) {
+				update();
+			}
+		} else if (message.type === 'newMenu' && typeof message.action === 'string') {
+			ui.actions.newMenu(message.action);
 		} else if (message.type === 'preview' && state) {
 			state.preview = message.preview;
 			renderMock(message.preview);

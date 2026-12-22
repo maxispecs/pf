@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { childIds, displayOrder, expandActions, planApply, planAssignMenu, planMove, planRelease, suggestions, type SlotAction } from '../src/actionlayout.js';
+import { childIds, displayOrder, expandActions, planApply, planAssignMenu, planMove, planPlace, planRelease, suggestions, type SlotAction } from '../src/actionlayout.js';
 
 const slot = (id: string, over: Partial<SlotAction> = {}): SlotAction => ({ id, label: id, featured: true, ...over });
 
@@ -112,4 +112,81 @@ test('suggestions group git, frontend with backend, and docs with a showcase, an
   assert.equal(applied.buttonOrder.includes('git:push'), false);
   assert.equal(planApply(actions, {}, undefined, ['nope']).ok, false);
   assert.equal(planApply(actions, {}, undefined, []).ok, false);
+});
+
+/** A parent named like one of its actions: `ui` holds `ui` and `kiosk`. */
+const shared = [slot('ui', { menu: 'ui' }), slot('kiosk', { menu: 'ui' }), slot('build')];
+const outOfUi = [slot('ui'), slot('kiosk', { menu: 'ui' }), slot('build')];
+
+test('an action named like its parent gets its own slot when it leaves it', () => {
+  const out = planAssignMenu(shared, { ui: {} }, ['build', 'ui'], 'ui', '');
+  assert.equal(out.ok, true);
+  if (!out.ok) return;
+  assert.deepEqual(out.buttonOrder, ['build', 'action:ui', 'ui']);
+  assert.deepEqual(displayOrder(outOfUi, { ui: { items: ['kiosk'] } }, out.buttonOrder), ['build', 'action:ui', 'ui']);
+  assert.deepEqual(expandActions(outOfUi, { ui: {} }, out.buttonOrder).map((a) => a.id), ['build', 'ui', 'kiosk']);
+  assert.deepEqual(displayOrder(outOfUi, { ui: {} }, undefined), ['action:ui', 'ui', 'build']);
+  const moved = planMove(outOfUi, { ui: {} }, out.buttonOrder, 'action:ui', 'down');
+  assert.equal(moved.ok, true);
+  if (moved.ok) assert.deepEqual(moved.buttonOrder, ['build', 'ui', 'action:ui']);
+  const released = planRelease(outOfUi, { ui: {} }, out.buttonOrder, 'ui');
+  assert.equal(released.ok, true);
+  if (released.ok) assert.deepEqual(released.buttonOrder, ['build', 'ui', 'kiosk']);
+});
+
+test('moving the shared action back into its parent keeps the parent where it is', () => {
+  const back = planAssignMenu(outOfUi, { ui: {} }, ['action:ui', 'build', 'ui'], 'ui', 'ui');
+  assert.equal(back.ok, true);
+  if (!back.ok) return;
+  assert.deepEqual(back.buttonOrder, ['build', 'ui']);
+  assert.deepEqual(back.items.ui, ['kiosk', 'ui']);
+});
+
+test('planPlace moves a parent or a top-level action to an exact slot', () => {
+  const order = ['dev', 'build', 'services', 'doc'];
+  const first = planPlace(listed, {}, order, 'services', { before: 'dev' });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  assert.deepEqual(first.buttonOrder, ['services', 'dev', 'build', 'doc']);
+  assert.equal(first.placed, true);
+  const last = planPlace(listed, {}, order, 'build', { menu: '' });
+  assert.equal(last.ok, true);
+  if (last.ok) assert.deepEqual(last.buttonOrder, ['dev', 'services', 'doc', 'build']);
+  const same = planPlace(listed, {}, order, 'services', { before: 'doc' });
+  assert.equal(same.ok, true);
+  if (same.ok) assert.equal(same.changed, false);
+  assert.equal(planPlace(listed, {}, order, 'admin', {}).ok, false);
+  assert.equal(planPlace(listed, {}, order, 'build', { before: 'nope' }).ok, false);
+});
+
+test('planPlace puts an action at a place in a parent, and takes it out again', () => {
+  const menus = { services: { items: ['admin', 'frontend'] } };
+  const into = planPlace(listed, menus, undefined, 'build', { menu: 'services', before: 'frontend' });
+  assert.equal(into.ok, true);
+  if (!into.ok) return;
+  assert.equal(into.menu, 'services');
+  assert.deepEqual(into.items.services, ['admin', 'build', 'frontend']);
+  assert.ok(!into.buttonOrder.includes('build'));
+  const within = planPlace(listed, menus, undefined, 'frontend', { menu: 'services', before: 'admin' });
+  assert.equal(within.ok, true);
+  if (!within.ok) return;
+  assert.equal(within.menu, undefined);
+  assert.deepEqual(within.items.services, ['frontend', 'admin']);
+  const out = planPlace(listed, menus, ['dev', 'services', 'doc'], 'admin', { menu: '', before: 'dev' });
+  assert.equal(out.ok, true);
+  if (!out.ok) return;
+  assert.equal(out.menu, '');
+  assert.deepEqual(out.buttonOrder, ['admin', 'dev', 'services', 'doc', 'build']);
+  assert.deepEqual(out.items.services, ['frontend']);
+  assert.equal(planPlace(listed, menus, undefined, 'build', { menu: 'services', before: 'dev' }).ok, false);
+  assert.equal(planPlace(listed, menus, undefined, 'missing', { menu: '' }).ok, false);
+});
+
+test('planPlace takes the shared action out before or after its own parent', () => {
+  const before = planPlace(shared, { ui: {} }, ['build', 'ui'], 'ui', { menu: '', before: 'ui' });
+  assert.equal(before.ok, true);
+  if (before.ok) assert.deepEqual(before.buttonOrder, ['build', 'action:ui', 'ui']);
+  const after = planPlace(shared, { ui: {} }, ['build', 'ui'], 'ui', { menu: '' });
+  assert.equal(after.ok, true);
+  if (after.ok) assert.deepEqual(after.buttonOrder, ['build', 'ui', 'action:ui']);
 });

@@ -10,7 +10,8 @@ type Choice = vscode.QuickPickItem & { name: string };
 
 let cached: CodiconChoice[] | undefined;
 
-async function codicons(extensionUri: vscode.Uri): Promise<CodiconChoice[]> {
+/** The glyphs of the bundled font, read once. */
+export async function codicons(extensionUri: vscode.Uri): Promise<CodiconChoice[]> {
 	if (!cached) {
 		const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(extensionUri, 'media', 'codicon.css'));
 		cached = parseCodicons(Buffer.from(bytes).toString('utf8'));

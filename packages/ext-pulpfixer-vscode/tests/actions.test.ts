@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionKind, ACTION_KINDS, buttonLayout, compareStack, conditionHolds, evaluateWhen, groupActionButtons, parseMenus, parsePfInfo, type ActionFacts, type RepoAction, buttonArgv, commandLine, diffFeatured, isMissingInterpreter, mergePath, parseAction, parseActions, quoteArg, statusNotice } from '../src/actions.ts';
+import { actionKind, ACTION_KINDS, buttonLayout, compareStack, conditionHolds, evaluateWhen, groupActionButtons, parseMenus, parsePfInfo, type ActionFacts, type RepoAction, buttonArgv, commandLine, diffFeatured, isActionLabel, isMissingInterpreter, mergePath, parseAction, parseActions, quoteArg, statusNotice } from '../src/actions.ts';
 
 const doc = (actions: unknown[], over: Record<string, unknown> = {}) =>
 	JSON.stringify({ schema: 1, repo: 'arbiter', actions, ...over });
@@ -318,4 +318,37 @@ test('buttonLayout lists parents, indented children and the unticked actions', (
 	]);
 	assert.equal(layout.buttons[1]?.promoteSingle, false);
 	assert.deepEqual(layout.available.map(a => a.id), ['build']);
+});
+
+test('buttonLayout keeps an action and the parent that share a name apart', () => {
+	const actions = [action('ui', { featured: true }), action('ui-kiosk', { menu: 'ui', featured: true })];
+	const menus = [{ id: 'ui', label: 'ui', icon: 'browser' }];
+	const layout = buttonLayout(actions, menus, ['ui', 'action:ui']);
+	assert.deepEqual(layout.buttons.map(row => [row.kind, row.id, row.slot, row.menu]), [
+		['menu', 'ui', 'ui', ''],
+		['action', 'ui-kiosk', '', 'ui'],
+		['action', 'ui', 'action:ui', ''],
+	]);
+	assert.deepEqual(buttonLayout(actions, menus, ['action:ui', 'ui']).buttons.map(row => row.slot), ['action:ui', 'ui', '']);
+});
+
+test('parseActions reads what pf supports and pf\'s own name and icon', () => {
+	const renamed = { ...dev, label: 'Start', defaultLabel: 'Run the app locally', defaultIcon: 'play' };
+	const r = parseActions(doc([renamed], { supports: ['place', 'edit', 'teleport'] }));
+	assert.ok(r.ok);
+	assert.deepEqual(r.supports, ['place', 'edit']);
+	assert.deepEqual([r.actions[0]?.label, r.actions[0]?.defaultLabel, r.actions[0]?.defaultIcon], ['Start', 'Run the app locally', 'play']);
+	const row = buttonLayout(r.actions, [], []).buttons[0];
+	assert.deepEqual([row?.defaultLabel, row?.defaultIcon], ['Run the app locally', 'play']);
+	const older = parseActions(doc([dev]));
+	assert.ok(older.ok);
+	assert.deepEqual(older.supports, []);
+});
+
+test('isActionLabel takes plain text up to 120 characters', () => {
+	assert.ok(isActionLabel('Run the kiosk'));
+	assert.ok(isActionLabel('x'.repeat(120)));
+	for (const bad of ['', '   ', 'x'.repeat(121), 'two\nlines', 'bell\u0007']) {
+		assert.equal(isActionLabel(bad), false, JSON.stringify(bad));
+	}
 });

@@ -1,4 +1,4 @@
-import { ICON_NAME, SHORT_NAME, listTools, setRepoConfigKey, setRepoConfigSection, toolsetAt, toolsetMenuId, type ActionMenu, type ActionOverride, type CustomCommand } from '@pulpfixer/kit/config';
+import { ICON_NAME, SHORT_NAME, isActionLabel, listTools, setRepoConfigKey, setRepoConfigSection, toolsetAt, toolsetMenuId, type ActionMenu, type ActionOverride, type CustomCommand } from '@pulpfixer/kit/config';
 import type { Context } from '@pulpfixer/kit/context';
 import { flattenActions, listScratchActions } from '@pulpfixer/kit/scratch-actions';
 import type { Command } from '@pulpfixer/kit/types';
@@ -6,7 +6,7 @@ import { err, out } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { takeFlag, takeOption } from '@pulpfixer/kit/util';
 import { buildStack, displayVersion, version } from '@pulpfixer/kit/version';
-import { expandActions, planApply, planAssignMenu, planMove, planRelease, suggestions, type SlotAction, type SlotMenu, type Suggestion } from '../actionlayout.js';
+import { expandActions, planApply, planAssignMenu, planMove, planPlace, planRelease, suggestions, type LayoutWrite, type SlotAction, type SlotMenu, type Suggestion } from '../actionlayout.js';
 import { defaultMeta, EXTRA_ACTIONS } from '../actionmeta.js';
 import { entriesFor } from '../menu.js';
 
@@ -14,8 +14,12 @@ import { entriesFor } from '../menu.js';
 export interface ActionInfo {
   /** Stable id: `dev`, `deploy:staging`, `install:local`, a custom command's name. Keys the `actions` section of pulpfixer.json. */
   id: string;
-  /** Short name for a tooltip: "Deploy to staging". */
+  /** Short name for a tooltip: "Deploy to staging". `actions.<id>.label` replaces it. */
   label: string;
+  /** pf's own label, set only while the repo renames the action. Additive. */
+  defaultLabel?: string;
+  /** pf's own icon, set only while the repo overrides it. Additive. */
+  defaultIcon?: string;
   summary: string;
   group: string;
   /** Codicon name. */
@@ -61,6 +65,9 @@ export interface PfInfo {
 /** Bump when a field of `ActionInfo` changes meaning; the JSON carries it so a client can refuse a newer shape. */
 export const ACTIONS_SCHEMA = 1;
 
+/** Writes this pf has that an older one did not, so an editor offers only what works: `place` is `move --before/--last`, `edit` is `pf actions edit`. */
+export const ACTIONS_SUPPORTS = ['place', 'edit'] as const;
+
 /**
  * Every action the repo has, with the repo's overrides applied (`actions` in pulpfixer.json beats a custom
  * command's own `icon` / `featured` / `menu`, which beat the defaults). Empty outside a repo.
@@ -79,7 +86,7 @@ export function listActions(ctx: Context): ActionInfo[] {
       label: cfg && !cfg.description && e.summary === cfg.run ? e.id : e.summary,
       summary: e.summary,
       group: e.group,
-      icon: over?.icon ?? e.icon ?? d.icon,
+      icon: e.icon ?? d.icon,
       featured: over?.featured ?? e.featured ?? d.featured,
       // `e.when` already holds a custom command's own `when`, else the default.
       when: over?.when ?? e.when ?? d.when ?? [],
@@ -102,7 +109,7 @@ export function listActions(ctx: Context): ActionInfo[] {
         label: a.path.join(' '),
         summary: a.manifest.summary,
         group: a.manifest.group ?? 'Scratch actions',
-        icon: over?.icon ?? a.manifest.icon ?? (a.kind === 'script' ? 'terminal' : 'package'),
+        icon: a.manifest.icon ?? (a.kind === 'script' ? 'terminal' : 'package'),
         featured: over?.featured ?? a.manifest.featured ?? false,
         when: over?.when ?? a.manifest.when ?? [],
         argv: a.path,
@@ -125,7 +132,7 @@ export function listActions(ctx: Context): ActionInfo[] {
       label: t.cmd.description ? t.cmd.description : t.path.join(' '),
       summary: t.cmd.description ?? t.cmd.run,
       group: t.cmd.group ?? set?.group ?? 'Tools',
-      icon: over?.icon ?? t.cmd.icon ?? set?.icon ?? d.icon,
+      icon: t.cmd.icon ?? set?.icon ?? d.icon,
       featured: over?.featured ?? t.cmd.featured ?? false,
       when: over?.when ?? t.cmd.when ?? [],
       argv: t.path,
@@ -145,7 +152,7 @@ export function listActions(ctx: Context): ActionInfo[] {
       label: x.summary,
       summary: x.summary,
       group: x.group,
-      icon: over?.icon ?? d.icon,
+      icon: d.icon,
       featured: over?.featured ?? false,
       when: over?.when ?? d.when ?? [],
       argv: x.argv,
@@ -154,7 +161,18 @@ export function listActions(ctx: Context): ActionInfo[] {
     });
   }
   // A stored button order pulls parents and actions into place. No order: the list above, unchanged.
-  return expandActions(list, ctx.config.menus ?? {}, ctx.config.buttonOrder);
+  return expandActions(list.map((a) => renamed(a, ctx.config.actions)), ctx.config.menus ?? {}, ctx.config.buttonOrder);
+}
+
+/** The repo's own name and icon for an action, with pf's kept beside them. */
+function renamed(action: ActionInfo, overrides: Record<string, ActionOverride> | undefined): ActionInfo {
+  const over = overrides && Object.hasOwn(overrides, action.id) ? overrides[action.id] : undefined;
+  if (!over?.label && !over?.icon) return action;
+  return {
+    ...action,
+    ...(over.label ? { label: over.label, defaultLabel: action.label } : {}),
+    ...(over.icon ? { icon: over.icon, defaultIcon: action.icon } : {}),
+  };
 }
 
 /** The menu an action belongs to: the override wins, and `""` there means it is not in one. */
@@ -165,21 +183,26 @@ function menuOf(over: ActionOverride | undefined, cfg: CustomCommand | undefined
 
 /** The parent icons this repo defines, in the order of the `menus` section. */
 export function listMenus(ctx: Context): ActionMenuInfo[] {
+  // A toolset is a menu of its own: the card draws its tools under one parent icon, with the toolset's icon.
+  const toolsets = new Map<string, { label: string; icon: string; grouped: boolean }>();
+  for (const t of listTools(ctx.config)) {
+    const id = toolsetMenuId(ctx.config, t.toolset);
+    const set = toolsetAt(ctx.config, t.toolset);
+    const override = ctx.config.actions?.[t.id]?.menu;
+    const grouped = !t.cmd.menu && (override === undefined || override === id);
+    toolsets.set(id, { label: t.toolset.join(' '), icon: set?.icon ?? DEFAULT_MENU_ICON, grouped: grouped || toolsets.get(id)?.grouped === true });
+  }
+  // An entry written for a toolset's menu (its order, say) may hold no label or icon: the toolset's apply.
   const list: ActionMenuInfo[] = Object.entries(ctx.config.menus ?? {}).map(([id, m]) => ({
     id,
-    label: m.label ?? id,
-    icon: m.icon ?? DEFAULT_MENU_ICON,
+    label: m.label ?? toolsets.get(id)?.label ?? id,
+    icon: m.icon ?? toolsets.get(id)?.icon ?? DEFAULT_MENU_ICON,
     ...(m.items?.length ? { items: [...m.items] } : {}),
     ...(m.promoteSingle ? { promoteSingle: true } : {}),
   }));
-  // A toolset is a menu of its own: the card draws its tools under one parent icon, with the toolset's icon.
   const have = new Set(list.map((m) => m.id));
-  for (const t of listTools(ctx.config)) {
-    const id = toolsetMenuId(ctx.config, t.toolset);
-    if (have.has(id) || t.cmd.menu || ctx.config.actions?.[t.id]?.menu !== undefined) continue;
-    const set = toolsetAt(ctx.config, t.toolset);
-    have.add(id);
-    list.push({ id, label: t.toolset.join(' '), icon: set?.icon ?? DEFAULT_MENU_ICON });
+  for (const [id, set] of toolsets) {
+    if (!have.has(id) && set.grouped) list.push({ id, label: set.label, icon: set.icon });
   }
   return list;
 }
@@ -189,7 +212,7 @@ export function actionsDocument(
   ctx: Context,
   all: boolean,
   pf: PfInfo = { version: version(), stack: buildStack() },
-): { schema: number; repo: string | null; pf: PfInfo; order?: string[]; suggestions?: Suggestion[]; menus?: ActionMenuInfo[]; actions: ActionInfo[] } {
+): { schema: number; repo: string | null; pf: PfInfo; supports: readonly string[]; order?: string[]; suggestions?: Suggestion[]; menus?: ActionMenuInfo[]; actions: ActionInfo[] } {
   const actions = listActions(ctx);
   const menus = listMenus(ctx);
   const suggested = all ? suggestions(actions.map(toSlot)) : [];
@@ -197,6 +220,7 @@ export function actionsDocument(
     schema: ACTIONS_SCHEMA,
     repo: ctx.repo?.name ?? null,
     pf,
+    supports: ACTIONS_SUPPORTS,
     ...(ctx.config.buttonOrder?.length ? { order: ctx.config.buttonOrder } : {}),
     ...(suggested.length ? { suggestions: suggested } : {}),
     ...(menus.length ? { menus } : {}),
@@ -265,7 +289,11 @@ export function setFeatured(ctx: Context, ids: string[], featured: boolean, opts
 }
 
 /** Write or remove one parent icon in the `menus` section. Removing it leaves each action's `menu` as it is, unless `release`. */
-export function setMenu(ctx: Context, name: string, opts: { icon?: string; label?: string; promoteSingle?: boolean; remove?: boolean; release?: boolean; dryRun?: boolean } = {}): number {
+export function setMenu(
+  ctx: Context,
+  name: string,
+  opts: { icon?: string; label?: string; resetIcon?: boolean; resetLabel?: boolean; promoteSingle?: boolean; remove?: boolean; release?: boolean; dryRun?: boolean } = {},
+): number {
   if (!ctx.repo) return fail('pf actions needs a repo. Run it inside a project directory.');
   if (!SHORT_NAME.test(name)) return fail(`"${name}" is not a menu name (a letter, then lowercase letters, digits and dashes, e.g. services).`);
   if (opts.icon !== undefined && !ICON_NAME.test(opts.icon)) return fail(`"${opts.icon}" is not a codicon name (lowercase letters, digits and dashes, e.g. server).`);
@@ -286,6 +314,8 @@ export function setMenu(ctx: Context, name: string, opts: { icon?: string; label
     ...(opts.icon ? { icon: opts.icon } : {}),
     ...(opts.promoteSingle !== undefined ? { promoteSingle: opts.promoteSingle } : {}),
   };
+  if (opts.resetLabel) delete next.label;
+  if (opts.resetIcon) delete next.icon;
   const r = setRepoConfigSection(ctx.repo.root, 'menus', { [name]: next }, { dryRun: opts.dryRun });
   if (!r.ok) return fail(r.error);
   process.stderr.write(
@@ -297,7 +327,7 @@ export function setMenu(ctx: Context, name: string, opts: { icon?: string; label
 }
 
 /** `pf actions menu <name>` writes the parent; `pf actions menu remove <name>` drops it. `--release` also ungroups its actions. */
-function runMenu(ctx: Context, args: string[], opts: { icon?: string; label?: string; promoteSingle?: boolean; dryRun?: boolean }): number {
+function runMenu(ctx: Context, args: string[], opts: { icon?: string; label?: string; resetIcon?: boolean; resetLabel?: boolean; promoteSingle?: boolean; dryRun?: boolean }): number {
   const rest = [...args];
   const release = takeFlag(rest, '--release');
   const [name, ...more] = rest;
@@ -307,12 +337,34 @@ function runMenu(ctx: Context, args: string[], opts: { icon?: string; label?: st
     return setMenu(ctx, id, { remove: true, release, dryRun: opts.dryRun });
   }
   if (release) return fail('--release is only for pf actions menu remove <name>.');
-  if (!name || more.length) return fail(`usage: pf actions menu <name> [--icon <codicon>] [--label <text>] [--promote-single] | pf actions menu remove <name> [--release]`);
+  if (!name || more.length) return fail(`usage: pf actions menu <name> [--icon <codicon> | --reset-icon] [--label <text> | --reset-label] [--promote-single] | pf actions menu remove <name> [--release]`);
   return setMenu(ctx, name, opts);
 }
 
+/** `pf actions edit <id>`: the name and icon editors show for an action. Whether it is a button stays as it is. */
+export function editAction(ctx: Context, id: string, opts: { label?: string; icon?: string; resetLabel?: boolean; resetIcon?: boolean; dryRun?: boolean }): number {
+  if (!ctx.repo) return fail('pf actions needs a repo. Run it inside a project directory.');
+  if (opts.label !== undefined && !isActionLabel(opts.label)) return fail('an action name is one line of plain text, at most 120 characters.');
+  if (opts.icon !== undefined && !ICON_NAME.test(opts.icon)) return fail(`"${opts.icon}" is not a codicon name (lowercase letters, digits and dashes, e.g. cloud-upload).`);
+  if (opts.label === undefined && opts.icon === undefined && !opts.resetLabel && !opts.resetIcon) return fail('say what to change: --label <text>, --reset-label, --icon <codicon> or --reset-icon.');
+  if (!listActions(ctx).some((a) => a.id === id)) return fail(`no such action: ${id}. pf actions --all lists them.`);
+  const next: ActionOverride = {
+    ...(ctx.config.actions?.[id] ?? {}),
+    ...(opts.label !== undefined ? { label: opts.label.trim() } : {}),
+    ...(opts.icon !== undefined ? { icon: opts.icon } : {}),
+  };
+  if (opts.resetLabel) delete next.label;
+  if (opts.resetIcon) delete next.icon;
+  const r = setRepoConfigSection(ctx.repo.root, 'actions', { [id]: Object.keys(next).length ? next : undefined }, { dryRun: opts.dryRun });
+  if (!r.ok) return fail(r.error);
+  const c = err();
+  process.stderr.write(r.changed ? `${opts.dryRun ? 'would update' : 'updated'} ${c.bold(id)} in pulpfixer.json\n` : `${c.bold(id)} already set\n`);
+  return 0;
+}
+
 function toSlot(action: ActionInfo): SlotAction {
-  return { id: action.id, label: action.label, featured: action.featured, ...(action.menu ? { menu: action.menu } : {}) };
+  // The suggested groups match on pf's own names, so renaming an action does not change what is offered.
+  return { id: action.id, label: action.defaultLabel ?? action.label, featured: action.featured, ...(action.menu ? { menu: action.menu } : {}) };
 }
 
 function slotMenus(ctx: Context): Record<string, SlotMenu> {
@@ -369,10 +421,35 @@ function releaseMenu(ctx: Context, name: string, dryRun?: boolean): number {
   return 0;
 }
 
-function runMove(ctx: Context, args: string[], opts: { up: boolean; down: boolean; menu?: string; dryRun?: boolean }): number {
+/** `--before <id>` / `--last`: put a parent, or with `--menu` an action, at an exact place. */
+function runPlace(ctx: Context, id: string, opts: { menu?: string; before?: string; feature?: boolean; dryRun?: boolean }): number {
+  const plan = planPlace(listActions(ctx).map(toSlot), slotMenus(ctx), ctx.config.buttonOrder, id, { ...(opts.menu !== undefined ? { menu: opts.menu } : {}), ...(opts.before !== undefined ? { before: opts.before } : {}) });
+  if (!plan.ok) return fail(plan.error);
+  const patch = { ...(plan.menu !== undefined ? { menu: plan.menu } : {}), ...(opts.feature ? { featured: true } : {}) };
+  const c = err();
+  if (!plan.changed && !opts.feature) {
+    process.stderr.write(`${c.bold(id)} is already there\n`);
+    return 0;
+  }
+  const write: Pick<LayoutWrite, 'items'> & { buttonOrder?: string[] } = { items: plan.items, ...(plan.changed ? { buttonOrder: plan.buttonOrder } : {}) };
+  const wrote = writeLayout(ctx, { ...write, ...(Object.keys(patch).length ? { actions: { [id]: patch } } : {}) }, opts.dryRun);
+  if (wrote !== undefined) return wrote;
+  process.stderr.write(`${opts.dryRun ? 'would move' : 'moved'} ${c.bold(id)}\n`);
+  return 0;
+}
+
+function runMove(ctx: Context, args: string[], opts: { up: boolean; down: boolean; menu?: string; before?: string; last?: boolean; feature?: boolean; dryRun?: boolean }): number {
   if (!ctx.repo) return fail('pf actions needs a repo. Run it inside a project directory.');
   const [id, ...rest] = args;
-  if (!id || rest.length) return fail('usage: pf actions move <id> (--up | --down | --menu <name>)');
+  if (!id || rest.length) return fail('usage: pf actions move <id> (--up | --down | --menu <name> | [--menu <name>] (--before <id> | --last) [--feature])');
+  const placing = opts.before !== undefined || opts.last === true;
+  if (opts.feature && (!placing || opts.menu === undefined)) return fail('--feature goes with --menu and --before or --last.');
+  if (placing) {
+    if (opts.before !== undefined && opts.last) return fail('pass either --before <id> or --last.');
+    if (opts.up || opts.down) return fail('move one way at a time: --up, --down, or --before / --last.');
+    if (opts.menu !== undefined && opts.menu !== '' && !SHORT_NAME.test(opts.menu)) return fail(`"${opts.menu}" is not a menu name (a letter, then lowercase letters, digits and dashes, e.g. services).`);
+    return runPlace(ctx, id, opts);
+  }
   if (opts.up === opts.down && opts.menu === undefined) return fail('say which way: pf actions move <id> --up, --down, or --menu <name>.');
   if ((opts.up || opts.down) && opts.menu !== undefined) return fail('move one way at a time: --up, --down, or --menu.');
   if (opts.menu !== undefined && opts.menu !== '' && !SHORT_NAME.test(opts.menu)) return fail(`"${opts.menu}" is not a menu name (a letter, then lowercase letters, digits and dashes, e.g. services).`);
@@ -455,7 +532,7 @@ export const actionsCommand: Command = {
   summary: 'List the repo actions editors show as buttons, and choose which are featured',
   group: 'Tools',
   usage:
-    'pf actions [--all] [--json] | pf actions feature|unfeature <id...> [--icon <codicon>] [--menu <name>] [--dry-run] | pf actions move <id> (--up | --down | --menu <name>) [--dry-run] | pf actions menu <name> [--icon <codicon>] [--label <text>] [--promote-single | --no-promote-single] [--dry-run] | pf actions menu remove <name> [--release] [--dry-run] | pf actions suggest [--json] | pf actions suggest apply <id...> [--dry-run]',
+    'pf actions [--all] [--json] | pf actions feature|unfeature <id...> [--icon <codicon>] [--menu <name>] [--dry-run] | pf actions edit <id> [--label <text> | --reset-label] [--icon <codicon> | --reset-icon] [--dry-run] | pf actions move <id> (--up | --down | --menu <name> | [--menu <name>] (--before <id> | --last) [--feature]) [--dry-run] | pf actions menu <name> [--icon <codicon> | --reset-icon] [--label <text> | --reset-label] [--promote-single | --no-promote-single] [--dry-run] | pf actions menu remove <name> [--release] [--dry-run] | pf actions suggest [--json] | pf actions suggest apply <id...> [--dry-run]',
   async run(ctx, args) {
     const rest = [...args];
     const json = takeFlag(rest, '--json');
@@ -465,17 +542,30 @@ export const actionsCommand: Command = {
     const down = takeFlag(rest, '--down');
     const promote = takeFlag(rest, '--promote-single');
     const noPromote = takeFlag(rest, '--no-promote-single');
+    const last = takeFlag(rest, '--last');
+    const feature = takeFlag(rest, '--feature');
+    const resetLabel = takeFlag(rest, '--reset-label');
+    const resetIcon = takeFlag(rest, '--reset-icon');
     const icon = takeOption(rest, '--icon');
     const menu = takeOption(rest, '--menu');
     const label = takeOption(rest, '--label');
+    const before = takeOption(rest, '--before');
     const [sub, ...ids] = rest;
     if (promote && noPromote) return fail('pass either --promote-single or --no-promote-single.');
     if ((up || down || menu !== undefined) && sub !== 'move' && sub !== 'feature' && sub !== 'unfeature') return fail(`unknown argument. Usage: ${actionsCommand.usage}`);
     if ((up || down) && sub !== 'move') return fail('--up and --down are for pf actions move <id>.');
     if ((promote || noPromote) && sub !== 'menu') return fail('--promote-single is for pf actions menu <name>.');
+    if ((last || feature || before !== undefined) && sub !== 'move') return fail('--before, --last and --feature are for pf actions move <id>.');
+    if ((resetLabel || resetIcon) && sub !== 'edit' && sub !== 'menu') return fail('--reset-label and --reset-icon are for pf actions edit <id> and pf actions menu <name>.');
+    if ((resetLabel && label !== undefined) || (resetIcon && icon !== undefined)) return fail('set it or reset it, not both.');
+    if (sub === 'edit') {
+      const [id, ...more] = ids;
+      if (!id || more.length) return fail('usage: pf actions edit <id> [--label <text> | --reset-label] [--icon <codicon> | --reset-icon]');
+      return editAction(ctx, id, { label, icon, resetLabel, resetIcon, dryRun });
+    }
     if (sub === 'feature' || sub === 'unfeature') return setFeatured(ctx, ids, sub === 'feature', { icon, menu, dryRun });
-    if (sub === 'move') return runMove(ctx, ids, { up, down, menu, dryRun });
-    if (sub === 'menu') return runMenu(ctx, ids, { icon, label, ...(promote ? { promoteSingle: true } : {}), ...(noPromote ? { promoteSingle: false } : {}), dryRun });
+    if (sub === 'move') return runMove(ctx, ids, { up, down, menu, before, last, feature, dryRun });
+    if (sub === 'menu') return runMenu(ctx, ids, { icon, label, resetLabel, resetIcon, ...(promote ? { promoteSingle: true } : {}), ...(noPromote ? { promoteSingle: false } : {}), dryRun });
     if (sub === 'suggest') return runSuggest(ctx, ids, { json, dryRun });
     if (sub) return fail(`unknown argument "${sub}". Usage: ${actionsCommand.usage}`);
     if (json) {
