@@ -4,13 +4,15 @@ title: Writing an IO adapter
 
 # Writing an IO adapter
 
-An IO adapter teaches [pipes](/plugins/io) one more kind of input and output: a web API, a queue, a bucket, a file format. pf ships `db`, `csv`, `memory` and `stdout`; the rest are add-on packages named `@pulpfixer/io-<name>`. Unlike pipe and query packages they are **open** (no clearance), so keep anything private out of them: an adapter is a way to talk to a kind of thing, and the pipe says which thing.
+An IO adapter teaches [pipes](/plugins/io) one more kind of input and output: a web API, a queue, a bucket, a file format. pf ships `db`, `csv`, `json`, `pdf`, `excel`, `memory` and `stdout`; the rest are add-on packages named `@pulpfixer/io-<name>`. Unlike pipe and query packages they are **open** (no clearance), so keep anything private out of them: an adapter is a way to talk to a kind of thing, and the pipe says which thing.
 
 ## Start from the template
 
+The repo is made in the suite's repos folder (`~/dev` by default, `pf suite config`; `--dir` picks another place) and apply prints the path to `cd` into.
+
 ```bash
 pf template apply io-adapter acme-api --summary "Acme API as rows"
-cd io-acme-api
+cd ~/dev/io-acme-api                       # printed by apply
 pnpm install
 pf a "read orders from the Acme API (paged, bearer token from ACME_TOKEN) and write them back in bulk"
 pnpm test
@@ -58,6 +60,10 @@ export const sink = (config: Config): IoRef<Config> => ioRef('acme-api', config)
 | `source(config, io)` | opens a read. `batches()` yields arrays of rows (plain objects) of at most `io.batchSize`; never read everything at once when the backend can page |
 | `sink(config, io)` | opens a write. `write(batch)` arrives in order; `close(ok)` ends it: `true` commit, `false` roll back or delete the temporary file |
 | `io.dryRun` | when true a sink changes nothing and says what it would do with `io.log(line)`. Reads are fine |
+| `source.total()` | optional: how many rows there will be, when that is cheap to know (a percentage and ETA in the [progress screen](/plugins/io#the-progress-screen)). Absent or null: unknown |
+| `source.progress()` | optional: `{ bytes, bytesTotal }` read so far (a file source); the `csv` and `json` adapters give it |
+| `io.signal` | aborted when the run is cancelled from the progress screen; a long call may pass it on. pf also stops at the next batch, and calls `close(false)` on every sink |
+| `io.stdout(text)` | where a sink that prints rows writes them (default standard output); the progress screen holds the text until it closes, so never write to `process.stdout` directly |
 | `io.ctx` | the pf context (the repo, the working directory) |
 | `harmless` | `true` only when writing changes nothing outside this process (memory, the terminal): pf then does not ask before a pipe writes to it. Leave it off otherwise |
 
@@ -71,7 +77,31 @@ The package default-exports a plugin that carries the adapter:
 export default { name: 'io-acme-api', api: 3, commands: [], ioAdapters: [adapter] };
 ```
 
-`api: 3` is what a plugin that brings IO adapters declares (revision 3 added `ioAdapters`; see [Writing a plugin](/plugins/writing-a-plugin)); pf refuses `ioAdapters` below it. pf registers the adapters when it loads the plugin, in a registry every plugin's copy of the kit shares (on `globalThis`, because each registry plugin installs its own kit). An adapter with the same id as an earlier one replaces it, so never reuse `db`, `csv`, `memory` or `stdout`. Export `source` and `sink` by name too: a pipe package imports them for its inputs and outputs.
+`api: 3` is what a plugin that brings IO adapters declares (revision 3 added `ioAdapters`; see [Writing a plugin](/plugins/writing-a-plugin)); pf refuses `ioAdapters` below it. pf registers the adapters when it loads the plugin, in a registry every plugin's copy of the kit shares (on `globalThis`, because each registry plugin installs its own kit). An adapter with the same id as an earlier one replaces it, so never reuse `db`, `csv`, `pdf`, `excel`, `memory` or `stdout`. Export `source` and `sink` by name too: a pipe package imports them for its inputs and outputs.
+
+## Text detectors
+
+An add-on can also bring a **text detector** for the [`scrub` anonymization rule](/plugins/anonymization#free-text), the same way (`textDetectors`, needs `api: 3`, registered by the same loader, listed by `pf io detectors`). A detector only says where personal data is in a text; pf does the replacing.
+
+```ts
+import type { TextDetector } from '@pulpfixer/kit/text-detector';
+
+const detector: TextDetector<{ language?: string }> = {
+  id: 'acme',                                      // "detector": "acme" in a policy
+  label: 'Acme entity finder',
+  describe: (config) => `acme (${config.language ?? 'all'})`,
+  async prepare(config) {                          // once per pipe: load models, check the platform
+    const finder = await loadFinder(config.language);
+    return {
+      detect: (text) => finder.find(text).map((f) => ({ start: f.from, end: f.to, label: 'person' })),
+      close: () => finder.dispose(),               // runs when the pipe ends, ok or not
+    };
+  },
+};
+export default { name: 'io-acme', api: 3, commands: [], textDetectors: [detector] };
+```
+
+Offsets are **UTF-16 code units** (what a JavaScript string index is), `start < end`, inside the text, and `label` is one of `DETECTOR_LABELS` (`person`, `organization`, `email`, `phone`, `address`, `place`, `date`, `iban`, `account`, `card`, `id`, `ip`, `url`, `other`). pf checks every span (`checkSpans`) and stops the pipe on a bad one, without quoting the text. `detect` is synchronous and `prepare` is where anything async or slow goes. Never log or return the text, and never send it anywhere: it is personal data. pf's own `builtin` detector (emails, IPs, IBANs, cards, phones) is the reference; `@pulpfixer/io-stella` is a detector add-on with a native dependency.
 
 ## Rules
 

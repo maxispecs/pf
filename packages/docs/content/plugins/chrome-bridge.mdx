@@ -1,0 +1,48 @@
+---
+title: Chrome bridge (Chrome extension)
+---
+
+# Chrome bridge
+
+The Chrome bridge (`@pulpfixer/ext-chrome-bridge`) is a small Chrome extension (Manifest V3) that lets pf list, focus and pin Chrome tabs **without macOS Automation**. Without it, the [Chrome plugin](/plugins/chrome) asks Chrome through AppleScript and macOS asks whether the app (your terminal, Cursor, or the pulpfixer service) may control Google Chrome, once per app and again after a rebuild. With the bridge, Chrome itself answers pf, and that prompt never appears.
+
+It is separate from [Likey](/plugins/likey): a different extension with a different id and job (Likey saves pages; the bridge only reports and focuses tabs).
+
+## Install
+
+The bridge is set up by the Chrome feature of the suite:
+
+```bash
+pf suite enable chrome              # records the feature, refreshes the service and stages the bridge (asks first)
+pf suite enable chrome --no-bridge  # the Chrome category only: Chrome is read through AppleScript
+pf chrome status                    # driver in use, hosts connected
+```
+
+pf stages the build in `~/.pf/chrome/bridge/extension` and registers the native messaging host (`com.pulpfixer.chrome`) for each Chromium browser data folder it finds. pf cannot load an extension for you, so one step is yours: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick `~/.pf/chrome/bridge/extension`. Do it once in each Chrome profile you want to switch between. After that `pf update` keeps the folder current (press the reload arrow on the extension's card for a new version).
+
+`PF_CHROME_BRIDGE=0` (or `--no-bridge`) skips the bridge; `PF_CHROME_BRIDGE_SOURCE=<folder>` stages a local build (tests). A problem with the bridge is a warning and never stops the feature.
+
+## How it works
+
+Chrome starts native messaging hosts, never the other way round, so there are three parts:
+
+1. **The extension** keeps one native messaging port open (`chrome.runtime.connectNative`, which also keeps its service worker alive) and answers two requests: `list` (windows with their tabs' ids, titles and URLs) and `focus` (activate a tab, focus its window).
+2. **The host** (`chrome-bridge-host.mjs`, started by Chrome) stays alive while the port is open and listens on a Unix socket per Chrome profile, `~/.pf/chrome/bridge/run/<12 hex>.sock` (folder 0700, socket 0600, one random token per host process).
+3. **pf** (`pf chrome ...`, the switcher) connects to every socket, asks one request per connection and merges the profiles, front window first.
+
+The extension asks for `tabs` (titles and URLs), `nativeMessaging` and `alarms` only: no page access, no content scripts, no host permissions. Its extension id is fixed by a manifest key, so the host manifest names exactly one allowed origin.
+
+## What it shares
+
+- **Incognito windows never leave the extension**: they are not listed (the AppleScript path lists them without titles; with the bridge they are skipped).
+- The list goes only to pf on this machine, through a socket readable by you only. pf keeps the same rules as ever: full URLs stay inside pf, and titles and sites are what the table, `--json` and the switcher show.
+- The host can do nothing but relay `list` and `focus`: it opens no page, reads no page and writes nothing but its socket.
+
+## Limits
+
+- A profile without the extension is invisible to the bridge. In `auto`, pf uses the bridge whenever any host is connected, so such a profile's windows are not listed; load the extension there too, or `pf chrome driver applescript`.
+- The extension has to be connected: with Chrome closed there is no host, and a worker that was just started reconnects within a minute or on the next window focus (`chrome.alarms`, `windows.onFocusChanged`).
+- Chromium browsers other than Chrome can load it, but pf's Chrome plugin only drives Google Chrome.
+- **No agent or MCP tools**: tab titles and URLs are user data.
+
+To change it, see `packages/ext-chrome-bridge/`: `src/bridge.ts` (pure request handling), `src/background.ts` (the service worker), `src/host/` (framing, the relay, the host entry), and in pf `packages/plugin-system/src/chromebridge.ts` (staging and registration) and `packages/plugin-chrome/src/bridge.ts` (the client).

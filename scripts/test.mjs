@@ -14,5 +14,7 @@ for (const pkg of readdirSync(path.join(root, 'packages'))) {
 // Plain text whatever terminal runs this (the dev cycle runs it in one): tests that check colors set their own env.
 const env = { ...process.env, NO_COLOR: '1' };
 delete env.FORCE_COLOR;
+// Editor action terminals set this so the banner is gray; tests that want it set it themselves.
+delete env.PF_BANNER_GRAY;
 const r = spawnSync(process.execPath, ['--conditions=source', '--import', 'tsx', '--test', ...files], { cwd: root, stdio: 'inherit', env });
 process.exit(r.status ?? 1);

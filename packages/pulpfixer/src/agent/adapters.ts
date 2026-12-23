@@ -33,6 +33,8 @@ export interface LaunchInput {
   tools?: Tool[];
   /** pf profile the server uses (`pf agent --profile`). */
   profile?: string;
+  /** Agent role the server uses (`pf agent --role`). Cursor cannot take one per launch. */
+  role?: string;
   /**
    * Run the task and exit, so the caller continues. Claude and Cursor use print mode (`-p`) with
    * stream-json output, which `runStreaming` shows as it arrives.
@@ -44,6 +46,8 @@ export interface LaunchInput {
 export interface McpServerOptions {
   /** pf profile for this session. */
   profile?: string;
+  /** Agent role for this session. The server then lists only that role's tools. */
+  role?: string;
   /** Refuse approvals the client cannot show as an elicitation (set when approval tools run unasked). */
   requireElicitation?: boolean;
 }
@@ -53,6 +57,7 @@ export function mcpServerArgv(cwd?: string, opts: McpServerOptions = {}): string
   const argv = [process.execPath, ...process.execArgv, process.argv[1] ?? '', 'mcp'];
   if (cwd) argv.push('--cwd', cwd);
   if (opts.profile) argv.push('--profile', opts.profile);
+  if (opts.role) argv.push('--role', opts.role);
   if (opts.requireElicitation) argv.push('--require-elicitation');
   return argv;
 }
@@ -85,7 +90,8 @@ function claudeAllowedTools(tools: Tool[]): string[] {
  */
 export function buildLaunch(agent: AgentInfo, input: LaunchInput): Launch {
   const profile = input.profile ? { profile: input.profile } : {};
-  const serverArgv = input.serverArgv ?? mcpServerArgv(input.cwd, { ...profile, requireElicitation: agent.id === 'claude' });
+  const role = input.role ? { role: input.role } : {};
+  const serverArgv = input.serverArgv ?? mcpServerArgv(input.cwd, { ...profile, ...role, requireElicitation: agent.id === 'claude' });
   const prompt = input.prompt.trim();
   if (agent.id === 'claude') {
     const configPath = input.mcpConfigPath ?? claudeMcpConfigPath();

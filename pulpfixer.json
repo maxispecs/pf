@@ -1,4 +1,5 @@
 {
+  "id": "pulpfixer-monorepo-a8faa389",
   "bgTone": {
     "color": "#eab308",
     "logo": "packages/pulpfixer/assets/pulpfixer-small.png"
@@ -12,6 +13,46 @@
     },
     "publish:staging": {
       "featured": false
+    },
+    "repo:commit": {
+      "featured": true,
+      "menu": "git"
+    },
+    "git:push": {
+      "featured": false,
+      "menu": "git"
     }
-  }
+  },
+  "menus": {
+    "git": {
+      "label": "Git",
+      "icon": "source-control",
+      "items": [
+        "git:push",
+        "repo:commit"
+      ],
+      "promoteSingle": true
+    }
+  },
+  "buttonOrder": [
+    "dev",
+    "install:local",
+    "git",
+    "cycle",
+    "build",
+    "test",
+    "doc",
+    "publish:staging",
+    "scratch:pip",
+    "scratch:qry",
+    "scratch:scra",
+    "git:status",
+    "agent",
+    "troubleshoot",
+    "repo",
+    "ver",
+    "versions",
+    "doctor",
+    "update"
+  ]
 }

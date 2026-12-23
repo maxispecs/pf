@@ -5,13 +5,13 @@ title: Security and troubleshooting
 # Security model
 
 - **No credentials for the agent.** pf passes only `--profile <name>` to the aws CLI. The credentials stay with the AWS CLI and SSO, and pf never reads, prints or stores them.
-- **Approval outside the model.** A grant needs your answer in a dialog. No tool argument can approve one.
+- **Approval outside the model.** A grant needs your answer. With no role, or a role set to `dialog`, that answer is the dialog in the agent CLI. A role set to `terminal` or `yubikey` waits until you run `pf approve` in another terminal. No tool argument can approve one. The YubiKey code, when a role asks for a touch, stays inside `pf approve`: it is not shown to the agent, not written to the decision, and not written to the audit log.
 - **Two layers of limits.** Your profile caps what can be asked for, and a repo can only narrow it. Inside a grant, every call is checked for operation, scope, region, parameters and account.
 - **Fail closed.** No grant, no read. A wrong account means nothing is read. With no dialog and a client that runs the tool unasked, the grant is refused.
 - **Short-lived.** Grants last minutes, end with the session, and can be revoked from another terminal.
 - **Traceable.** Every request, decision, call and refusal is logged per session in `~/.pf/agent/audit/`.
 - **Defense in depth.** Point each profile at a read-only IAM role (`ViewOnlyAccess`, or tighter), so AWS refuses writes even if pf had a bug.
-- **Fixes are separate and stricter.** `pf_aws_act` runs only actions your profile enables, with listed flags, on a pinned account, and only after you approve that exact command in pf's dialog. It never falls back to the agent CLI's own prompt.
+- **Fixes are separate and stricter.** `pf_aws_act` runs only actions your profile enables, with listed flags, on a pinned account, and only after you approve that exact command. It never falls back to the agent CLI's own prompt.
 - **Only registered profiles.** pf uses an AWS profile only when it is in pf's registry (`~/.pf/config.json`). Linking one to a repo needs your pick and approval.
 - **Staging only.** The agent and MCP tools deploy to staging only. A staging deploy returns a plan until the call passes `confirm`, and the agent CLI asks first.
 
@@ -19,7 +19,8 @@ Limits to keep in mind:
 
 - Read-only metadata can still be sensitive: resource names, IPs, tags, and log lines with the `logs` scope.
 - Redaction catches common patterns only.
-- A repo's `pulpfixer.json` chooses which of your profiles applies. The dialog always names the profile, its source and the account, so read it before approving.
+- A repo's `pulpfixer.json` chooses which of your profiles applies. The dialog, or the text `pf approve` prints, always names the profile, its source and the account, so read it before approving.
+- `terminal` approval is a second step in another process. The agent runs as you, so it can write the same file. `yubikey` adds a touch after you have read the action. An OATH account that does not require a touch can be read by anything you run. Neither mode is a signature bound to the request. Use `dialog` when the answer should stay inside the agent CLI.
 
 # Troubleshooting
 
@@ -38,3 +39,6 @@ Limits to keep in mind:
 | Output cut | narrow the call with `query`, `filters`, `max-items` or a shorter time range |
 | The agent keeps the old profile | the server re-reads `~/.pf/config.json` and `pulpfixer.json` before each tool call, so an edit applies on the next call. `--profile` and `PF_PROFILE` still win over `pulpfixer.json` for that session |
 | Check what the agent did | list `~/.pf/agent/audit/` newest first, then read the latest log |
+| `no agent role named "x"` | `pf agent role add x`, or unset a default with `pf agent role use --unset` |
+| `pf agent --role` with Cursor stops | Cursor's MCP server is shared by every window. Use `--agent claude` or `--agent codex` |
+| The agent says it is waiting and no dialog appears | the role's approval is `terminal` or `yubikey`. Run `pf approve` in another terminal |

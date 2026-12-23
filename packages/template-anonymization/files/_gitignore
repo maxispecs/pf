@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.pf/
+data/
+*.log
+.env
+.env.*

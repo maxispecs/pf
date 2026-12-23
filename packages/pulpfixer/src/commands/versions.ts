@@ -5,13 +5,14 @@ import { PACKAGE_NAME, pfHome } from '@pulpfixer/kit/constants';
 import { out, type Palette } from '@pulpfixer/kit/ui/palette';
 import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { compareVersions, readJson, takeFlag } from '@pulpfixer/kit/util';
-import { packageRoot, version } from '@pulpfixer/kit/version';
+import { buildStack, packageRoot, version } from '@pulpfixer/kit/version';
 import type { Command } from '@pulpfixer/kit/types';
 import { systemVersions, type SystemVersions } from '@pulpfixer/plugin-system';
 import { pfOnPath } from '../install/env.js';
 import { BUILTIN_PLUGINS } from '../plugins/index.js';
 import { loadFailures } from '../plugins/loader.js';
 import { bundledVersion, installedPlugins, pluginsDir } from '../plugins/registry.js';
+import { SKILL_PACKAGES, packagedSkills, skillPackageRoot, type PackagedSkill } from '../skills/packages.js';
 import { BUNDLED_LABEL, PF_SKILLS_LABEL, bundledSkillsDir, pfSkillsDir, shortDescription, skillsIn } from '../skills/discover.js';
 import { inspectPath, installedSkills, targetLabel } from '../skills/registry.js';
 import { cachedTemplates, templatePackage, type CachedTemplate } from '../templates/templates.js';
@@ -54,13 +55,18 @@ export function bundledPackageVersion(pkg: string, specifier: string): string {
   return '';
 }
 
-export function pfSection(): VersionSection {
+export function pfSection(stack: string | null = buildStack()): VersionSection {
   return {
     id: 'pf',
     title: 'pf',
     hint: 'this installation',
     empty: '',
-    rows: [row(PACKAGE_NAME, version(), packageRoot()), row('node', process.versions.node, process.execPath)],
+    rows: [
+      row(PACKAGE_NAME, version(), packageRoot()),
+      // The stack version this build came from (an editor compares it with a repo's versions.json).
+      ...(stack ? [row('stack', stack, 'the pulpfixer stack this pf was built from')] : []),
+      row('node', process.versions.node, process.execPath),
+    ],
   };
 }
 
@@ -79,7 +85,7 @@ export function pathSection(installs = pfOnPath()): VersionSection {
   };
 }
 
-/** The packages that ship inside pf: the kit and the built-in plugins. */
+/** The packages that ship inside pf: the kit, the built-in plugins and the skill packages. */
 export function bundledSection(): VersionSection {
   return {
     id: 'bundled',
@@ -91,6 +97,12 @@ export function bundledSection(): VersionSection {
       ...BUILTIN_PLUGINS.map((p) => {
         const v = bundledVersion(p.name);
         return row(`@pulpfixer/plugin-${p.name}`, v, v ? shortDescription(p.summary, 60) : 'version not found', v ? 'ok' : 'warn');
+      }),
+      ...SKILL_PACKAGES.map((pkg) => {
+        const root = skillPackageRoot(pkg);
+        const v = root ? (readJson<{ version?: string }>(root, 'package.json')?.version ?? '') : '';
+        const skills = packagedSkills().filter((s) => s.package === pkg).map((s) => s.name);
+        return row(pkg, v, v ? `skills: ${skills.join(', ')}` : 'version not found', v ? 'ok' : 'warn');
       }),
     ],
   };
@@ -116,7 +128,12 @@ export function pluginsSection(): VersionSection {
  * (links to a checkout, hand-made folders) and the ones bundled with pf. Version comes from the package, or
  * from `metadata.version` in SKILL.md.
  */
-export function skillsSection(home = os.homedir(), bundled: string | null = bundledSkillsDir(), own: string | null = pfSkillsDir()): VersionSection {
+export function skillsSection(
+  home = os.homedir(),
+  bundled: string | null = bundledSkillsDir(),
+  own: string | null = pfSkillsDir(),
+  packaged: PackagedSkill[] = bundled === bundledSkillsDir() ? packagedSkills() : [],
+): VersionSection {
   const rows: VersionRow[] = [];
   const registry = installedSkills(home);
   for (const s of registry) rows.push(row(s.name, s.version, `${targetLabel(s.target)}, registry`));
@@ -135,6 +152,10 @@ export function skillsSection(home = os.homedir(), bundled: string | null = bund
       rows.push(row(s.name, s.version ?? '', overridden ? `bundled with pf (${PF_SKILLS_LABEL} copy is used)` : 'bundled with pf'));
     }
   }
+  for (const s of packaged) {
+    const overridden = registryHere.has(s.name) || rows.some((r) => r.name === s.name && r.note.startsWith(PF_SKILLS_LABEL));
+    rows.push(row(s.name, s.version, `bundled with pf (${s.package})${overridden ? `, ${PF_SKILLS_LABEL} copy is used` : ''}`));
+  }
   return {
     id: 'skills',
     title: 'Skills',
@@ -149,23 +170,28 @@ export function systemSections(sys: SystemVersions): VersionSection[] {
   const presets: VersionSection = {
     id: 'presets',
     title: 'Presets',
-    hint: '~/.pf/sys/presets, fetched by pf sys apply',
+    hint: '~/.pf/sys/presets, fetched by pf suite enable and pf sys apply',
     empty: 'none fetched yet (pf sys list)',
-    rows: sys.presets.map((p) => (p.problem ? row(p.name, p.version, `unusable: ${p.problem}`, 'bad') : row(p.name, p.version, p.package))),
+    rows: [
+      ...(sys.suite
+        ? [sys.suite.problem ? row('suite', sys.suite.version, `unusable: ${sys.suite.problem}`, 'bad') : row('suite', sys.suite.version, `${sys.suite.package} (${sys.suite.features.join(', ')})`)]
+        : []),
+      ...sys.presets.map((p) => (p.problem ? row(p.name, p.version, `unusable: ${p.problem}`, 'bad') : row(p.name, p.version, p.package))),
+    ],
   };
   const app = sys.app.label;
   const extensions: VersionSection = {
     id: 'extensions',
     title: `${app} extensions`,
     hint: 'the pulpfixer suite',
-    empty: 'none (pf sys apply suite)',
+    empty: 'none (pf suite enable cursor)',
     rows: sys.extensions.map((e) => {
       const name = e.package.replace(/^@pulpfixer\/ext-/, '');
       const id = e.id ?? e.package;
       if (e.problem) return row(name, e.version, `unusable: ${e.problem}`, 'bad');
       if (!sys.app.found) return row(name, e.version, `${id}, fetched; ${app} not found here`);
       if (!sys.app.readable) return row(name, e.version, `${id}, fetched; ${app} extensions could not be read`, 'warn');
-      if (e.installed === null) return row(name, '', `${id}, not installed in ${app} (v${short(e.version)} fetched): pf sys apply suite`, 'warn');
+      if (e.installed === null) return row(name, '', `${id}, not installed in ${app} (v${short(e.version)} fetched): pf suite enable cursor`, 'warn');
       if (e.installed && e.version && compareVersions(e.version, e.installed) > 0) {
         return row(name, e.installed, `${id}, v${short(e.version)} fetched: pf update`, 'warn');
       }

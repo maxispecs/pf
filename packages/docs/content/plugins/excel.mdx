@@ -1,0 +1,70 @@
+---
+title: Excel plugin
+---
+
+# Excel plugin
+
+The built-in `excel` plugin (`@pulpfixer/plugin-excel`) reads and writes Excel workbooks (`.xlsx`). It registers the `excel` [IO adapter](/plugins/io), so a pipe can read a sheet as an input or write a workbook as an output, and it adds a small command to look at files. It has no npm dependencies: the zip container and the XML are read and written by hand, on Node's `zlib` and `fs`.
+
+```bash
+pf excel sheets report.xlsx            # the sheets with their sizes
+pf excel show report.xlsx              # the first 20 rows of the first sheet as a table
+pf excel show report.xlsx --sheet "Q3 totals" --limit 100 --json
+pf excel show data.xlsx --sheet 2 --no-header
+pf excel columns report.xlsx           # just the column names
+```
+
+`pf excel show` and `columns` take `--sheet <name|n>` (a name, or a 1-based position; the first sheet by default), `--no-header` (the sheet has no header row: columns are named `column1`, `column2`, ...) and `--json`; `show` also takes `--limit <n>`. `pf excel sheets` lists each sheet's number, name, size (from the sheet's own dimension, `?` when it does not say) and state (`visible`, `hidden`). Files are read in a stream, so a big sheet only costs what you ask to see.
+
+## What is read
+
+- Only `.xlsx` (and `.xlsm`, which has the same layout). An old `.xls`, a password-protected workbook and an `.xlsb` are refused with a hint to save an unprotected `.xlsx` copy. A zip64 archive, an encrypted entry or a damaged file is refused with a message, never a crash.
+- Cells keep their **type**: text is a string, numbers are numbers, `TRUE` / `FALSE` are booleans, and a cell formatted as a date or time is a `Date` (UTC, to the second; both date systems, the 1900 one with Excel's leap-year quirk and the 1904 one). A formula gives the value Excel last stored for it (a workbook that was never calculated gives `null`), and an error cell (`#N/A`) gives its text. Empty cells are `null`. Rich text is joined into one string.
+- The first non-empty row is the header unless `header: false`. Rows with no values are skipped. Rows may be shorter than the header (missing cells are `null`); a value past the last header column is an error that names the row. A header with an empty or repeated column name is an error (set `columns` to name them yourself).
+- Only the cell values are read: formatting, merged cells, charts, pictures, macros and other sheets' formulas are ignored. A sheet is read once, as a stream; the shared string table is held in memory.
+- A hostile file cannot expand: a DOCTYPE or an unknown XML entity is refused, entries are never extracted to disk, and every part is inflated under a size limit and checked against its checksum.
+
+## The adapter
+
+```ts
+import { excelSink, excelSource } from '@pulpfixer/plugin-excel/api';
+
+inputs:  { rows: excelSource({ path: 'in.xlsx', sheet: 'Orders', header: true }) },
+outputs: { file: excelSink({ path: 'out.xlsx', sheet: 'Report', mode: 'create' }) },
+```
+
+| Source option | Meaning |
+|---------------|---------|
+| `path` | the `.xlsx` file (there is no standard input: a workbook is binary) |
+| `sheet` | the sheet: a name (an exact match, else one that differs only in case), or a 1-based position. Default: the first sheet |
+| `header` | the first row holds the column names (default `true`) |
+| `columns` | the column names: they name the fields when there is no header and replace the names in it when there is |
+| `dates` | give date-formatted cells as `Date` (default `true`); `false` gives the Excel serial number |
+
+| Sink option | Meaning |
+|-------------|---------|
+| `path` | the file to write; the name must end in `.xlsx` |
+| `sheet` | the sheet's name (default `Sheet1`; at most 31 characters, none of `[ ] : * ? / \`) |
+| `mode` | `create` (default) refuses a file that exists, `overwrite` replaces it. `append` is not supported (see below) |
+| `columns` | the columns and their order (default: the keys of the first batch; a later row may not add more) |
+| `header` | write the column names as a bold, frozen first row with a filter (default `true`) |
+
+A sink writes a workbook with one sheet. It never leaves a half-written file: it writes a temporary file next to the target and moves it into place when the pipe worked. `create` uses a no-clobber move, so a file that appears while the pipe runs is not overwritten, and `overwrite` keeps the existing file's permissions. A failed pipe leaves the old file (or none) as it was. Under `--dry-run` the sink writes nothing, still checks the columns and limits, and says `would write N rows to <file>`.
+
+**There is no append.** A workbook is always written whole: editing an existing one would mean rewriting a file that may hold charts, formulas and formatting pf does not understand. To add rows, read the old sheet and the new rows into one pipe and `overwrite`, or append to a CSV file instead.
+
+### Values written
+
+| Row value | Cell |
+|-----------|------|
+| string | text (never a formula: `=SUM(A1)` stays text), at most 32,767 characters |
+| number | a number (`NaN` and infinities are an error) |
+| boolean | `TRUE` / `FALSE` |
+| `Date` | an Excel date or date and time with a `yyyy-mm-dd` / `yyyy-mm-dd hh:mm:ss` format. A date before 1 March 1900 (which Excel cannot show) is written as ISO text |
+| bigint | a number when it is a safe integer, text otherwise |
+| `null`, `undefined`, `''` | an empty cell |
+| object, bytes | JSON text, `<n bytes>` |
+
+Numbers that are text stay text: pf never guesses that `"007"` is a number. Convert in the pipe, on purpose. Limits are Excel's own: 1,048,576 rows (header included) and 16,384 columns; a pipe that would go past them fails with a clear error. Column widths are set from the header and the first batch.
+
+The adapter and its helpers are in the API: `excelSource`, `excelSink`, `excelAdapter`, `listSheets(file)` and `openWorkbook(file)`.

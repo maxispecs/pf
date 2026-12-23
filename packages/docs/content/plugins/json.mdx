@@ -1,0 +1,66 @@
+---
+title: JSON plugin
+---
+
+# JSON plugin
+
+The built-in `json` plugin (`@pulpfixer/plugin-json`) reads and writes JSON files. It registers the `json` [IO adapter](/plugins/io), so a pipe can read a file as an input or write one as an output. It has no commands of its own.
+
+Two layouts are supported:
+
+| Layout | Looks like | When |
+|--------|-----------|------|
+| **array** | `[ {"id": 1}, {"id": 2} ]` | the usual `.json` export. It is read whole (see the size limit below) |
+| **lines** | `{"id": 1}` newline `{"id": 2}` | JSON Lines / NDJSON, one object per line. It is streamed, so it suits big files |
+
+Every row must be a JSON **object** (a number, a string, `null` or an array in the file is an error that names the item or line). Values keep their JSON types: numbers are numbers, and nested objects and arrays stay nested.
+
+## The adapter
+
+```ts
+import { jsonSink, jsonSource } from '@pulpfixer/plugin-json/api';
+
+inputs:  { users: jsonSource({ path: 'users.json' }) },
+outputs: { out: jsonSink({ path: 'users.jsonl', mode: 'create' }) },
+```
+
+| Source option | Meaning |
+|---------------|---------|
+| `path` | the file, or `-` for standard input |
+| `format` | `array` or `lines`. Default: `lines` for `.jsonl`, `.ndjson` and `-`; otherwise pf looks at the file: `[` is an array, `{` is JSON Lines |
+| `key` | the array is inside the top-level object at this dotted path (`data.items`). A file that starts with `{` and has a `key` is read as an array |
+| `maxBytes` | refuse an array file bigger than this (default 256 MiB) |
+
+An array file is parsed whole, so a very big one needs JSON Lines. A file bigger than the limit is refused, with a message that says so. A pretty-printed `.json` file that holds one object cannot be JSON Lines, and the error tells you to set `key`.
+
+| Sink option | Meaning |
+|-------------|---------|
+| `path` | the file, or `-` for standard output |
+| `format` | `array` or `lines`. Default: `lines` for `.jsonl`, `.ndjson` and `-`; otherwise `array` |
+| `mode` | `create` (default) refuses a file that exists, `overwrite` replaces it, `append` adds lines to a JSON Lines file |
+| `pretty` | an array file with each object spread over several lines (default: one object per line) |
+
+`append` only works with JSON Lines: a JSON array cannot be added to without rewriting it, so use `overwrite` for those.
+
+A sink never leaves a half-written file. It writes a temporary file next to the target and moves it into place when the pipe worked; `create` uses a no-clobber move, so a file that appears while the pipe runs is not overwritten, and `overwrite` keeps the existing file's permissions. A failed pipe leaves the target as it was.
+
+Under `--dry-run` a JSON sink writes nothing and says `would write N rows to <file>`. With `path: '-'` the sink prints to standard output (pf's own messages go to stderr).
+
+## What JSON cannot hold
+
+Rows from a database can hold things JSON has no type for. A sink writes them like this:
+
+- a `Date` becomes an ISO 8601 string (`2026-01-02T03:04:05.000Z`);
+- a `bigint` becomes its digits as a **string**, so it is never rounded;
+- bytes (`Buffer`) become a base64 string;
+- `undefined` values are left out, and `NaN` and `Infinity` become `null`.
+
+A source reads them back as they are in the file (strings), so convert in the pipe on purpose.
+
+## Where the code lives
+
+| What | Path |
+|------|------|
+| The adapter (source, sink, encoder) | `packages/plugin-json/src/adapter.ts` |
+| The plugin and the API pipe packages import | `packages/plugin-json/src/index.ts`, `api.ts` |
+| Tests | `packages/plugin-json/tests/json.test.ts`; the end-to-end pipe tests are in `packages/pulpfixer/tests/pipes.test.ts` |

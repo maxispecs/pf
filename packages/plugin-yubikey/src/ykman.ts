@@ -74,6 +74,20 @@ export function parseAccounts(stdout: string): string[] {
 /** A TOTP/HOTP code: 6 to 8 digits, or the 5 letters of a Steam code. */
 export const isCode = (s: string): boolean => /^(\d{6,8}|[0-9A-Z]{5})$/.test(s);
 
+/**
+ * Ask ykman for one OATH account and accept only a six-digit code.
+ * The code is not returned: a caller learns only that the touch produced one.
+ */
+export function confirmOathTouch(
+  account: string,
+  run: (argv: string[]) => YkRun = (argv) => ykRun(argv, { interactive: true }),
+): { ok: true } | { ok: false; reason: string } {
+  const r = run(codeArgv({}, { query: account, single: true }));
+  if (r.ok && /^\d{6}$/.test(r.stdout.trim())) return { ok: true };
+  if (r.status === 127) return { ok: false, reason: 'ykman is not on PATH' };
+  return { ok: false, reason: 'the YubiKey did not produce a six-digit code' };
+}
+
 // ---- clipboard ----
 
 /** Clipboard programs to try, best first, for a platform. */

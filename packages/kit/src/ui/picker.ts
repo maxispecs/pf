@@ -10,6 +10,8 @@ export interface PickItem<T> {
   /** Longer text shown under the list while this item is highlighted (for example the resolved command). */
   detail?: string;
   group?: string;
+  /** Draw the item one step in. */
+  indent?: boolean;
   /** Reason this item cannot be chosen. It is shown dimmed and the cursor skips it. */
   disabled?: string;
 }
@@ -247,7 +249,8 @@ export function renderPicker<T>(v: PickerView<T>, st: PickerState, cols: number,
     start = Math.min(Math.max(0, selRow - Math.floor(maxRows / 2)), rows.length - maxRows);
   }
   const shown = rows.slice(start, start + maxRows);
-  const labelWidth = Math.max(0, ...list.map((i) => stripAnsi(i.label).length));
+  const indentOf = (i: PickItem<T>) => (i.indent ? 2 : 0);
+  const labelWidth = Math.max(0, ...list.map((i) => indentOf(i) + stripAnsi(i.label).length));
   const numbered = !v.search;
 
   const lines: string[] = [];
@@ -266,9 +269,10 @@ export function renderPicker<T>(v: PickerView<T>, st: PickerState, cols: number,
     const num = numbered ? `${r.index < 9 ? c.dim(String(r.index + 1)) : ' '} ` : '';
     const mark = v.multi ? `${st.checked.has(v.items.indexOf(item)) ? c.green('◉') : c.dim('○')} ` : '';
     const label = item.disabled ? c.dim(item.label) : selected ? c.bold(item.label) : item.label;
-    const pad = ' '.repeat(Math.max(0, labelWidth - stripAnsi(item.label).length));
+    const inset = ' '.repeat(indentOf(item));
+    const pad = ' '.repeat(Math.max(0, labelWidth - indentOf(item) - stripAnsi(item.label).length));
     const hint = item.disabled ? `  ${c.dim(`(${item.disabled})`)}` : item.hint ? `  ${c.dim(item.hint)}` : '';
-    lines.push(`${pointer} ${num}${mark}${label}${pad}${hint}`);
+    lines.push(`${pointer} ${num}${mark}${inset}${label}${pad}${hint}`);
   }
   if (list.length === 0) lines.push(c.dim('  no matches'));
   if (start + maxRows < rows.length) lines.push(c.dim('  ↓ more'));
