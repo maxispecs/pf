@@ -41,7 +41,7 @@ export type LogoAlign = 'left' | 'center' | 'right';
 export interface SwitcherWindow {
   /** Absolute folder path, what `cursor <path>` is given. */
   path: string;
-  /** Project name: the repo's `id` without its random suffix, else the folder name. */
+  /** Display name: `pulpfixer.json` `name` when usable, else the folder name. Same rule as the Repo Identity card. */
   name: string;
   /** `#rrggbb`. */
   color: string;
@@ -162,10 +162,8 @@ export function normalizeColor(raw: unknown): string | null {
   return '#' + (h.length === 3 ? [...h].map((c) => c + c).join('') : h);
 }
 
-/** `pulpfixer-monorepo-a8faa389` -> `pulpfixer-monorepo` (`pf rp` adds the 8 hex digits to make an id unique). */
-export function projectName(id: string | undefined, folder: string): string {
-  const stripped = id?.replace(/-[0-9a-f]{8}$/, '').trim();
-  if (stripped) return stripped;
+/** The folder name, with a `.code-workspace` suffix removed. */
+export function projectName(folder: string): string {
   const base = path.basename(folder);
   return base.replace(/\.code-workspace$/, '') || folder;
 }
@@ -175,14 +173,14 @@ const DISPLAY_NAME_MAX = 80;
 
 /**
  * The name the switcher shows. A usable `pulpfixer.json` `name` (trimmed, no control characters, within the limit)
- * wins; otherwise the id without its suffix, then the folder name.
+ * wins; otherwise the folder name. The Repo Identity card uses the same rule.
  */
-export function displayName(name: unknown, id: string | undefined, folder: string): string {
+export function displayName(name: unknown, folder: string): string {
   if (typeof name === 'string') {
     const trimmed = name.trim();
     if (trimmed && trimmed.length <= DISPLAY_NAME_MAX && !/[\u0000-\u001f\u007f]/.test(trimmed)) return trimmed;
   }
-  return projectName(id, folder);
+  return projectName(folder);
 }
 
 export interface FileSystem {
@@ -255,12 +253,12 @@ export function describeFolder(open: OpenFolder, files: FileSystem = nodeFs, isO
   const isWorkspaceFile = open.path.endsWith('.code-workspace');
   const dir = isWorkspaceFile ? path.dirname(open.path) : open.path;
   // loadRepoConfig reads from disk; a folder that is gone simply has no config
-  const cfg: { id?: string; name?: string; bgTone?: unknown } = files.isDir(dir) ? loadRepoConfig(dir) : {};
+  const cfg: { name?: string; bgTone?: unknown } = files.isDir(dir) ? loadRepoConfig(dir) : {};
   const tone = isObject(cfg.bgTone) ? cfg.bgTone : {};
   const icon = normalizeIconName(tone.icon);
   return {
     path: open.path,
-    name: displayName(cfg.name, cfg.id, open.path),
+    name: displayName(cfg.name, open.path),
     color: normalizeColor(tone.color) ?? NEUTRAL_COLOR,
     logo: files.isDir(dir) ? resolveLogo(dir, tone.logo, files) : null,
     logoFit: tone.logoFit === 'height' ? 'height' : 'contain',

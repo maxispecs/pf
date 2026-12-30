@@ -113,16 +113,15 @@ test('normalizeColor and projectName', () => {
   assert.equal(normalizeColor('red'), null);
   assert.equal(normalizeColor('#12'), null);
   assert.equal(normalizeColor(5), null);
-  assert.equal(projectName('pulpfixer-monorepo-a8faa389', '/x/pulpfixer'), 'pulpfixer-monorepo');
-  assert.equal(projectName('plain', '/x/dir'), 'plain');
-  assert.equal(projectName(undefined, '/x/dir'), 'dir');
-  assert.equal(projectName(undefined, '/x/multi.code-workspace'), 'multi');
-  assert.equal(displayName('Alpha', 'alpha-app-0123abcd', '/x/alpha'), 'Alpha');
-  assert.equal(displayName('  Alpha  ', 'alpha-app-0123abcd', '/x/alpha'), 'Alpha');
-  assert.equal(displayName(undefined, 'alpha-app-0123abcd', '/x/alpha'), 'alpha-app');
-  assert.equal(displayName('   ', 'alpha-app-0123abcd', '/x/alpha'), 'alpha-app');
-  assert.equal(displayName('a'.repeat(81), 'alpha-app-0123abcd', '/x/alpha'), 'alpha-app');
-  assert.equal(displayName('bad\nname', 'alpha-app-0123abcd', '/x/alpha'), 'alpha-app');
+  assert.equal(projectName('/x/pulpfixer'), 'pulpfixer');
+  assert.equal(projectName('/x/dir'), 'dir');
+  assert.equal(projectName('/x/multi.code-workspace'), 'multi');
+  assert.equal(displayName('Alpha', '/x/alpha'), 'Alpha');
+  assert.equal(displayName('  Alpha  ', '/x/alpha'), 'Alpha');
+  assert.equal(displayName(undefined, '/x/alpha'), 'alpha');
+  assert.equal(displayName('   ', '/x/alpha'), 'alpha');
+  assert.equal(displayName('a'.repeat(81), '/x/alpha'), 'alpha');
+  assert.equal(displayName('bad\nname', '/x/alpha'), 'alpha');
 });
 
 test('resolveLogo accepts an image inside the repo and refuses everything else', () => {
@@ -161,12 +160,12 @@ test('listWindows gives name, tone color and logo per open folder', () => {
   assert.ok('windows' in got);
   assert.deepEqual(got.windows, [
     { path: b, name: 'beta', color: NEUTRAL_COLOR, logo: null, logoFit: 'contain', logoAlign: 'center', icon: null, iconGlyph: null, active: true, lastUsed: null, agents: NO_AGENTS, open: true },
-    { path: a, name: 'alpha-app', color: '#eab308', logo: path.join(a, 'img', 'l.png'), logoFit: 'height', logoAlign: 'right', icon: null, iconGlyph: null, active: false, lastUsed: null, agents: NO_AGENTS, open: true },
+    { path: a, name: 'alpha', color: '#eab308', logo: path.join(a, 'img', 'l.png'), logoFit: 'height', logoAlign: 'right', icon: null, iconGlyph: null, active: false, lastUsed: null, agents: NO_AGENTS, open: true },
   ]);
   assert.deepEqual(switcherJson(got.windows).schema, SWITCHER_SCHEMA);
 });
 
-test('listWindows prefers pulpfixer.json name and still uses the id when it is absent', () => {
+test('listWindows prefers pulpfixer.json name and uses the folder name when it is absent', () => {
   const root = tmp('named');
   const named = path.join(root, 'alpha');
   const plain = path.join(root, 'beta');
@@ -176,7 +175,7 @@ test('listWindows prefers pulpfixer.json name and still uses the id when it is a
   write(file, storage([named, plain]));
   const got = listWindows(file, undefined, { home: tmp('nohome'), recent: false, activity: new Map() });
   assert.ok('windows' in got);
-  assert.deepEqual(got.windows.map(w => w.name), ['Alpha', 'beta-app']);
+  assert.deepEqual(got.windows.map(w => w.name), ['Alpha', 'beta']);
 });
 
 test('listWindows ignores a bad color and a logo that escapes the repo', () => {
@@ -384,7 +383,7 @@ test('listWindows adds folders from the history that have no window, open ones f
 
   const got = listWindows(file, undefined, { home: tmp('nohome') });
   assert.ok('windows' in got);
-  assert.deepEqual(got.windows.map((w) => [w.name, w.open]), [['open', true], ['closed-repo', false]]);
+  assert.deepEqual(got.windows.map((w) => [w.name, w.open]), [['open', true], ['closed', false]]);
   assert.equal(got.windows[1]!.color, '#112233');
 
   const openOnly = listWindows(file, undefined, { home: tmp('nohome'), recent: false });

@@ -20,7 +20,7 @@ Older pf versions called it `pf.json`. pf still reads a `pf.json` when the repo 
 
 ## name
 
-`name` is the repo's display name. The [Repo Identity card](/plugins/pulpfixer-vscode) shows it, and clicking that title edits it. `pf` uses the same value as the repo's name (with no `name`, pf falls back to the package name, then the folder name). With no usable `name` the card shows the folder name. A usable name is trimmed text of at most 80 characters with no control characters; anything else is treated as unset. Clearing the name in the card removes the key. The repo's [`id`](/concepts/pulpfixer-json#id) is separate and is not changed when the name is.
+`name` is the repo's display name. The [Repo Identity card](/plugins/pulpfixer-vscode) shows it, and clicking that title edits it. The [window switcher](/plugins/system#window-switcher) shows the same name. `pf` uses the same value as the repo's name (with no `name`, pf falls back to the package name, then the folder name). With no usable `name` the card and the switcher show the folder name. A usable name is trimmed text of at most 80 characters with no control characters; anything else is treated as unset. Clearing the name in the card removes the key. The repo's [`id`](/concepts/pulpfixer-json#id) is separate and is not changed when the name is.
 
 ## Commands
 

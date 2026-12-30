@@ -1,7 +1,7 @@
 {
   "stack": {
-    "version": "7.20",
-    "since": "2026-12-22"
+    "version": "7.21",
+    "since": "2026-12-30"
   },
   "categories": {
     "sdk": {
@@ -165,8 +165,8 @@
       "category": "io"
     },
     "packages/plugin-system": {
-      "version": "1.46",
-      "since": "2026-12-18",
+      "version": "1.47",
+      "since": "2026-12-30",
       "type": "node",
       "category": "system",
       "featured": "regular"
