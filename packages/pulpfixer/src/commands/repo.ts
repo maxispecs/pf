@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { LEGACY_REPO_CONFIG, migrateRepoConfig, REPO_CONFIG, repoConfigName } from '@pulpfixer/kit/config';
+import { hasRepoConfig, LEGACY_REPO_CONFIG, migrateRepoConfig, REPO_CONFIG, repoConfigName } from '@pulpfixer/kit/config';
 import { buildContext, type Context } from '@pulpfixer/kit/context';
 import { detectPackageRepo } from '@pulpfixer/kit/detect/index';
 import { findDeployHelpers, type DeployHelper } from '@pulpfixer/kit/detect/helpers';
@@ -337,7 +337,7 @@ function listLinks(): number {
 
 export const repoCommand: Command = {
   name: 'repo',
-  summary: 'Hook pf tools into this repo (link, pnpm commands, versioning, background tone, local settings, deploy), or update them',
+  summary: 'Hook pf tools into this repo (link, pnpm commands, versioning, background tone, local settings, deploy, first-time actions), or update them',
   group: 'Tools',
   usage: `pf repo [--dry-run] [--no-link] [--no-pnpm] [--no-ver] [--no-tone] [--no-local] [--no-deploy] [--deploy] | pf repo --list | ${REPO_COMMIT_USAGE}`,
   async run(ctx: Context, args: string[]) {
@@ -358,6 +358,7 @@ export const repoCommand: Command = {
       return 1;
     }
     const root = ctx.repo.root;
+    const firstSetup = !hasRepoConfig(root);
     const done: string[] = [];
 
     const converted = setupConfig(root, dryRun, done);
@@ -395,6 +396,14 @@ export const repoCommand: Command = {
     if (!noDeploy) {
       process.stderr.write(`\n${h2('Deploy', c)}\n`);
       deploy = await planDeploy(ctx, { force: forceDeploy, dryRun }, done);
+    }
+
+    if (firstSetup) {
+      process.stderr.write(`\n${h2('Actions', c)}\n`);
+      // Loaded here: actions.ts reads the menu, and the menu imports this command.
+      const { setupDefaultActions } = await import('./actions.js');
+      const code = setupDefaultActions(dryRun ? ctx : buildContext(ctx.cwd), dryRun, done);
+      if (code !== 0) return code;
     }
 
     const ownPkg = detectPackageRepo(root);

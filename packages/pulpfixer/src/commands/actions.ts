@@ -1,5 +1,5 @@
 import { ICON_NAME, SHORT_NAME, isActionLabel, listTools, setRepoConfigKey, setRepoConfigSection, toolsetAt, toolsetMenuId, type ActionMenu, type ActionOverride, type CustomCommand } from '@pulpfixer/kit/config';
-import type { Context } from '@pulpfixer/kit/context';
+import { buildContext, type Context } from '@pulpfixer/kit/context';
 import { flattenActions, listScratchActions } from '@pulpfixer/kit/scratch-actions';
 import type { Command } from '@pulpfixer/kit/types';
 import { err, out } from '@pulpfixer/kit/ui/palette';
@@ -501,7 +501,7 @@ function runSuggest(ctx: Context, args: string[], opts: { json: boolean; dryRun?
   return 0;
 }
 
-function applySuggestions(ctx: Context, actions: SlotAction[], ids: string[], dryRun?: boolean): number {
+function applySuggestions(ctx: Context, actions: SlotAction[], ids: string[], dryRun?: boolean, quiet = false): number {
   const plan = planApply(actions, slotMenus(ctx), ctx.config.buttonOrder, ids);
   if (!plan.ok) return fail(plan.error);
   const menuValues: Record<string, unknown> = {};
@@ -522,8 +522,42 @@ function applySuggestions(ctx: Context, actions: SlotAction[], ids: string[], dr
   if (!menus.ok) return fail(menus.error);
   const wrote = writeLayout(ctx, { buttonOrder: plan.buttonOrder, actions: actionValues }, dryRun);
   if (wrote !== undefined) return wrote;
-  const c = err();
-  process.stderr.write(`${dryRun ? 'would group' : 'grouped'} ${plan.suggestions.map((s) => c.bold(s.id)).join(', ')}\n`);
+  if (!quiet) {
+    const c = err();
+    process.stderr.write(`${dryRun ? 'would group' : 'grouped'} ${plan.suggestions.map((s) => c.bold(s.id)).join(', ')}\n`);
+  }
+  return 0;
+}
+
+/** Run buttons: `dev` and the custom commands that start an app. */
+const RUN_ACTION = /^(dev|start|run|serve|front-?end|back-?end)$/i;
+/** Docs buttons: the docs site and a UI showcase. */
+const DOC_ACTION = /^(docs?|showcase|ui-showcase|storybook|gallery)$/i;
+
+/**
+ * First-time buttons for a repo that had no `pulpfixer.json`: feature detected run and docs actions,
+ * and group git (commit and push), apps and docs when those suggestions apply. Called from `pf repo`.
+ */
+export function setupDefaultActions(ctx: Context, dryRun: boolean, done: string[]): number {
+  if (!ctx.repo) return 0;
+  const listed = listActions(ctx);
+  const feature = listed.filter((a) => RUN_ACTION.test(a.id) || DOC_ACTION.test(a.id)).map((a) => a.id);
+  if (feature.length) {
+    const values: Record<string, unknown> = {};
+    for (const id of feature) values[id] = { ...(ctx.config.actions?.[id] ?? {}), featured: true };
+    const wrote = setRepoConfigSection(ctx.repo.root, 'actions', values, { dryRun });
+    if (!wrote.ok) return fail(wrote.error);
+    done.push(`actions: ${dryRun ? 'would feature' : 'featured'} ${feature.join(', ')}`);
+  }
+  const next = dryRun ? ctx : buildContext(ctx.cwd);
+  const slots = listActions(next).map(toSlot);
+  const groups = suggestions(slots).map((s) => s.id).filter((id) => id === 'git' || id === 'apps' || id === 'docs');
+  if (groups.length) {
+    const code = applySuggestions(next, slots, groups, dryRun, true);
+    if (code !== 0) return code;
+    done.push(`actions: ${dryRun ? 'would group' : 'grouped'} ${groups.join(', ')}`);
+  }
+  if (!feature.length && !groups.length) done.push('actions: none to feature yet');
   return 0;
 }
 

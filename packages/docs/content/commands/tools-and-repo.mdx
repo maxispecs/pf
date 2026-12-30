@@ -133,7 +133,8 @@ See [pulpfixer.json](/concepts/pulpfixer-json) for the format.
 - `/version` versioning: `versions.json` and `pnpm ver`;
 - **background tone**: sets `bgTone.logo` in `pulpfixer.json` from an image in the repo (`logo.svg`, `assets/logo.png`, `public/icon.svg`, else the first local image in the README) when it has none, never replacing one that is set, and offers to install the Background Tone extension into Cursor when it is missing (below);
 - **local settings**: adds `.pf/` (machine-local pf settings, see [Local settings](/concepts/local-settings)) to the repo's `.gitignore`, once;
-- **deploy**: tells you what `pf d` runs, or, when the repo has none, wires one (below).
+- **deploy**: tells you what `pf d` runs, or, when the repo has none, wires one (below);
+- **actions**: on the first setup (no `pulpfixer.json` yet), features the run actions it finds (`dev`, and custom commands named `start`, `run`, `serve`, `frontend` or `backend`), features docs actions when they exist, and groups commit and push under a **git** parent (and frontend with backend, or the docs site with a UI showcase, when both are there). A later `pf repo` leaves the buttons as they are.
 
 ```bash
 pf repo --dry-run

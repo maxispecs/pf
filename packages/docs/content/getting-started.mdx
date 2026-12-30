@@ -53,7 +53,7 @@ The full one-liner already ran the first two steps below (after the only-pf one,
 | Skills | `pf skill install --all` | Installs the registry skills into `~/.pf/skills` (`pf skill available` lists them; `--to claude`, `--to cursor` or `--to agents` puts them where that agent looks). pf also ships skills of its own (`version`, `pnpm`, `pf-repo`, `deploy-setup`, `ship-staging`, `fix-failing`, `troubleshoot`, `query-package`, `pipe-package`, `io-adapter`; `--all` copies the first four out of pf too), and they are always the ones that match your pf |
 | Check the machine | `pf doctor` | Checks the install, the registry, skills and agents, your config and the repo you are in |
 | Plugins | `pf plugin available`, then `pf plugin install <name>` | Optional registry plugins (`@pf-plugins/<name>`) that add commands. The AWS, YubiKey and system plugins are built in |
-| Your repos | `pf rp` (in each repo) | Links the repo to this machine, wires pf's versioning and pnpm helpers into it, sets the Background Tone logo and offers the suite install if Cursor lacks it |
+| Your repos | `pf rp` (in each repo) | Links the repo to this machine, wires pf's versioning and pnpm helpers into it, sets the Background Tone logo, offers the suite install if Cursor lacks it, and on the first setup features the default action buttons |
 
 The suite and the skills are fetched at their latest version, so these commands also work as the way to bring a machine back to the standard. The Cursor standard on its own (without the pulpfixer extension) is `pf sys apply cursor`. Afterwards `pf update` (`pf u`) keeps pf, its plugins, the skills and the suite extensions you have installed current. It updates the registry skills you already have and the copies you made of pf's own skills, but never installs a missing suite extension. See the [System plugin](/plugins/system), [pulpfixer extension](/plugins/pulpfixer-vscode) and [Skills](/concepts/skills) pages.
 
@@ -62,7 +62,7 @@ The suite and the skills are fetched at their latest version, so these commands 
 Most of what you do day to day is two or three letters. A shortcut is a short name for a full command, and anything you add passes through to it. `pf s` lists them all.
 
 ```bash
-pf r                  # = pf dev: run the repo, whatever its stack
+pf r                  # = pf dev: run the repo; with no pulpfixer.json yet, sets it up first
 pf il                 # = pf install local: the repo's own local install target
 pf ds                 # = pf deploy staging: finds the target itself
 pf d "fix login"      # deploy (staging, else production) with a message

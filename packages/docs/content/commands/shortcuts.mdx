@@ -16,7 +16,7 @@ A shortcut is a short name for a full command. Extra arguments pass through to t
 | `pf ds` | `pf deploy staging` | Auto-detects its target; the publish in a repo that only publishes |
 | `pf dp` | `pf deploy production` | Only a repo-defined production script (or the publish in a repo that only publishes); always confirms |
 | `pf ps` | `pf publish staging` | Runs `publish:cellars` (else the staging deploy); always confirms |
-| `pf r` | `pf dev` | Run the repo |
+| `pf r` | `pf dev` | Run the repo. With no `pulpfixer.json` yet, a terminal run first sets the repo up (`pf repo`) |
 | `pf i` | `pf install` | The repo's install target (`install:local` first), else dependencies |
 | `pf il`, `pf install-local` | `pf install local` | Runs the repo's `install:local` |
 | `pf gp` | `pf git push` | Push to the primary remote, then the backup remotes set up on this machine |

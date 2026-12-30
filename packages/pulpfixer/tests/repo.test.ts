@@ -31,6 +31,14 @@ const demo = () =>
     'pnpm-lock.yaml': '',
   });
 
+/** A work tree git accepts, without `git init` (the sandbox refuses to write `.git/hooks`). */
+function withGit(dir: string): string {
+  fs.mkdirSync(path.join(dir, '.git', 'objects'), { recursive: true });
+  fs.mkdirSync(path.join(dir, '.git', 'refs', 'heads'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  return dir;
+}
+
 test('pf repo installs the pnpm helper and versioning, and wires package.json', () => {
   const dir = demo();
   const r = pf(dir, 'repo');
@@ -231,5 +239,46 @@ test('pf dev in a repo pf repo was not run in does not ask without a terminal', 
   const dir = demo();
   const r = pf(dir, 'dev', '--dry-run');
   assert.doesNotMatch(r.out, /not set up with pf/);
+  assert.doesNotMatch(r.out, /no pulpfixer.json yet/);
   assert.equal(isRepoSetUp(dir), false);
+  assert.ok(!fs.existsSync(path.join(dir, 'pulpfixer.json')));
+});
+
+test('pf repo on a repo with no pulpfixer.json features run and docs actions and groups git', () => {
+  const dir = withGit(mkRepo({
+    'package.json': json({ name: 'demo', scripts: { dev: 'node app.js', docs: 'echo docs', build: 'tsc' } }),
+    'pnpm-lock.yaml': '',
+  }));
+  const dry = pf(dir, 'repo', '--dry-run', '--no-pnpm', '--no-ver', '--no-deploy');
+  assert.equal(dry.code, 0, dry.out);
+  assert.match(dry.out, /would feature .*dev/);
+  assert.match(dry.out, /would group git/);
+  assert.ok(!fs.existsSync(path.join(dir, 'pulpfixer.json')));
+
+  const r = pf(dir, 'repo', '--no-pnpm', '--no-ver', '--no-deploy');
+  assert.equal(r.code, 0, r.out);
+  const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'pulpfixer.json'), 'utf8'));
+  assert.equal(cfg.actions.dev.featured, true);
+  assert.equal(cfg.actions.doc.featured, true);
+  assert.equal(cfg.actions['repo:commit'].menu, 'git');
+  assert.equal(cfg.actions['git:push'].menu, 'git');
+  assert.equal(cfg.menus.git.promoteSingle, true);
+  assert.ok(cfg.buttonOrder.includes('git'));
+
+  cfg.actions.dev.featured = false;
+  fs.writeFileSync(path.join(dir, 'pulpfixer.json'), JSON.stringify(cfg, null, 2) + '\n');
+  assert.equal(pf(dir, 'repo', '--no-pnpm', '--no-ver', '--no-deploy').code, 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'pulpfixer.json'), 'utf8')).actions.dev.featured, false);
+});
+
+test('pf repo converting a pf.json does not rewrite its actions', () => {
+  const dir = withGit(mkRepo({
+    'package.json': json({ name: 'demo', scripts: { dev: 'node app.js' } }),
+    'pf.json': json({ commands: { seed: './seed.sh' } }),
+  }));
+  assert.equal(pf(dir, 'repo', '--no-pnpm', '--no-ver', '--no-deploy').code, 0);
+  const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'pulpfixer.json'), 'utf8'));
+  assert.equal(cfg.commands.seed, './seed.sh');
+  assert.equal(cfg.actions, undefined);
+  assert.equal(cfg.menus, undefined);
 });
