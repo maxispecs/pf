@@ -37,11 +37,11 @@ export function shipsChange(file: string): boolean {
 
 /**
  * A package fetched live at its latest version, so core does not pin it: a preset (`@pulpfixer/preset-<name>`,
- * data), a template (`@pulpfixer/template-<name>`, data), a suite extension (`@pulpfixer/ext-<name>`, a `.vsix`)
+ * data), the suite list (`@pulpfixer/suite`, data), a template (`@pulpfixer/template-<name>`, data), a suite extension (`@pulpfixer/ext-<name>`, a `.vsix`)
  * or a database driver (`@pulpfixer/db-<name>`) or an IO adapter (`@pulpfixer/io-<name>`), registry plugins installed
  * with `pf plugin install`.
  */
-export const isPreset = (p: Pick<CyclePackage, 'name'>): boolean => ['preset-', 'ext-', 'db-', 'io-', 'template-'].some((k) => p.name.startsWith(`@pulpfixer/${k}`));
+export const isPreset = (p: Pick<CyclePackage, 'name'>): boolean => p.name === '@pulpfixer/suite' || ['preset-', 'ext-', 'db-', 'io-', 'template-'].some((k) => p.name.startsWith(`@pulpfixer/${k}`));
 
 /** True when the package has a published version that is current with its package.json and changed since. */
 function needsBump(p: CyclePackage): boolean {
@@ -244,7 +244,8 @@ export async function runDevCycle(root: string, args: string[] = []): Promise<nu
     for (const l of pending.slice(0, 15)) r.info(l);
     if (pending.length > 15) r.info(`... and ${pending.length - 15} more`);
     const suggested = suggestCommitMessage(pending, bumps.length ? stackVersion(root) : null);
-    let msg = message ?? (await ask('Commit message (empty skips the commit)', { initial: suggested, placeholder: 'what changed' }));
+    // --yes means no prompts at all (the repo identity button passes it): take the suggested message.
+    let msg = message ?? (yes ? suggested : await ask('Commit message (empty skips the commit)', { initial: suggested, placeholder: 'what changed' }));
     if (msg === null && !message) {
       if (process.stdin.isTTY) {
         process.stderr.write(c.dim('cancelled\n'));

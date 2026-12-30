@@ -61,7 +61,7 @@ async function run(...args: string[]): Promise<{ code: number; stderr: string }>
   }
 }
 
-test('shape passes a row through (replace it with the real change, and test it here)', () => {
+test('shape is the conversion of each row: it passes rows through until you define it (change it, and test it here)', () => {
   assert.deepEqual(shape({ id: 1, name: 'a' }), { id: 1, name: 'a' });
 });
 
@@ -79,7 +79,7 @@ test('a pipe is plain code: run it on rows in memory, no adapter and no files', 
       label: '{{name}} copy',
       inputs: { source: memorySource([{ id: 1 }, { id: 2 }]) },
       outputs: { target: memorySink(out) },
-      body: async ({ inputs, outputs }) => void (await from(inputs.source!).map(shape).to(outputs.target!)),
+      body: async ({ inputs, outputs }) => void (await from(inputs.source!).convert(shape).to(outputs.target!)),
     },
     { ctx: buildContext(os.tmpdir()), yes: true },
   );

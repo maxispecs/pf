@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { PACKAGE_NAME, REGISTRY_URL, pfHome } from '@pulpfixer/kit/constants';
 import { capture } from '@pulpfixer/kit/exec';
-import { readJson } from '@pulpfixer/kit/util';
+import { compareVersions, readJson } from '@pulpfixer/kit/util';
+import { displayVersion } from '@pulpfixer/kit/version';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -19,6 +20,38 @@ function statePath(): string {
 /** Latest version seen by the last background check, if any. Never touches the network. */
 export function cachedLatest(): string | undefined {
   return readJson<State>(statePath())?.latest;
+}
+
+/** When the last check ran (epoch ms), if any. Never touches the network. */
+export function cachedCheckedAt(): number | undefined {
+  return readJson<State>(statePath())?.checkedAt;
+}
+
+/** What `pf update --status --json` prints (schema 1); the pulpfixer service reads it for its menu bar icon. */
+export interface UpdateStatus {
+  schema: 1;
+  /** The pf that answered, as shown (`2.15`). */
+  current: string;
+  /** The latest published version, as shown; absent when unknown. */
+  latest?: string;
+  /** The registry has a newer pf than `current`. */
+  available: boolean;
+  /** When the registry was asked (epoch ms); absent when it never was. */
+  checkedAt?: number;
+  /** Why the registry could not be asked. */
+  error?: string;
+}
+
+/** Pure: compare the running version with the latest one that is known. */
+export function updateStatus(current: string, latest: string | undefined, checkedAt?: number, error?: string): UpdateStatus {
+  return {
+    schema: 1,
+    current: displayVersion(current),
+    ...(latest ? { latest: displayVersion(latest) } : {}),
+    available: !!latest && compareVersions(latest, current) > 0,
+    ...(checkedAt ? { checkedAt } : {}),
+    ...(error ? { error } : {}),
+  };
 }
 
 /** Ask the registry for the latest published version. Slow: only for `pf update` and `pf doctor`. */

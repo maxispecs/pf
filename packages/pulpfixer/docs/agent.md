@@ -10,12 +10,13 @@ This guide covers how to use these features and how they are built:
 4. [The tools](#the-tools)
 5. [Troubleshoot mode (`pf t`)](#troubleshoot-mode-pf-t)
 6. [Profiles](#profiles)
-7. [AWS access for the agent](#aws-access-for-the-agent)
-8. [Using the pf tools from other MCP clients](#using-the-pf-tools-from-other-mcp-clients)
-9. [Implementation](#implementation)
-10. [Writing agent tools in a plugin](#writing-agent-tools-in-a-plugin)
-11. [Security model](#security-model)
-12. [Troubleshooting](#troubleshooting)
+7. [Roles](#roles)
+8. [AWS access for the agent](#aws-access-for-the-agent)
+9. [Using the pf tools from other MCP clients](#using-the-pf-tools-from-other-mcp-clients)
+10. [Implementation](#implementation)
+11. [Writing agent tools in a plugin](#writing-agent-tools-in-a-plugin)
+12. [Security model](#security-model)
+13. [Troubleshooting](#troubleshooting)
 
 The host fix agent (`pf host fix`, for EC2 instances) is a separate, headless mode. It is described in the [README](../README.md#the-fix-agent).
 
@@ -113,6 +114,18 @@ Claude's `--allowedTools` and `--mcp-config` take every following argument, so t
 
 `pf_run`, `pf_bump` and `pf_deploy_staging` are not on the list, so Claude asks you before each call.
 
+### Token usage (`pf agent usage`)
+
+```bash
+pf agent usage                       # totals per agent
+pf agent usage --since 7d --by repo  # last week, per repo folder (--by agent|model|repo|day)
+pf agent usage --json                # { schema: 1, by, total, groups } for scripts
+```
+
+`--since` takes `24h`, `7d`, `2w`, `3m` (30-day months) or a date. The table shows runs, input, output, cached (cache reads and writes), total tokens and the cost the CLI reported.
+
+pf counts the tasks that exit on their own (`pf rp --deploy`, and any other run in print mode with stream-json events). Their closing line shows the tokens (`agent finished in 41s, 6 turns, 58k tokens (50k cached), $0.42`), and each run adds one line to `~/.pf/agent/usage.jsonl` (mode 0600): time, agent, model, repo folder, the four counts, turns, cost, duration and whether it ended in error. Never a prompt or an answer. A run that stopped with an error is counted, since its tokens were spent. **Not counted:** an interactive session (the CLI owns the terminal and tells pf nothing), Codex (no event stream), and the one-shot text calls (`pf repo commit` messages). The input counts are what the CLI reports: Claude's `usage` and Cursor's `usage` in the final result event; a CLI that sends none leaves the run out of the log.
+
 ## The tools
 
 | Tool | What it does | Read-only | Approval |
@@ -145,15 +158,24 @@ pf agent "find errors in /ecs/api logs from the last hour"        # logs scope (
 
 ### Deploy setup (`pf rp --deploy`)
 
-For a repo that deploys through its own helper script (`./tl d`, `./al d`) `pf repo` asks which `pulpfixer.json` key to write (`deploy`, `deploy:staging` or `deploy:production`; no terminal means `deploy`), then starts the agent with the bundled `deploy-setup` skill (`packages/pulpfixer/assets/skills/deploy-setup/SKILL.md`). Claude and Cursor are started in print mode, so the process exits when the task is done and pf continues. Print mode writes stream-json events (`--output-format stream-json`, plus `--verbose` for Claude), and pf shows them live (`packages/pulpfixer/src/agent/stream.ts`): the agent's messages, each tool call with its main argument, failed tools, and a closing line with the time, turns and cost. If the repo still has a legacy `pf.json`, `pf repo` renames it to `pulpfixer.json` before the agent starts. The prompt lists the helpers pf found at the repo root, ranked (`GWLOCAL` helpers first, server-only ones such as `a.sh` last) as hints only. The agent reads the repo's deploy notes and the helper, picks the dev-machine command, and writes that key, with `"message": true` when the command commits and takes a commit message. It never runs the deploy. pf then previews `pf d`.
+For a repo that deploys through its own helper script (`./tl d`, `./al d`) `pf repo` asks which `pulpfixer.json` key to write (`deploy`, `deploy:staging` or `deploy:production`; no terminal means `deploy`), then starts the agent with the `deploy-setup` skill (`packages/skill-repo/skills/deploy-setup/SKILL.md`, shipped in `@pulpfixer/skill-repo`). Claude and Cursor are started in print mode, so the process exits when the task is done and pf continues. Print mode writes stream-json events (`--output-format stream-json`, plus `--verbose` for Claude), and pf shows them live (`packages/pulpfixer/src/agent/stream.ts`): the agent's messages, each tool call with its main argument, failed tools, and a closing line with the time, turns and cost. If the repo still has a legacy `pf.json`, `pf repo` renames it to `pulpfixer.json` before the agent starts. The prompt lists the helpers pf found at the repo root that are a whole deploy from the checkout, ranked (`GWLOCAL` first), as hints only, and names the scripts pf ruled out (one step of a deploy such as `deploy_migrations.sh`, an `appspec.yml` hook, a stub, a server-only helper such as `a.sh`) so the agent does not wire them. When nothing qualifies the agent writes nothing and `pf rp` says so. The agent reads the repo's deploy notes and the helper, picks the dev-machine command (after checking, without running it, that it can work here), and writes that key, with `"message": true` when the command commits and takes a commit message. It never runs the deploy. pf then previews `pf d`.
 
 ### Query packages (`pf template apply query-package`)
 
-`pf template apply query-package <name>` creates a query package repo (`@pulpfixer/query-<name>`) with an `AGENTS.md` that holds the rules for its queries. The bundled `query-package` skill (`packages/pulpfixer/assets/skills/query-package/SKILL.md`) is the agent's workflow there. The agent asks the user for the schema: it has no database tools and must not connect. It writes each query with the `sql` tagged template (bound parameters, `writes: true` for anything that changes data), adds a fake-driver test per query, runs `typecheck`, `test` and `build` with `pf_run`, and bumps with `pf_bump`. Publishing is the user's step (`pf ps`): `pf_deploy_staging` does not publish.
+`pf template apply query-package <name>` creates a query package repo (`@pulpfixer/query-<name>`) with an `AGENTS.md` that holds the rules for its queries, in the suite's repos folder (`~/dev` unless `pf suite config set reposDir` says otherwise; `--dir` picks another place) and prints the path to `cd` into. The bundled `query-package` skill (`packages/pulpfixer/assets/skills/query-package/SKILL.md`) is the agent's workflow there. The agent asks the user for the schema: it has no database tools and must not connect. It writes each query with the `sql` tagged template (bound parameters, `writes: true` for anything that changes data), adds a fake-driver test per query, runs `typecheck`, `test` and `build` with `pf_run`, and bumps with `pf_bump`. Publishing is the user's step (`pf ps`): `pf_deploy_staging` does not publish.
 
 ### Pipe packages and IO adapters (`pf template apply pipe-package`, `io-adapter`)
 
-`pf template apply pipe-package <name>` creates a pipe package repo (`@pulpfixer/pipe-<name>`) and `pf template apply io-adapter <name>` an IO adapter add-on (`@pulpfixer/io-<name>`); each has an `AGENTS.md` with its rules, and the bundled `pipe-package` and `io-adapter` skills (`packages/pulpfixer/assets/skills/`) are the agent's workflow. The agent asks the user for the schema and a sample of each CSV (it has no database tools and must not connect), declares every input and output of a pipe with an adapter builder (never opening a file or connection itself), writes `transform` or `run`, tests with the memory adapter, the fake driver and temp files, runs `typecheck`, `test` and `build` with `pf_run`, and bumps with `pf_bump`. **There are no agent or MCP tools for IO or pipes**: rows can hold user data, so the agent never runs a pipe, reads a database or opens a CSV with pf. Running a pipe (`pf <name> <pipe>`, which asks before it writes) and publishing (`pf ps`) are the user's steps.
+`pf template apply pipe-package <name>` creates a pipe package repo (`@pulpfixer/pipe-<name>`) and `pf template apply io-adapter <name>` an IO adapter add-on (`@pulpfixer/io-<name>`); both go in the same repos folder, and the agent works in the folder apply printed; each has an `AGENTS.md` with its rules, and the bundled `pipe-package` and `io-adapter` skills (`packages/pulpfixer/assets/skills/`) are the agent's workflow. The agent asks the user for the schema and a sample of each CSV (it has no database tools and must not connect), declares every input and output of a pipe with an adapter builder (never opening a file or connection itself), writes `transform` or `run`, tests with the memory adapter, the fake driver and temp files, runs `typecheck`, `test` and `build` with `pf_run`, and bumps with `pf_bump`. A conversion or anonymization policy kept as a file is an **mxspec** spec (`specs/<name>.mxspec.json`): the bundled `mxspec` skill is the workflow for it (its `reference.md` lists every type, rule and function), and a spec is checked with `pf io check`, which reads no data and no key. **There are no agent or MCP tools for IO, pipes or specs**: rows can hold user data, so the agent never runs a pipe, reads a database or opens a CSV with pf. Running a pipe (`pf <name> <pipe>`, which asks before it writes) and publishing (`pf ps`) are the user's steps. So are the progress screen and the `pf io` browser, which need a terminal.
+
+### Anonymization projects (`pf new anon`, `pf template apply anonymization`)
+
+`pf new anon <name>` creates an anonymization project repo (a private `@pulpfixer/pipe-<name>`): `anon.project.json` names connections (a `pf db` connection, an S3 bucket, a local folder), jobs (an mxspec spec from one end to another) and sets whose stages run in parallel processes (`pf <name> run --set <set>`, one child `pf` per job). The agent edits `anon.project.json` and `specs/*.mxspec.json` following the repo's `AGENTS.md` and the bundled `mxspec` skill, and checks with `pf <name> check`, which reads no data and no key. It never writes a key or a secret into a file, never uses `keep` on a personal column, never makes a job write where it reads, and does not run a set without `--dry-run` unless the user asks (**there are no agent or MCP tools for the project or its runs**: the rows are user data). See [Anonymization project](/plugins/anonymization-project).
+
+
+### Plugins and skills (`pf template apply plugin`, `skill`; the `pf sdk` menu)
+
+`pf template apply plugin <name>` creates a registry plugin repo (`@pf-plugins/<name>`, folder `plugin-<name>`) and `pf template apply skill <name>` an agent skill repo (`@pf-skills/<name>`, folder `skill-<name>`; the package root is the skill folder, so `SKILL.md` is at the top and the frontmatter `name` must stay the skill name). `pf sdk` is the menu over these, the other repo templates and scratch actions (`pf sdk repo <kind>`, `pf sdk scratch <kind>`, `pf sdk list --json`); it hands the work to `pf action new`, `pf new` and `pf template apply`, so the agent is never asked to run it: the user makes the repo and the agent works in the folder apply printed. Each repo has an `AGENTS.md` with its rules, and the bundled `plugin` and `skill` skills (`packages/pulpfixer/assets/skills/`) are the agent's workflow: a plugin depends on kit only, never imports core, names its tools `pf_<plugin>_<verb>` and asks the user through `session.elicit` before a tool writes; a skill has a specific `description`, short steps for a cold reader, tested scripts for anything deterministic and no secrets. Both run `typecheck` / `test` with `pf_run`, bump with `pf_bump`, and leave publishing (`pf ps`) to the user. **There are no agent or MCP tools for the SDK.**
 
 ## Troubleshoot mode (`pf t`)
 
@@ -412,6 +434,50 @@ pf profile add side    --aws-profile sp-ro          --account 333333333333 --reg
 
 Each repo's agent sessions then use their own account and limits, with no switching. `pf agent --profile acme-dw` overrides one session.
 
+## Roles
+
+A role is a named way to start `pf agent`: which tools it may call, a few variables, and notes about how a system is set up. It is not a profile. A profile is an AWS account and its limits. A role can name one profile, and it cannot widen that profile. With no role, `pf agent` serves every tool and asks in the agent CLI. `pf t` does not use a role.
+
+```bash
+pf agent role add aws-troubleshoot \
+  --summary "Diagnose this deployment on AWS" \
+  --profile acme \
+  --tools pf_aws_context,pf_aws_profile,pf_aws_request_access,pf_aws_whoami,pf_aws_describe,pf_aws_act,pf_skill \
+  --skill troubleshoot \
+  --context docs/aws-setup.md \
+  --var cluster=web --var service=api \
+  --approval yubikey --yubikey-account "AWS:me"
+
+pf agent --role aws-troubleshoot "the api returns 502"
+```
+
+`pf_role` is added for every role. It returns the summary, the variables, the profile name and the context files. A relative context path stays inside the repo. Any other path must be a file under `~/.pf/agent/roles/<name>/`. A symlink that leaves that root is refused. Variables are one line. A name that looks like a secret, or a value that looks like an access key, is refused.
+
+Which role `pf agent` uses: `--role`, then `PF_AGENT_ROLE`, then `defaultAgentRole` (`pf agent role use <name>`, cleared with `pf agent role use --unset`). `--profile` and the role's profile must name the same profile when both are set.
+
+Cursor's MCP server is the one in `~/.cursor/mcp.json`, shared by every window, so `pf agent --role` with Cursor stops. Claude and Codex get `--role` on that launch's `pf mcp`, and the server lists only the role's tools.
+
+### Approval
+
+`approval` is `dialog` (the default), `terminal`, or `yubikey`.
+
+`dialog` is the dialog in the agent CLI.
+
+`terminal` and `yubikey` make the tool wait. The agent is told to ask you to run `pf approve` in another terminal. The request id is not given to the agent. `pf approve` prints the exact action and asks. There is no `--yes`. A request expires after a few minutes.
+
+`yubikey` then asks the YubiKey, through `ykman`, for a six-digit code from the role's OATH account. The code is checked and dropped. It is not written to the decision, the audit log, or the tool result. The account name is not put in the persona or the tool result. A failed touch leaves the request pending.
+
+`terminal` is a second step, not a boundary against the agent: the agent runs as you and can write the same file. `yubikey` adds a touch after you have read the action. An OATH account that does not require a touch can be read by anything you run. Use `dialog` when the answer should stay inside the agent CLI.
+
+```bash
+pf approve                 # the one waiting action, or a list
+pf approve <id>
+pf approve decline <id>
+pf agent role              # list
+pf agent role show [name]
+pf agent role remove <name>
+```
+
 ## AWS access for the agent
 
 ### The flow
@@ -653,7 +719,7 @@ pf accepts form elicitation as `elicitation: {}` (2025-06-18) or `elicitation: {
 | `packages/pulpfixer/src/agent/mcp.ts` | the MCP server: `handle`, `serve`, sessions, elicitation, audit |
 | `packages/pulpfixer/src/agent/tools.ts` | the built-in repo tools (`TOOLS`) |
 | `packages/pulpfixer/src/plugins/index.ts` | `agentTools(ctx)`: built-in tools, then plugin tools that do not reuse a name |
-| `packages/pulpfixer/src/commands/mcp.ts`, `profile.ts`, `agent.ts` | `pf mcp`, `pf profile`, `pf agent` |
+| `packages/pulpfixer/src/commands/mcp.ts`, `profile.ts`, `agent.ts`, `agent-role.ts`, `approve.ts` | `pf mcp`, `pf profile`, `pf agent`, `pf agent role`, `pf approve` |
 | `packages/pulpfixer/src/audit.ts` | `openAudit`, shared with host mode |
 | `packages/plugin-aws/src/access.ts` | scopes, `DENIED`, `checkOperation`, `limitsFor`, `paramArgv`, `redactJson`, `redactText` |
 | `packages/plugin-aws/src/grants.ts` | the grant store |
@@ -841,7 +907,7 @@ To test over the protocol, drive `serve()` with in-memory streams: send `initial
 ## Security model
 
 - **No credentials for the agent.** pf passes only `--profile <name>` to the aws CLI. The credentials stay with the AWS CLI and SSO, and pf never reads, prints or stores them.
-- **Approval outside the model.** A grant needs your answer in a dialog. No tool argument can approve one.
+- **Approval outside the model.** A grant needs your answer. With no role, or a role set to `dialog`, that answer is the dialog in the agent CLI. A role set to `terminal` or `yubikey` waits until you run `pf approve` in another terminal. No tool argument can approve one. A YubiKey code stays inside `pf approve`.
 - **Two layers of limits.** Your profile caps what can be asked for, and a repo can only narrow it. Inside a grant, every call is checked for operation, scope, region, parameters and account.
 - **Fail closed.** No grant, no read. A wrong account means nothing is read. With no dialog and a client that runs the tool unasked, the grant is refused.
 - **Fixes are separate and stricter.** `pf_aws_act` runs only actions your profile enables, with listed flags, on a pinned account, and only after you approve that exact command in pf's dialog. It never falls back to the agent CLI's own prompt.
@@ -854,7 +920,8 @@ Limits to keep in mind:
 
 - Read-only metadata can still be sensitive: resource names, IPs, tags, and log lines with the `logs` scope.
 - Redaction catches common patterns only.
-- A repo's `pulpfixer.json` chooses which of your profiles applies. The dialog always names the profile, its source, and the account, so read it before approving.
+- A repo's `pulpfixer.json` chooses which of your profiles applies. The dialog, or the text `pf approve` prints, names the profile, its source, and the account, so read it before approving.
+- `terminal` approval is a second step in another process. The agent runs as you, so it can write the same file. `yubikey` adds a touch after you have read the action. An OATH account that does not require a touch can be read by anything you run. Use `dialog` when the answer should stay inside the agent CLI.
 
 ## Troubleshooting
 
@@ -873,3 +940,6 @@ Limits to keep in mind:
 | Output cut | narrow the call with `query`, `filters`, `max-items` or a shorter time range |
 | The agent keeps the old profile | the server re-reads `~/.pf/config.json` and `pulpfixer.json` before each tool call, so an edit applies on the next call. `--profile` and `PF_PROFILE` still win over `pulpfixer.json` for that session |
 | Check what the agent did | `ls -t ~/.pf/agent/audit/ \| head -1`, then read that log |
+| `no agent role named "x"` | `pf agent role add x`, or unset a default with `pf agent role use --unset` |
+| `pf agent --role` with Cursor stops | Cursor's MCP server is shared by every window. Use `--agent claude` or `--agent codex` |
+| The agent says it is waiting and no dialog appears | the role's approval is `terminal` or `yubikey`. Run `pf approve` in another terminal |

@@ -13,6 +13,11 @@ export interface ExchangeConfig extends AwsTarget {
 export const DEFAULT_PROFILE = 'exchange';
 const SETTINGS = 'aws';
 
+const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+
+/** A valid S3 bucket name: 3-63 characters, lowercase letters, digits, `.` and `-`. */
+export const isBucketName = (v: string): boolean => BUCKET_RE.test(v);
+
 export function normalizePrefix(p: string | undefined): string {
   const t = (p ?? '').trim().replace(/^\/+/, '');
   return t && !t.endsWith('/') ? `${t}/` : t;

@@ -1,0 +1,30 @@
+{
+  "name": "@pf-skills/{{name}}",
+  "version": "1.0.0",
+  "description": "{{summary}}",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "SKILL.md",
+    "reference.md",
+    "scripts"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "publish:cellars": "pnpm run test && pnpm publish --no-git-checks"
+  },
+  "scriptsInfo": {
+    "Build & check": {
+      "test": "Check the skill: SKILL.md frontmatter, the files it names, no secrets"
+    },
+    "Deploy": {
+      "publish:cellars": "Test and publish @pf-skills/{{name}} to cellars (what pf ps runs)"
+    }
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  }
+}

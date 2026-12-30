@@ -1,0 +1,41 @@
+{
+  "name": "{{name}}",
+  "commands": {
+    "hello": {
+      "run": "pnpm --silent start hello",
+      "description": "Run the sample command: pf hello [name]",
+      "group": "Sample",
+      "icon": "play"
+    },
+    "list": {
+      "run": "pnpm ask",
+      "description": "List this repo's commands",
+      "group": "Sample",
+      "icon": "list-tree",
+      "featured": true
+    },
+    "data": {
+      "description": "Work on a text file in steps: fetch it, clean it, pack it (a toolset: pf data opens the menu)",
+      "group": "Data",
+      "icon": "database",
+      "featured": true,
+      "commands": {
+        "fetch": {
+          "description": "Get the input: list and read files (a toolset inside the toolset)",
+          "icon": "cloud-download",
+          "commands": {
+            "list": { "run": "pnpm --silent start fetch list", "description": "List the files of a folder: pf data fetch list [folder]" },
+            "read": { "run": "pnpm --silent start fetch read", "description": "Print a file: pf data fetch read <file>" }
+          }
+        },
+        "clean": { "run": "pnpm --silent start clean", "description": "Trim, drop blank lines and duplicates: pf data clean <file>" },
+        "pack": { "run": "pnpm --silent start pack", "description": "Summarize the cleaned file: pf data pack <file>" }
+      }
+    }
+  },
+  "actions": {
+    "dev": { "featured": true },
+    "test": { "featured": true },
+    "repo": { "featured": true }
+  }
+}

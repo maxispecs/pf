@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ioRef, type Row } from '@pulpfixer/kit/io';
+import { useParamAsker } from '@pulpfixer/kit/params-prompt';
 import { memorySink, memorySource } from '../src/adapters/memory.js';
 import { definePipes, pipeUsage, type PipeDef } from '../src/define.js';
 import { capture, ctx, freshAdapters, rows } from './helpers.js';
@@ -148,4 +149,92 @@ test('failures exit 1: missing adapter with its hint, wrong shape, a thrown erro
   assert.equal(boom.code, 1);
   assert.match(boom.stderr, /etl boom failed: bad row/);
   assert.match((await run('bad-refs')).stderr, /inputs must be an object/);
+});
+
+test('own entries are one action per pipe plus a dry-run twin', () => {
+  const { plugin } = pkg({ copy: { summary: 'Copy rows' }, join: { summary: 'Join', params: { tag: { required: true } } } });
+  const entries = plugin.own!(ctx());
+  assert.deepEqual(
+    entries.map((e) => e.id),
+    ['etl:copy', 'etl:copy:dry-run', 'etl:join', 'etl:join:dry-run'],
+  );
+  assert.deepEqual(entries[0]!.argv, ['etl', 'copy']);
+  assert.deepEqual(entries[1]!.argv, ['etl', 'copy', '--dry-run']);
+  assert.equal(entries[0]!.icon, 'play');
+  assert.equal(entries[1]!.icon, 'beaker');
+  assert.equal(entries[0]!.featured, false);
+  assert.equal(entries[0]!.group, 'pipes');
+  assert.equal(entries[0]!.name, 'etl copy');
+  assert.equal(entries[1]!.name, 'etl copy (dry run)');
+  assert.match(entries[0]!.cli ?? '', /pf etl copy/);
+  assert.match(entries[1]!.cli ?? '', /pf etl copy --dry-run/);
+});
+
+test('a missing required flag is asked for in a terminal and refused without one', async () => {
+  freshAdapters();
+  let env = '';
+  const { run } = pkg({
+    migrate: {
+      summary: 'Migrate',
+      params: { env: { required: true, choices: ['staging', 'production'], help: 'which environment' } },
+      inputs: () => ({ s: memorySource([]) }),
+      outputs: { d: memorySink([]) },
+      run: ({ params }) => void (env = String(params.env)),
+    },
+  });
+  useParamAsker({ tty: true, ask: async () => null, pick: async () => 'staging' });
+  try {
+    const asked = await run('migrate');
+    assert.equal(asked.code, 0, asked.stderr);
+    assert.equal(env, 'staging');
+  } finally {
+    useParamAsker(null);
+  }
+  const missing = await run('migrate');
+  assert.equal(missing.code, 2);
+  assert.match(missing.stderr, /--env is required/);
+});
+
+test('list --json describes every pipe: flags, ends and whether it writes', async () => {
+  freshAdapters();
+  const { run } = pkg({
+    copy: {
+      summary: 'Copy rows',
+      params: { limit: { type: 'number', help: 'at most', default: 5 }, tag: { required: true, choices: ['a', 'b'] } },
+      inputs: { src: memorySource([]) },
+      outputs: { report: memorySink([]) },
+    },
+    computed: { summary: 'Ends depend on params', outputs: () => ({ out: memorySink([]) }) },
+    nothing: { summary: 'No outputs' },
+  });
+  const r = await run('list', '--json');
+  assert.equal(r.code, 0);
+  const doc = JSON.parse(r.stdout);
+  assert.equal(doc.schema, 1);
+  assert.equal(doc.name, 'etl');
+  assert.equal(doc.kind, 'pipes');
+  const byName = Object.fromEntries(doc.pipes.map((p: { name: string }) => [p.name, p]));
+  assert.deepEqual(byName.copy.params.map((p: { name: string; flag: string; required: boolean; type: string }) => [p.name, p.flag, p.required, p.type]), [
+    ['limit', '--limit', false, 'number'],
+    ['tag', '--tag', true, 'string'],
+  ]);
+  assert.deepEqual(byName.copy.params[1].choices, ['a', 'b']);
+  assert.equal(byName.copy.params[0].default, 5);
+  assert.equal(byName.copy.writes, false, 'memory is harmless');
+  assert.deepEqual(byName.copy.inputs, ['src']);
+  assert.deepEqual(byName.copy.outputs, ['report']);
+  assert.equal(byName.computed.writes, null);
+  assert.equal(byName.nothing.writes, false);
+  assert.match(byName.copy.usage, /^pf etl copy /);
+  // the same through the shorter spellings
+  assert.equal(JSON.parse((await run('--json')).stdout).pipes.length, 3);
+});
+
+test('--plain and --no-ui are accepted and are not parameters', async () => {
+  freshAdapters();
+  const out: Row[] = [];
+  const { run } = pkg({ copy: { summary: 'c', inputs: { src: memorySource(rows(2)) }, outputs: { dest: memorySink(out) } } });
+  const r = await run('copy', '--plain', '--no-ui', '--yes');
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(out.length, 2);
 });

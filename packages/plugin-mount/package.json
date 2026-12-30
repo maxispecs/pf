@@ -1,0 +1,30 @@
+{
+  "name": "@pulpfixer/plugin-mount",
+  "version": "1.0.0",
+  "description": "pf mount plugin: S3 buckets as Finder folders, one named mount per AWS profile and bucket (rclone nfsmount)",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@pulpfixer/kit": "workspace:*",
+    "@pulpfixer/plugin-aws": "workspace:*"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  },
+  "keywords": [
+    "cellars:category=plugins"
+  ]
+}

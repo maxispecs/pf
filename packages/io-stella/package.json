@@ -1,0 +1,30 @@
+{
+  "name": "@pulpfixer/io-stella",
+  "version": "1.0.0",
+  "description": "pf text detector: stella/anonymize (local PII detection) for the scrub anonymization rule",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@pulpfixer/kit": "workspace:*",
+    "@stll/anonymize": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  },
+  "keywords": [
+    "cellars:category=io"
+  ]
+}

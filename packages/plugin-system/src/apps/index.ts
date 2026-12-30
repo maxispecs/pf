@@ -29,6 +29,8 @@ export interface AppAdapter {
   installArgv(state: AppState, id: string): string[] | null;
   /** The command that installs (or replaces) an extension from a `.vsix` file; null when the app has no launcher. */
   installVsixArgv(state: AppState, file: string): string[] | null;
+  /** The command that uninstalls one extension (only ever one a suite extension replaces); null when the app has no launcher. */
+  uninstallArgv(state: AppState, id: string): string[] | null;
 }
 
 export const APPS: AppAdapter[] = [cursorApp];

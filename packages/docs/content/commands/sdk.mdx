@@ -1,0 +1,101 @@
+---
+title: SDK
+---
+
+# pf sdk
+
+`pf sdk` is one menu for **making the things pf can be extended with**: a scratch action of your own, or a new repo for a query package, a pipe package, an anonymization project, an IO adapter, a plugin, a skill, a scratch repo or an empty one. It scaffolds nothing itself: each kind hands the work to the command that already owns it, so the flags, `--dry-run` and the behaviour without a terminal are those commands'.
+
+```bash
+pf sdk                       # the menu: Scratch action, or New repo, then the kind
+pf sdk list                  # every kind, what it makes and where it lands (--json for tools)
+```
+
+In a terminal the menu has two steps (what you want to make, then which kind) and prints the command that repeats it without the menu (`same without the menu: pf sdk repo plugin`). Without a terminal `pf sdk` prints its usage and exits 2.
+
+There is no short name: `pf s` stays the [shortcut list](/commands/shortcuts).
+
+## Scratch actions
+
+```bash
+pf sdk scratch                          # asks: script, pipes, queries, both, a toolset or a saga, where it lives, a summary
+pf sdk scratch pipes orders             # = pf action new orders --pipes
+pf sdk scratch queries revenue --repo   # queries, for this repo only
+pf sdk scratch bundle etl --global --summary "Nightly load"
+pf sdk scratch script backup --dry-run  # show what would be written
+```
+
+| Kind | Makes | Same as |
+|------|-------|---------|
+| `script` | a command line or file that runs in its own folder | `pf action new <name> --script` |
+| `pipes` | scripted IO, like a database to CSV | `--pipes` |
+| `queries` | named SQL queries on one connection | `--queries` |
+| `bundle` | pipes and queries in one action | `--bundle` |
+| `toolset` | a toolset with a tool and a nested toolset to grow from (`pf <name> hello`, `pf <name> steps first`) | `--toolset-sample` |
+| `pipes-saga` | pipes `import`, `process`, `output` and a saga `deliver` of three stages | `--pipes-saga` |
+| `queries-saga` | queries and a saga `refresh` of three stages: prepare, load, report | `--queries-saga` |
+
+They land in `~/.pf/actions/<name>/` (everywhere) or `<repo>/.pf/actions/<name>/` (this repo, never committed), and run as `pf <name>`. Every other argument and flag goes to `pf action new`; see [Scratch actions](/commands/scratch-actions). Without a kind, `pf sdk scratch <name>` is `pf action new <name>`: it asks in a terminal, and makes a script without one.
+
+## New repos
+
+```bash
+pf sdk repo                             # a menu of the kinds below (terminal only)
+pf sdk repo plugin acme-api             # = pf template apply plugin acme-api
+pf sdk repo skill release-notes --dry-run
+pf sdk repo query revrec --driver mysql
+```
+
+| Kind | Makes | Lands in | Guided by |
+|------|-------|----------|-----------|
+| `query` | a [query package](/plugins/writing-a-query-package), `@pulpfixer/query-<name>` | `<repos folder>/query-<name>` | `query-package` skill |
+| `pipe` | a [pipe package](/plugins/writing-a-pipe-package), `@pulpfixer/pipe-<name>` | `<repos folder>/pipe-<name>` | `pipe-package` skill |
+| `io` | an [IO adapter](/plugins/writing-an-io-adapter) add-on, `@pulpfixer/io-<name>` | `<repos folder>/io-<name>` | `io-adapter` skill |
+| `plugin` | a [plugin](/plugins/writing-a-plugin), `@pf-plugins/<name>` | `<repos folder>/plugin-<name>` | `plugin` skill |
+| `skill` | an agent [skill](/concepts/skills), `@pf-skills/<name>` | `<repos folder>/skill-<name>` | `skill` skill |
+| `anon` | an [anonymization project](/plugins/anonymization-project): connections, mxspec jobs, parallel runs (`pf <name>`) | `<repos folder>/<name>` | `mxspec` skill |
+| `scratch` | a private repo with a small sample to try things in | `<repos folder>/<name>` | none |
+| `scratch-multi` | the same with [toolsets](/commands/scratch-actions#a-toolset) as its commands | `<repos folder>/<name>` | none |
+| `pipe-multi` | a pipe package with a [saga](/plugins/io#sagas) of three stages | `<repos folder>/pipe-<name>` | `pipe-package` skill |
+| `query-multi` | a query package with a saga of three stages | `<repos folder>/query-<name>` | `query-package` skill |
+| `empty` | an empty folder with git and pf | `<repos folder>/<name>` | none |
+
+`query`, `pipe`, `anon`, `scratch`, the three `-multi` kinds and `empty` are [`pf new`](/templates#pf-new); `io`, `plugin` and `skill` are [`pf template apply`](/templates) with the `io-adapter`, `plugin` and `skill` templates. The repos folder is `~/dev` unless `pf suite config set reposDir <folder>` says otherwise, or `--dir <path>` (relative to where you run pf). Each repo gets `AGENTS.md` with its rules, pf's repo setup (`pf repo --no-deploy`), and a `Next:` list that starts with `cd <the new folder>`; `pf a` there follows the bundled skill named in the last column.
+
+## Create and library (for tools)
+
+`pf sdk create` makes **one thing with no menu and no question**. It is what the desktop app's Create screen runs (see [the Settings window](/plugins/system#the-settings-window)), and it is the things people make most (a scratch, a pipe, a query, an anonymization project), in the two places they make them, in a simple or a multi-level **layout**:
+
+```bash
+pf sdk create orders --what pipe --where local              # = pf sdk scratch pipes orders --global
+pf sdk create revrec --what query --where repo --driver mysql   # = pf sdk repo query revrec --driver mysql
+pf sdk create try-it --what scratch --where repo --summary "A place to try things" --json
+pf sdk create etl --what pipe --where local --layout multi   # a pipes bundle with a saga of three stages
+pf sdk create acme --what anon --where repo                  # an anonymization project (repo only)
+```
+
+| `--what` | `--where local` (a scratch action in `~/.pf/actions`) | `--where repo` (a new repo in the repos folder) |
+|----------|------|------|
+| `scratch` | a `script` | a scratch repo |
+| `pipe` | `pipes` | a pipe package |
+| `query` | `queries` | a query package (`--driver sqlite`, `postgres` or `mysql`; sqlite when not given) |
+| `anon` | not offered | an anonymization project (its sets are multi-level already) |
+
+`--layout simple` (the default) or `multi` picks the second kind of each pair: `scratch` is a toolset locally and a `scratch-multi` repo; `pipe` and `query` are a bundle with a saga locally and a `pipe-multi` / `query-multi` repo. A combination pf does not offer (`anon` locally, `anon` multi-level) is exit 2 with the layouts it has.
+`--summary`, `--dry-run`, and for a repo `--offline` and `--no-git`, go to the command that owns the kind. A repo then runs `pf repo --no-deploy` (the link, pnpm commands, versioning and background tone). A new checkout does not ask, and deploy is skipped, so this works from the Settings window with no terminal. Exit 2 is a usage error (no name, an unknown `--what`, `--where`, `--layout` or `--driver`, a combination that is not offered, a bad name), 1 a failure (the name is taken, the template could not be fetched, or `pf repo` failed). With `--json` stdout is one line, `{ schema: 1, what, where, layout, kind, name, dir, entry, created }`: the folder, the file worth opening first (null when none) and `created` false on a dry run; everything else stays on stderr.
+
+`pf sdk list --json` has an additive `create` section (`whats`, `wheres`, `layouts`, `drivers` and the `choices`, one per offered combination with its `layout`, simple ones first, each with where it `lands` and the extra `options` it takes, read at run time because the repos folder is a setting), so a screen draws its choices from pf.
+
+`pf sdk library [--json]` lists what exists: the **scratch actions** (those of the repo pf runs in, then the global ones; name, scope, kind, summary, shortcuts, folder, entry file) with the folders that could not be read (`problems`), and the packages **imported** from the registry (`pf plugin install`: name, package, version, kind `pipes` / `queries` / `io` / `database` / `plugin`, folder, whether it loaded and why not). It also lists the **repos** in the repos folder that have something to run (`repos`, additive: name, folder, `current`, `kind` `pipes` / `queries` / `commands`, the pf `package` command and the custom `commands`), one folder level deep, no symlinks, and the repos **remembered** on this machine (`remembered`, additive: `id`, name, the first checkout path that still exists, and its custom commands, from `~/.pf/repos`, newest first). The Library window draws `made` (additive): only a scratch repo (its sample `hello` command runs `start hello`), a pipe package or a query package, from the repos folder and then from a linked checkout of one of those three outside it. A folder with other commands, and any other linked repo, stays in `repos` or `remembered` and is not in `made`. It reads folders, `package.json` / `pulpfixer.json` files, `~/.pf/repos` and `~/.pf/plugins/package.json`; nothing is imported or run. The [`pf io` browser](/plugins/io#the-browser) is built on `repos`.
+
+`pf sdk library add <dir> [--json]` remembers a scratch, pipe or query folder that already exists: it runs `pf repo --no-deploy` there (the same non-interactive setup) and the folder then appears in `made`. A path that is not a folder, or a folder that is none of those three, is refused before anything is written. With `--json`, stdout is `{ schema: 1, dir, id, name, what }` (`what` is `scratch`, `pipe` or `query`). Exit 2 is usage (no folder, an extra argument), 1 a failure (not a scratch, pipe or query, or `pf repo` did not link it).
+
+## The workbench
+
+The `workbench/` folder of the pf checkout (`pf wb-new`, `pf wb-promote`) is separate and unchanged: it is for ad-hoc tools of the pf repo itself. `pf sdk` works from any folder.
+
+## Adding a kind
+
+A kind is one row of `SDK_KINDS` in `packages/pulpfixer/src/commands/sdk.ts` (group, id, label, hint, where it lands, and what it hands the work to: `pf action new` with a flag, a `pf new` kind, or a template name). The menu, `pf sdk list`, the usage text and the tests read that table. A kind that makes a repo needs a template package (`packages/template-<name>`, see [Templates](/templates#writing-a-template)) and, for the agent, a skill under `packages/pulpfixer/assets/skills/`.
+
+There are no agent or MCP tools for the SDK: the agent works in the repo that was made, with its skill.

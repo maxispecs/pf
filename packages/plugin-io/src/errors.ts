@@ -8,3 +8,6 @@ export class IoError extends Error {
     this.name = 'IoError';
   }
 }
+
+/** The run was cancelled from the run view. Outputs are rolled back as for any failure. */
+export { RunCancelled } from '@pulpfixer/kit/run-monitor';

@@ -1,0 +1,27 @@
+{
+  "name": "@pulpfixer/template-query-multi",
+  "version": "1.0.0",
+  "description": "pf template: a multi-level query package (@pulpfixer/query-<name>) whose sample is a saga of three stages: prepare, load, report; created by pf new query --multi <name>",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./template.json": "./template.json"
+  },
+  "files": [
+    "template.json",
+    "files"
+  ],
+  "devDependencies": {
+    "@pulpfixer/kit": "workspace:*",
+    "@pulpfixer/plugin-db": "workspace:*"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  },
+  "keywords": [
+    "cellars:category=sdk"
+  ]
+}

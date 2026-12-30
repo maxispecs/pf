@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { defaultMeta } from './actionmeta.js';
 import { findCheckout, runDevCycle } from './devcycle.js';
@@ -22,6 +23,8 @@ import { updateCommand } from './commands/update.js';
 import { pluginCommand } from './commands/plugin.js';
 import { profileCommand } from './commands/profile.js';
 import { repoCommand } from './commands/repo.js';
+import { newCommand } from './commands/new.js';
+import { sdkCommand } from './commands/sdk.js';
 import { templateCommand } from './commands/template.js';
 import { verCommand } from './commands/ver.js';
 import { versionsCommand } from './commands/versions.js';
@@ -34,11 +37,13 @@ import { candidates } from '@pulpfixer/kit/detect/resolve';
 import type { Task } from '@pulpfixer/kit/detect/stacks';
 import { formatCmd, runCmd, shellCmd, withArgs } from '@pulpfixer/kit/exec';
 import { findVersionsRoot } from './commands/ver.js';
-import { lastMenuChoice, rememberMenuChoice } from '@pulpfixer/kit/config';
+import { lastMenuChoice, loadRepoConfig, rememberMenuChoice, resolveCustom, type CustomCommand, type Toolset } from '@pulpfixer/kit/config';
 import { err, out } from '@pulpfixer/kit/ui/palette';
 import { pick } from '@pulpfixer/kit/ui/picker';
-import { h2, termLine } from '@pulpfixer/kit/ui/text';
+import { badge, h2, termLine } from '@pulpfixer/kit/ui/text';
 import { pluginEntries } from './plugins/index.js';
+import { ownFor } from './plugins/own.js';
+import { scratchEntries } from './scratch.js';
 import { interactive } from '@pulpfixer/kit/util';
 import { resolveProfile } from '@pulpfixer/kit/profiles';
 
@@ -69,6 +74,123 @@ export function runCustom(ctx: Context, name: string, args: string[]): Promise<n
   return runCmd(withArgs(shellCmd(cfg.run, path.resolve(root, cfg.cwd ?? '.')), args), { base: root });
 }
 
+/** Run one tool of a toolset (its `cwd` is relative to the repo root, like a command's). */
+function runTool(ctx: Context, cmd: CustomCommand, args: string[]): Promise<number> {
+  const root = ctx.repo?.root ?? ctx.cwd;
+  return runCmd(withArgs(shellCmd(cmd.run, path.resolve(root, cmd.cwd ?? '.')), args), { base: root });
+}
+
+/**
+ * A menu entry that opens a submenu of `entries`: what a toolset and the workbench are. Without a terminal
+ * running it prints the list (`runMenu` does that for a custom menu).
+ */
+export function submenuEntry(
+  ctx: Context,
+  o: { name: string; summary: string; group: string; cli: string; entries: Entry[]; title: string; historyKey: string; icon?: string },
+): Entry {
+  const n = o.entries.length;
+  return {
+    name: o.name,
+    summary: o.summary,
+    group: o.group,
+    detail: `${n} tool${n === 1 ? '' : 's'}`,
+    cli: o.cli,
+    ...(o.icon ? { icon: o.icon } : {}),
+    run: () => runMenu(ctx, { entries: o.entries, title: o.title, heading: o.name, historyKey: o.historyKey }),
+  };
+}
+
+/** The entries inside a toolset: its tools, then the toolsets in it (each a submenu again). */
+export function toolsetChildren(ctx: Context, set: Toolset, at: string[]): Entry[] {
+  const group = set.group ?? at[at.length - 1]!;
+  const tools: Entry[] = Object.entries(set.commands).map(([name, cmd]) => ({
+    name,
+    summary: cmd.description ?? cmd.run,
+    group: cmd.group ?? group,
+    cli: `pf ${[...at, name].join(' ')}`,
+    ...(cmd.icon ? { icon: cmd.icon } : {}),
+    run: () => runTool(ctx, cmd, []),
+  }));
+  const inner = Object.entries(set.toolsets).map(([name, sub]) => toolsetEntry(ctx, sub, [...at, name]));
+  return [...tools, ...inner.map((e) => ({ ...e, group }))];
+}
+
+/** One toolset as a menu entry: `pf <set>` opens a menu of its tools. */
+export function toolsetEntry(ctx: Context, set: Toolset, at: string[]): Entry {
+  const name = at[at.length - 1]!;
+  const entries = toolsetChildren(ctx, set, at);
+  return submenuEntry(ctx, {
+    name,
+    summary: set.description ?? `${name} tools`,
+    group: set.group ?? 'Tools',
+    cli: `pf ${at.join(' ')}`,
+    entries,
+    title: `${at.join(' ')}: what do you want to run?`,
+    historyKey: `toolset:${ctx.repo?.root ?? ctx.cwd}:${at.join(':')}`,
+    icon: set.icon ?? 'list-tree',
+  });
+}
+
+/**
+ * `pf <set> [<toolset>...] [<tool> [args]]` for the repo's toolsets: runs the tool, or opens (a terminal) or
+ * lists (no terminal) the toolset. Null when the first word is not a toolset or command of this repo; a word
+ * that is not in the toolset is a usage error (exit 2) that lists what it has.
+ */
+export async function runCustomPath(ctx: Context, args: string[]): Promise<number | null> {
+  const hit = resolveCustom(ctx.config, args);
+  if (!hit) return null;
+  if (hit.kind === 'command') return hit.path.length === 1 ? runCustom(ctx, hit.path[0]!, hit.rest) : runTool(ctx, hit.cmd, hit.rest);
+  if (hit.kind === 'toolset') {
+    return toolsetEntry(ctx, hit.toolset, hit.path).run();
+  }
+  const have = [...Object.keys(hit.toolset.commands), ...Object.keys(hit.toolset.toolsets)];
+  process.stderr.write(`${badge.error(`pf ${hit.path.join(' ')} has no tool "${hit.name}". It has: ${have.join(', ') || 'nothing'}`, err())}\n`);
+  return 2;
+}
+
+/** The workbench tools shown first in its submenu; the others follow in file order. */
+const WORKBENCH_ORDER = ['wb-new', 'wb-promote', 'ddb-check'];
+
+/**
+ * In the pulpfixer checkout's root: one `workbench` entry (Agent group, next to `agent` and
+ * `troubleshoot`) that opens a submenu of the tools registered in `workbench/pulpfixer.json`.
+ * They run from `workbench/` (the folder pf would read them from), so `cli` says how to run the
+ * same thing from a shell. The tools ask for missing inputs themselves when there is a terminal.
+ */
+export function workbenchEntries(ctx: Context): Entry[] {
+  if (!ctx.repo) return [];
+  const checkout = findCheckout(ctx.repo.root);
+  if (!checkout || checkout !== path.resolve(ctx.repo.root)) return [];
+  const dir = path.join(checkout, 'workbench');
+  if (!fs.existsSync(dir)) return [];
+  const rank = (n: string) => {
+    const i = WORKBENCH_ORDER.indexOf(n);
+    return i === -1 ? WORKBENCH_ORDER.length : i;
+  };
+  const tools = Object.entries(loadRepoConfig(dir).commands)
+    .map(([name, cfg], i) => ({ name, cfg, i }))
+    .sort((a, b) => rank(a.name) - rank(b.name) || a.i - b.i);
+  if (!tools.length) return [];
+  const sub: Entry[] = tools.map(({ name, cfg }) => ({
+    name,
+    summary: cfg.description ?? cfg.run,
+    group: 'Workbench',
+    cli: `(cd workbench && pf ${name})`,
+    run: () => runCmd(shellCmd(cfg.run, path.resolve(dir, cfg.cwd ?? '.')), { base: dir }),
+  }));
+  return [
+    submenuEntry(ctx, {
+      name: 'workbench',
+      summary: 'Ad-hoc and repeatable tools (new, promote, ddb-check)',
+      group: 'Agent',
+      cli: '(cd workbench && pf)',
+      entries: sub,
+      title: 'Workbench. What do you want to do?',
+      historyKey: `workbench:${checkout}`,
+    }),
+  ];
+}
+
 function groupRank(g: string): number {
   const i = (GROUPS as readonly string[]).indexOf(g);
   return i === -1 ? GROUPS.indexOf('Tools') - 0.5 : i; // custom groups sit between Docs & deploy and Tools
@@ -81,11 +203,15 @@ function groupRank(g: string): number {
  */
 export function entriesFor(ctx: Context): Entry[] {
   const entries: Entry[] = [];
+  /** Detected for the repo: install, test, git, deploy, ... (shown after the repo's own definitions, indented). */
   const fromRepo: Entry[] = [];
+  /** Defined by the repo itself: its commands in pulpfixer.json and its local CLI. They lead the menu. */
+  const defined: Entry[] = [];
   /** Action metadata for an entry adapted from the repo: its id, the pf args that run it and the default icon / featured flag. */
-  const action = (id: string, argv: string[], own: { icon?: string; featured?: boolean } = {}) => {
+  const action = (id: string, argv: string[], own: { icon?: string; featured?: boolean; when?: string[] } = {}) => {
     const d = defaultMeta(id);
-    return { id, argv, icon: own.icon ?? d.icon, featured: own.featured ?? d.featured };
+    const when = own.when ?? d.when;
+    return { id, argv, icon: own.icon ?? d.icon, featured: own.featured ?? d.featured, ...(when ? { when } : {}) };
   };
   const tool = (cmd: { name: string; summary: string; run: (c: Context, a: string[]) => Promise<number> }, group: string, detail?: string): Entry => ({
     name: cmd.name,
@@ -98,6 +224,7 @@ export function entriesFor(ctx: Context): Entry[] {
   if (ctx.repo) {
     entries.push(agentEntry(ctx));
     entries.push(tool(troubleshootCommand, 'Agent', profileDetail(ctx)));
+    entries.push(...workbenchEntries(ctx));
     for (const t of TASK_COMMANDS) {
       const list = candidates(t.name as Task, ctx);
       if (list.length === 0) continue;
@@ -201,7 +328,7 @@ export function entriesFor(ctx: Context): Entry[] {
       }
       fromRepo.push({
         name: 'repo commit',
-        summary: 'Commit everything with a message written from the last chat',
+        summary: 'Commit everything with a message the agent writes from the changes',
         group: 'Develop',
         ...action('repo:commit', ['repo', 'commit']),
         detail: 'pf g, asks first',
@@ -228,19 +355,25 @@ export function entriesFor(ctx: Context): Entry[] {
     }
     for (const [name, cfg] of Object.entries(ctx.config.commands)) {
       if (BUILTIN_NAMES.has(name) || installTargetOf(name)) continue;
-      fromRepo.push({
+      defined.push({
         name,
         summary: cfg.description ?? cfg.run,
         group: cfg.group ?? 'Tools',
-        ...action(name, [name], { icon: cfg.icon, featured: cfg.featured }),
+        ...action(name, [name], { icon: cfg.icon, featured: cfg.featured, when: cfg.when }),
         ...(cfg.description ? { detail: cfg.run } : {}),
         run: () => runCustom(ctx, name, []),
       });
     }
+    for (const [name, set] of Object.entries(ctx.config.toolsets ?? {})) {
+      if (BUILTIN_NAMES.has(name)) continue;
+      defined.push({ ...toolsetEntry(ctx, set, [name]), group: set.group ?? 'Tools' });
+    }
     entries.push(tool(verCommand, 'Tools', findVersionsRoot(ctx.cwd) ? 'versions.json' : 'not set up yet'));
     const localCli = localCliFor(ctx);
-    if (localCli) fromRepo.push({ ...tool(toolsCommand, 'Tools', `${localCli.commands.length} in ${localCli.entry}`), ...action('tools', ['tools']) });
+    if (localCli) defined.push({ ...tool(toolsCommand, 'Tools', `${localCli.commands.length} in ${localCli.entry}`), ...action('tools', ['tools']) });
     entries.push(tool(skillCommand, 'Tools'));
+    entries.push(tool(newCommand, 'Tools'));
+    entries.push(tool(sdkCommand, 'Tools'));
     entries.push(tool(pluginCommand, 'Tools'));
     entries.push(tool(versionsCommand, 'Tools'));
     entries.push(tool(repoCommand, 'Tools'));
@@ -253,6 +386,8 @@ export function entriesFor(ctx: Context): Entry[] {
     entries.push(agentEntry(ctx));
     entries.push({ ...tool(skillCommand, 'Tools'), name: 'skill', summary: 'Run a skill' });
     entries.push(tool(pluginCommand, 'Tools'));
+    entries.push(tool(newCommand, 'Tools'));
+    entries.push(tool(sdkCommand, 'Tools'));
     entries.push(tool(templateCommand, 'Tools'));
     entries.push(tool(versionsCommand, 'Tools'));
     entries.push(tool(profileCommand, 'Tools', profileDetail(ctx)));
@@ -262,6 +397,7 @@ export function entriesFor(ctx: Context): Entry[] {
     entries.push(tool(aboutCommand, 'Help'));
   }
   entries.push(...pluginEntries(ctx));
+  const ownList = ownMenuEntries(ctx, action);
   const byGroup = (list: Entry[]) =>
     list
       .map((e, i) => ({ e, i }))
@@ -269,7 +405,38 @@ export function entriesFor(ctx: Context): Entry[] {
       .map(({ e }) => e);
   // One group for the repo's own entries keeps them together above the rest, whatever groups they had.
   const repoGroup = ctx.repo?.name ?? '';
-  return [...byGroup(fromRepo).map((e) => ({ ...e, group: repoGroup })), ...byGroup(entries)];
+  // The checkout's pipes or queries lead the repo block. Their group stays `pipes` or `queries`.
+  // Then the scratch actions (yours, kept apart from the repo's helpers and from pf's own tools), then pf's own.
+  // The repo's own definitions lead; the built-in actions pf found for it (install, repo commit, ...) continue
+  // indented under them. With nothing defined there is nothing to indent under.
+  const leading = ownList.length + defined.length > 0;
+  return [
+    ...ownList.map((e) => ({ ...e, origin: 'repo' as const })),
+    ...byGroup(defined).map((e) => ({ ...e, group: repoGroup, origin: 'repo' as const })),
+    ...byGroup(fromRepo).map((e) => ({ ...e, group: repoGroup, origin: 'repo' as const, ...(leading ? { indent: true } : {}) })),
+    ...scratchEntries(ctx),
+    ...byGroup(entries),
+  ];
+}
+
+/** The own package's entries, with the action defaults filled in (`featured` stays off until the repo says so). */
+function ownMenuEntries(
+  ctx: Context,
+  action: (id: string, argv: string[], own?: { icon?: string; featured?: boolean; when?: string[] }) => Pick<Entry, 'id' | 'argv' | 'icon' | 'featured' | 'when'>,
+): Entry[] {
+  const plugin = ownFor(ctx.repo?.root)?.plugin;
+  if (!plugin?.own) return [];
+  let list: Entry[];
+  try {
+    list = plugin.own(ctx);
+  } catch {
+    return [];
+  }
+  return list.map((e) => {
+    if (!e.id || !e.argv) return e;
+    const meta = action(e.id, e.argv, { icon: e.icon, featured: e.featured ?? false, ...(e.when ? { when: e.when } : {}) });
+    return { ...e, ...meta };
+  });
 }
 
 /** Static grouped list: `pf list`, and the fallback when there is no terminal. */
@@ -286,7 +453,7 @@ export function printList(ctx: Context, entries: Entry[] = entriesFor(ctx), head
       group = e.group;
       w(heading ? `\n${h2(group, c)}` : '');
     }
-    w(`  ${termLine(key(e), c)}${' '.repeat(width - key(e).length)}  ${e.detail ? e.summary.padEnd(sw) + c.dim('  ' + e.detail) : e.summary}`);
+    w(`  ${e.indent ? '  ' : ''}${termLine(key(e), c)}${' '.repeat(width - key(e).length)}  ${e.detail ? e.summary.padEnd(sw) + c.dim('  ' + e.detail) : e.summary}`);
   }
   w(`\n${termLine('pf help', c)} ${c.dim('shows every command and option,')} ${termLine('pf s', c)} ${c.dim('lists the shortcuts.')}`);
 }
@@ -310,8 +477,9 @@ export async function runMenu(
     entries.map((e) => ({
       value: e,
       label: e.name,
-      hint: e.summary,
+      hint: e.origin === 'scratch' ? `${e.summary}  [scratch]` : e.summary,
       group: e.group,
+      ...(e.indent ? { indent: true } : {}),
       ...(e.detail ? { detail: e.detail } : {}),
     })),
     // The main menu keeps its grouping but not the group names; custom menus (the ./pf launcher) keep them.

@@ -1,0 +1,76 @@
+---
+title: MX Studio plugin
+---
+
+# MX Studio plugin
+
+`pf mx` remembers MX Studio projects and reads or writes their entities. The data goes through the **tools API**, the standalone process `pnpm api` starts in mxcreator (`apps/api`, port **3474**). The studio (`pnpm dev`, port 3477) keeps MCP and does not serve these routes, so pf never calls it.
+
+The API has no project list. You create a token in the studio under **Project > Settings > Agents**, then tell pf which project it belongs to. A read token can list. A write token can save. The canvas layout (landscape groups, nodes and edges) is not on the API.
+
+```bash
+pnpm api                                           # in the mxcreator repo, http://127.0.0.1:3474
+pf mx add billing --project billing --secret-from env:MX_BILLING
+pf mx                                              # the projects saved on this machine
+pf mx entities billing
+pf mx entity billing User
+pf mx call billing list_domains
+```
+
+`--origin` points somewhere other than `http://127.0.0.1:3474` (the studio setting `NEXT_PUBLIC_TOOLS_API_ORIGIN`). `http://` is only accepted for localhost. Port 3477 is refused.
+
+## Saved projects
+
+Projects are kept in `~/.pf/mxstudio/projects.json` (mode 0600). The file holds a **reference** to the token, never the token: `keychain`, `env:NAME` or `prompt`. A token is never a flag.
+
+| Field | Meaning |
+|-------|---------|
+| name | the local name pipes use. Lowercase letters, digits, `-` and `_` |
+| origin | the tools API. Default `http://127.0.0.1:3474` |
+| project id | the studio's stable id, from `get_project_overview` |
+| slug | the current URL slug. A rename changes it; pf refreshes it and keeps calling the id |
+| scope | `read` or `write`, from whether the token's catalog includes `save_entity` |
+
+Two studios can both have a project called Billing. The local name is yours; origin plus project id is what makes them different. Adding a project that is already saved under another name is refused.
+
+```bash
+pf mx list --json
+pf mx show billing
+pf mx remove billing
+```
+
+`--json` is schema 1. It does not include the token.
+
+`pf mx call` sends one tool. A tool that is not read-only asks first; `--yes` answers that without a terminal, and `--dry-run` prints the call and does not send it. `--body` is a JSON file, or `-` for standard input.
+
+## Pipes, scratches and queries
+
+The `mx` adapter is how a pipe reads and writes a saved project. Import it from `@pulpfixer/plugin-mxstudio/api`. A scratch bundle is handed the same module as `mx`, because a folder under `~/.pf` has no `node_modules`.
+
+| `resource` | Read | Write |
+|------------|------|-------|
+| `entity` | one row per entity (a `storeId` means a store table) | `save_entity`, or `save_store_table` when `storeId` is set |
+| `entity-field` | fields, optionally of one `entity` (id or name) | `save_entity_field` |
+| `entity-relation` | outgoing relations | `save_entity_relation` |
+| `domain` | domains | |
+| `store` | stores | |
+
+Omit `id` on a written row to create; pass `id` to update. `domainId` limits entities and stores. Domains and stores are read-only on the adapter; `pf mx call` can save them.
+
+Rows are held and sent when the pipe commits. A dry run, or a pipe that fails, sends nothing. The API has no transaction: if a later row is rejected, the earlier rows of that commit stay. The studio page shows a write after a reload. A read token fails before anything is sent.
+
+```js
+export default ({ io, csv, mx }) => io.definePipes({
+  name: 'billing-entities',
+  summary: 'Entities from the billing studio project',
+  pipes: {
+    export: {
+      summary: 'Write entities to a CSV file',
+      inputs: () => ({ entities: mx.mxSource({ project: 'billing', resource: 'entity' }) }),
+      outputs: ({ out }) => ({ file: csv.csvSink({ path: out ?? 'entities.csv', mode: 'overwrite' }) }),
+    },
+  },
+});
+```
+
+A query can call `mx.rows('billing', 'entity')` and return those rows. `defineQueries` still opens its database connection first; this is not a SQL driver.

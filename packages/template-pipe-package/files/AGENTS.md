@@ -27,18 +27,40 @@ export: {
   params: { month: { required: true, help: 'YYYY-MM' }, out: { required: true } },
   inputs: ({ month }) => ({ revenue: dbSource({ connection: 'revrec', query: sql`SELECT product, amount FROM revenue_schedule WHERE period = ${month}` }) }),
   outputs: ({ out }) => ({ file: csvSink({ path: String(out) }) }),
-  transform: (row) => ({ product: row.product, euros: Number(row.amount) / 100 }),
+  transform: convert({ product: 'product', euros: field.decimal('amount').shift(-2) }),
 },
 ```
 
-Without `run` the pipe copies its one input to every output, through `transform` when there is one (return a row, an array of rows, or `null` to drop it). When the coupling is more than that (several inputs, joins, splitting rows across outputs), write `run`:
+Without `run` the pipe copies its one input to every output, through `transform` when there is one: a `convert({ ... })` conversion (below), or a function (return a row, an array of rows, or `null` to drop it). When the coupling is more than that (several inputs, joins, splitting rows across outputs), write `run`:
 
 ```ts
 async run({ inputs, outputs, from, log }) {
-  const result = await from(inputs.orders!).filter((r) => r.paid === 1).map(shape).to(outputs.paid!, outputs.audit!);
+  const result = await from(inputs.orders!).filter((r) => r.paid === 1).convert(shape).to(outputs.paid!, outputs.audit!);
   log(`${result.rows} orders`);
 },
 ```
+
+### Conversions
+
+Define how a row changes as a **conversion**, an object shaped like the row it produces (`convert` and `field` come from `@pulpfixer/plugin-io/api`). It is a function, so it is a `transform`, a `.map(...)` callback or a `.convert(...)` step, and its output type is inferred.
+
+```ts
+export const shape = convert({
+  id: 'order_id',                                      // a string copies a column (exact name, then a dotted path)
+  customer: { name: 'cust_name', email: field.text('cust_email').trim().lower() },
+  amount: field.decimal('amount_cents').shift(-2),     // "12.34", digit for digit (never floating point)
+  paid: field.bool('paid'),                            // true/false, yes/no, 1/0
+  placedAt: field.date('placed_at'),                   // a Date; .iso() for text; 'epoch-s' / 'epoch-ms' for numbers
+  status: field.oneOf('status', ['open', 'paid']),
+  note: field.text('note').optional(),                 // no value gives null instead of an error
+  label: (row) => `${row.first} ${row.last}`,          // a function computes from the whole input row
+});
+```
+
+- Fields: `text`, `number`, `int`, `decimal`, `bool`, `date`, `json`, `oneOf`, `const`. Steps before the ending: `trim` / `lower` / `upper`, `div` / `times` / `round`, `shift` / `places`, `iso`, `map`. The ending is `optional()`, `default(v)` or `catch(v)`.
+- It is strict: an empty value is an error (never `0` or `''`), `abc` is not a number, a number too large to be exact is refused. The error names the row, the field and the column. Do not catch it; a failed pipe writes nothing.
+- `{ keep: true }` starts from the input row, so unlisted columns pass through. Without it the row has only the listed fields (a missing value is `null`, so every row has the same keys).
+- `shape.extend({ ... })` makes a variant. Drop rows, or split one row into several, with `filter` / `flatMap` or a `transform` function, not with a conversion.
 
 Rules:
 
@@ -48,9 +70,61 @@ Rules:
 4. **SQL only through the `sql` tagged template.** Every `${value}` is a bound parameter. `sql.id(name)` for a table or column chosen at run time, only from a fixed list (a param with `choices`). `sql.raw` is only for fixed text written here. A db source may only read.
 5. **No connection details or secrets in the code**: no hosts, users, passwords or DSNs. The connection name (`{{connection}}`) is the only link to the database.
 6. **The schema and the files come from the user.** You have no database tools and must not try to connect: ask for the table definitions and for a sample of each CSV, and for what each pipe should do. Do not guess column names.
-7. **Params**: a camelCase name is a kebab flag (`minCents` is `--min-cents`); `type` is `string` (default), `number` or `boolean`; `required`, `default`, `help` and `choices` as needed. Params reach `inputs`, `outputs`, `transform` and `run`.
-8. **CSV values are text.** A CSV source gives every cell as a string (empty cell: empty string); convert in `transform` (`Number`, dates) on purpose. Money and big numbers stay strings or are converted deliberately, never through floating point.
+7. **Params**: a camelCase name is a kebab flag (`minCents` is `--min-cents`); `type` is `string` (default), `number` or `boolean`; `required`, `default`, `help` and `choices` as needed. Params reach `inputs`, `outputs`, `transform` and `run`. In a terminal, pf asks for a required flag that was left off (a pick when it has `choices`).
+8. **CSV values are text.** A CSV source gives every cell as a string (empty cell: empty string); convert them on purpose with a `convert({ ... })` conversion (`field.int`, `field.number`, `field.date`, `field.bool`). Money and big numbers go through `field.decimal` (exact text, e.g. `.shift(-2)` for cents) or stay strings, never through floating point.
 9. **No third-party runtime dependencies.** The `@pulpfixer/*` packages are the only ones.
+
+### Anonymization
+
+To copy tables with personal data taken out, define a **policy**: every column of every table gets a rule, and the policy makes the pipe (`anonymization`, `anon` and `policy.pipe` from `@pulpfixer/plugin-io/api`).
+
+```ts
+const policy = anonymization({
+  key: 'acme', // pf io key create acme (the key is never in the code or the output)
+  tables: {    // copied in this order, parents first
+    users: { id: anon.keep(), email: anon.email(), name: anon.name(), born: anon.date.year(), notes: anon.null() },
+    orders: { id: anon.keep(), user_id: anon.keep(), customer_email: anon.email(), total: anon.keep() },
+    sessions: anon.skip(),
+  },
+});
+// pipes: { staging: policy.pipe({ summary, from: (table) => dbSource(...), to: (table) => dbSink({ connection, table }) }) }
+```
+
+- **Every column needs a rule**, and a column without one stops the pipe. Rules: `keep`, `null`, `const`, `redact`, `hash`, `email`, `name`, `firstName`, `lastName`, `username`, `phone`, `street`, `city`, `ip`, `uuid`, `text`, `mask`, `truncate`, `date.year` / `month` / `shift`, `number.round`, `custom`.
+- **Never `keep()` a column that could identify a person or leak a secret** (names, emails, phones, addresses, birth dates, free text, notes, tokens, IP addresses, anything the user did not clearly call harmless). Ask for the table definitions (you have no database tools) and propose a rule for each column; when unsure, use `anon.null()` or a keyed fake, and say so.
+- Keyed rules (the fakes, `hash`, `date.shift`) give the same output for the same input under one key, in every table, so joins and foreign keys still match. Give the key a name, tell the user to run `pf io key create <name>`, never write or print a key. Use `date.shift({ days, by: 'user_id' })` so the dates of one person move together.
+- A pipe made by `policy.pipe` refuses an output that is its own input (the same connection or file). Do not set `allowSameConnection` unless the user asks for an in-place change.
+- For a custom pipe use `from(inputs.users!).convert(policy.table('users')).to(outputs.users!)`. Test with `memorySource` / `memorySink` and a key in the environment (`PF_ANON_KEY_<NAME>`), and check that no real value reaches the output.
+
+### mxspec (JSON specs and formulas)
+
+A conversion or an anonymization policy can also be an **mxspec** file, pf's JSON language for them, named `specs/<name>.mxspec.json` and loaded with `loadConversion(new URL('../specs/orders.mxspec.json', import.meta.url)).converter` or `loadAnonymization(...).policy` (both from `@pulpfixer/plugin-io/api`). The result is the same object the code makes, so it is a `transform` or a `policy.pipe(...)`. Add `specs` to `files` in `package.json` so the specs are published. The bundled `mxspec` skill (`pf skill mxspec`, or `pf_skill` from the agent) is the workflow and has a reference of every type, rule and function; the pf docs (`pf docs`) have the mxspec section with the grammar and the principles.
+
+```json
+{
+  "kind": "conversion",
+  "version": 1,
+  "fields": {
+    "id": "order_id",
+    "label": "=first & ' ' & last",
+    "total": { "type": "decimal", "from": "cents", "shift": -2 },
+    "status": { "type": "oneOf", "values": ["open", "paid"], "optional": true }
+  }
+}
+```
+
+- A field is a column name, a formula (a string starting with `=`) or a typed field (`type`: `text`, `number`, `int`, `decimal`, `bool`, `date`, `json`, `oneOf`, `const`, `object`, with `from` or `expr`, the modifiers of that type, `map`, `optional`, `default`, `catch`). An anonymization policy has `kind: "anonymization"`, a `key` and `tables`, each column a rule name or `{ "rule": ..., options }`, a table `"skip"`; `anon.custom` is code only, `"expr"` takes a formula over `value` and the row.
+- Formulas are a small safe language, not JavaScript: operators `& + - * / % = != < and or not ??`, functions such as `upper`, `trim`, `left`, `replace`, `decimal`, `round`, `date`, `add_days`, `format_date`, `if`, `coalesce`, `is_empty`, `in`, and `col('odd name')` for a column with spaces. Money goes through `decimal(...)`, text is joined with `&`, an empty CSV value is an error until it is `optional`, `default` or `coalesce`d. The full list is in the pf docs (mxspec, Formulas), the `mxspec` skill's `reference.md` and `node_modules/@pulpfixer/plugin-io/schemas/*.schema.json`; set `"$schema"` to the file for editor help.
+- `pf io check specs/orders.mxspec.json` validates a spec and shows what it does (it reads no data and no key); `pf io convert specs/orders.mxspec.json sample.csv --limit 5` runs it over a file (add `--table users` for a policy). Use them before wiring the spec into a pipe. A spec error names the JSON path of the problem; fix it there, never work around it in code.
+- Do the same review for a JSON policy as for a code one: a rule for every column, and no `keep` on a column that could identify a person.
+
+### Sagas
+
+A delivery that is several pipes and other commands in order is a **saga**: `sagas: { deliver: { summary, params?, stages: [{ id, label?, limit?, steps: [{ pipe: 'name', params? }, { pf: ['words'], writes?, dry?, yes? }, { run: 'shell line', writes?, cwd? }] }] } }` next to `pipes`. `pf {{name}} deliver [--from <stage>] [--only <stage>] [--dry-run] [--yes]` runs the stages in order under the progress screen and asks once. Keep every pipe runnable on its own; a `pf` or `run` step writes unless `writes: false` and is skipped under `--dry-run` (a `pf` step may say `dry: true` when the command takes `--dry-run`). Pipe, saga and query names share one name space, and a pipe step must name a pipe of this package. Test a saga through `plugin.commands[0].run(ctx, ['deliver', '--yes'])` with memory ends.
+
+## Running pf in this repo
+
+The global pf, run here, treats this checkout as `@pulpfixer/pipe-{{name}}`. The menu and `pf actions --all` list one action per pipe (`{{name}}:<pipe>`, icon `play`) and a dry-run twin (`{{name}}:<pipe>:dry-run`, icon `beaker`). None is a button until `pf actions feature {{name}}:<pipe>`. The first run asks before loading this build; `pf repo` remembers the yes. Update `@pulpfixer/plugin-io` when the command works but the actions do not appear.
 
 ## Testing
 

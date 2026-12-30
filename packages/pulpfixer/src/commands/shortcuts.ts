@@ -1,5 +1,8 @@
 import type { Command, Group } from '@pulpfixer/kit/types';
 
+/** Where a shortcut comes from: pf itself, the repo's pulpfixer.json, the user's config or a scratch action's manifest. */
+export type ShortcutOrigin = 'builtin' | 'repo' | 'user' | 'action';
+
 /** Short names for a full pf command line. Add new ones to SHORTCUTS. */
 export interface Shortcut {
   /** Every short name for the target; each one runs it. */
@@ -7,7 +10,10 @@ export interface Shortcut {
   /** The full command it stands for, e.g. ['deploy', 'staging']. */
   target: string[];
   summary: string;
-  group: Group;
+  /** One of `GROUPS`, or a name of its own for configured shortcuts (`Yours`, `Scratch actions`). */
+  group: string;
+  /** Missing means built in. */
+  origin?: ShortcutOrigin;
 }
 
 export const SHORTCUTS: Shortcut[] = [
@@ -22,7 +28,7 @@ export const SHORTCUTS: Shortcut[] = [
   { names: ['i'], target: ['install'], summary: 'Install: the repo\'s install target, else dependencies', group: 'Develop' },
   { names: ['il', 'install-local'], target: ['install', 'local'], summary: 'Install locally (the repo\'s install:local)', group: 'Develop' },
   { names: ['gp'], target: ['git', 'push'], summary: 'Push to the primary remote and the backup remotes set up here', group: 'Develop' },
-  { names: ['g'], target: ['repo', 'commit'], summary: 'Commit everything with a message written from the last chat', group: 'Develop' },
+  { names: ['g'], target: ['repo', 'commit'], summary: 'Commit everything with a message the agent writes from the changes', group: 'Develop' },
   { names: ['rp'], target: ['repo'], summary: 'Hook pf tools into this repo or update them', group: 'Tools' },
   { names: ['u'], target: ['update'], summary: 'Update pf, its plugins and skills', group: 'Tools' },
   { names: ['v'], target: ['ver'], summary: 'List versions and bump them', group: 'Tools' },
@@ -42,7 +48,7 @@ export function shortcutCommand(s: Shortcut, name: string, resolve: (name: strin
   return {
     name,
     summary: s.summary,
-    group: s.group,
+    group: s.group as Group,
     usage: `pf ${name} [args]  (same as ${full} [args])`,
     async run(ctx, args) {
       const [name, ...fixed] = s.target;

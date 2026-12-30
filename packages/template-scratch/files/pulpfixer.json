@@ -1,0 +1,32 @@
+{
+  "name": "{{name}}",
+  "commands": {
+    "hello": {
+      "run": "pnpm --silent start hello",
+      "description": "Run the sample command: pf hello [name]",
+      "group": "Sample",
+      "icon": "play"
+    },
+    "list": {
+      "run": "pnpm ask",
+      "description": "List this repo's commands",
+      "group": "Sample",
+      "icon": "list-tree",
+      "featured": true
+    },
+    "sample": {
+      "description": "Sample tools: a toolset opens a submenu (pf sample hello, pf sample count <file>)",
+      "group": "Sample",
+      "icon": "tools",
+      "commands": {
+        "hello": { "run": "pnpm --silent start hello", "description": "Greet someone: pf sample hello [name]" },
+        "count": { "run": "pnpm --silent start count", "description": "Lines, words and characters of a file: pf sample count <file>" }
+      }
+    }
+  },
+  "actions": {
+    "dev": { "featured": true },
+    "test": { "featured": true },
+    "repo": { "featured": true }
+  }
+}

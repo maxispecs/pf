@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { findVersionsRoot, resolveVerCli } from '../commands/ver.js';
+import { SKILL_ALIASES } from '../skills/packages.js';
 import type { Context } from '@pulpfixer/kit/context';
 import { detectDocs } from '@pulpfixer/kit/detect/docs';
 import { detectDeploy, detectStaging } from '@pulpfixer/kit/detect/deploy';
@@ -8,6 +9,7 @@ import { candidates } from '@pulpfixer/kit/detect/resolve';
 import { TASKS, type Task } from '@pulpfixer/kit/detect/stacks';
 import { captureAsync, formatCmd, withArgs, type Cmd } from '@pulpfixer/kit/exec';
 import { objectSchema, type Tool, type ToolResult } from '@pulpfixer/kit/agent-tool';
+import { listTools } from '@pulpfixer/kit/config';
 import { repoLink, type RepoLink } from '@pulpfixer/kit/repo-link';
 import { discoverSkills, type Skill } from '../skills/discover.js';
 
@@ -44,7 +46,9 @@ export function loadAgentSkills(ctx: Context): Skill[] {
 
 export function findSkill(ctx: Context, name: string): Skill | undefined {
   const n = name.replace(/^\//, '');
-  return loadAgentSkills(ctx).find((s) => s.name === n);
+  const skills = loadAgentSkills(ctx);
+  // `ver` was the name of the version skill before it shipped with pf; an exact match still wins.
+  return skills.find((s) => s.name === n) ?? skills.find((s) => s.name === SKILL_ALIASES[n]);
 }
 
 /** Text of a skill for the agent: where it lives (to read its scripts) and its SKILL.md. */
@@ -69,6 +73,11 @@ export function commandsText(ctx: Context): string {
   if (custom.length) {
     lines.push('', 'pulpfixer.json commands:');
     for (const [n, c] of custom) lines.push(`- ${n}: ${c.run}${c.description ? ` (${c.description})` : ''}`);
+  }
+  const tools = listTools(ctx.config);
+  if (tools.length) {
+    lines.push('', 'pulpfixer.json toolsets (pf <toolset> <tool>):');
+    for (const t of tools) lines.push(`- ${t.path.join(' ')}: ${t.cmd.run}${t.cmd.description ? ` (${t.cmd.description})` : ''}`);
   }
   const docs = detectDocs(ctx);
   lines.push('', `Docs site: ${docs.length ? formatCmd(docs[0]!.cmd, ctx.workdir) : 'none found'}`);

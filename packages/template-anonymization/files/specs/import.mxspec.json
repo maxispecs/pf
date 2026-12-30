@@ -1,0 +1,8 @@
+{
+  "$schema": "../node_modules/@pulpfixer/plugin-io/schemas/conversion.schema.json",
+  "kind": "conversion",
+  "version": 1,
+  "description": "The import stage copies the table as it is (every column passes through); it holds personal data, so the staging folder is git-ignored and never leaves this machine",
+  "keep": true,
+  "fields": {}
+}

@@ -24,8 +24,12 @@ export interface Grant {
   grantedAt: string;
   expiresAt: string;
   reason: string;
-  /** `dialog`: the user answered pf's elicitation. `agent-cli-prompt`: the agent CLI's own tool prompt. */
-  approvedBy: 'dialog' | 'agent-cli-prompt';
+  /**
+   * `dialog`: pf's elicitation. `agent-cli-prompt`: the agent CLI's own tool prompt.
+   * `terminal`: `pf approve` in another terminal. `yubikey`: that, after a YubiKey touch.
+   * The account name and the code are never stored here.
+   */
+  approvedBy: 'dialog' | 'agent-cli-prompt' | 'terminal' | 'yubikey';
   /** The credentials resolved to the pinned account (checked once per grant). */
   verified?: boolean;
 }

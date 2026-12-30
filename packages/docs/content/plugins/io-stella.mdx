@@ -1,0 +1,33 @@
+---
+title: stella text detector
+---
+
+# stella text detector
+
+`@pulpfixer/io-stella` is an add-on that gives the [`scrub` anonymization rule](/plugins/anonymization#free-text) a detector that finds **names, organizations, addresses and national ids** in free text, in thirteen languages. It wraps [stella's `@stll/anonymize`](https://github.com/stella/anonymize), a native (Rust) library that runs on your machine and sends nothing anywhere.
+
+```bash
+pf plugin install io-stella
+pf io detectors          # stella is listed next to builtin
+```
+
+```json
+{ "rule": "scrub", "detector": "stella", "language": ["cs", "en"], "known": true }
+```
+
+`language` is one code, a list, or `all` (the default): `cs`, `de`, `en`, `es`, `fr`, `hu`, `it`, `lv`, `pl`, `pt-br`, `ro`, `sk`, `sv`. Naming only the languages you have is faster and finds fewer false positives than `all`.
+
+## What it does, and what it does not
+
+stella only says **where** the personal data is. pf does the replacing, with its own keyed rules (`name`, `email`, `phone`, ...), so a name in a note becomes the same fake as the same name in a `name` column, and nothing can be reversed. stella's own placeholders, sessions and redaction maps are never used, and no mapping from fake back to original exists anywhere.
+
+Its labels are mapped onto pf's closed set (`person`, `organization`, `email`, `phone`, `address`, `place`, `date`, `iban`, `account`, `card`, `id`, `ip`, `url`, `other`). A label stella adds later that pf does not know becomes `other`, which `scrub` hides by default.
+
+## Limits
+
+- **It is best effort.** No detector finds everything. A column that must not leak is `anon.null()`, not `scrub`. Check a sample of your own data first.
+- **It is a big native binary** (about 80 MiB installed), and the first run loads its models, which takes a moment. This is the one pf package with a third-party runtime dependency, which is why it is an add-on and not part of pf.
+- **Platforms:** Node.js 20 or newer on macOS (arm64, x64), Linux (arm64, x64, glibc only: not Alpine) and Windows x64. On anything else the pipe stops before it reads a row and says why.
+- It runs in the pipe's process, on text only; it never touches files, the network or your database.
+
+Package: `@pulpfixer/io-stella` (open, no clearance; like `io-<name>` adapters, never pinned by pf). To write another detector, see [Writing an IO adapter](/plugins/writing-an-io-adapter#text-detectors).

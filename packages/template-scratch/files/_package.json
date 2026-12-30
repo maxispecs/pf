@@ -1,0 +1,32 @@
+{
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "private": true,
+  "description": "{{summary}}",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "scriptsInfo": {
+    "Run": {
+      "dev": "Run the sample CLI and rerun it on every change (pf r)",
+      "start": "Run the sample CLI once: pnpm start <command> [args]"
+    },
+    "Check": {
+      "test": "Run the tests in tests/",
+      "typecheck": "Type-check src/ and tests/"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.0",
+    "tsx": "^4.23.0",
+    "typescript": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

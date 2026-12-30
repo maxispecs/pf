@@ -1,0 +1,38 @@
+{
+  "name": "@pulpfixer/ext-chrome-bridge",
+  "version": "1.0.0",
+  "description": "pulpfixer Chrome bridge: a Chrome extension (Manifest V3) that lets pf list, focus and pin Chrome tabs through a native messaging host and a local socket, so macOS never asks for Automation. Load dist/extension unpacked.",
+  "license": "MIT",
+  "type": "module",
+  "pf": {
+    "chromeExtension": {
+      "dir": "dist/extension"
+    }
+  },
+  "files": [
+    "dist/extension",
+    "dist/host"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc -p tsconfig.json",
+    "icons": "node scripts/icons.mjs",
+    "prepack": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.300",
+    "@types/node": "^26.6.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://cellars.staging.pangenea.com/"
+  },
+  "keywords": [
+    "cellars:category=integrations"
+  ]
+}

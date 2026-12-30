@@ -386,3 +386,28 @@ test('pf_aws_act: needs an enabled action, a pinned account and the user\'s appr
     wrong.restore();
   }
 });
+
+test('session.approve stands in for the dialog and the grant records where it was answered', async () => {
+  const s = setup();
+  try {
+    const sess = session(s, APPROVE);
+    sess.approve = async (message) => {
+      sess.asked.push(`approve:${message}`);
+      return { action: 'accept', content: { approve: true }, via: 'terminal' };
+    };
+    const granted = await tool('pf_aws_request_access').run(s.ctx, { scopes: ['ecs'], reason: 'api returns 502' }, sess);
+    assert.equal(granted.ok, true, granted.text);
+    assert.match(granted.text, /another terminal \(pf approve\)/);
+    assert.equal(sess.asked.length, 1);
+    assert.match(sess.asked[0]!, /^approve:/);
+    assert.equal(liveGrants()[0]!.approvedBy, 'terminal');
+
+    const timed = session(s, APPROVE);
+    timed.approve = async () => ({ action: 'cancel', via: 'yubikey' });
+    const waited = await tool('pf_aws_request_access').run(s.ctx, { scopes: ['ecs'], reason: 'again' }, timed);
+    assert.match(waited.text, /Timed out waiting for approval/);
+    assert.equal(waited.text.includes('yubikeyAccount'), false);
+  } finally {
+    s.restore();
+  }
+});

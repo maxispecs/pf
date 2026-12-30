@@ -93,4 +93,4 @@ To use another command, set it in [pulpfixer.json](/concepts/pulpfixer-json):
 
 ## First run in a repo
 
-When you run `pf dev` (or `pf r`) in a terminal in a repo that `pf repo` has not been run in (no `versions.json` and no pnpm helper copy), pf asks whether to run `pf repo` first. After it finishes, pf asks whether to start `pf dev` now. Answer no to the first question and `pf dev` just runs. Nothing is asked without a terminal or with `--dry-run`; set `PF_NO_REPO_PROMPT=1` to turn the question off.
+When you run `pf dev` (or `pf r`) in a terminal in a repo that has no `pulpfixer.json` yet, pf runs `pf repo` first (link, pnpm commands, versioning, default action buttons) and then starts `pf dev`. A repo that already has a `pulpfixer.json` but has not been set up (`pf repo` has not been run: no `versions.json` and no pnpm helper copy) still asks whether to run `pf repo` first, then whether to start `pf dev`. Nothing is asked or written without a terminal or with `--dry-run`; set `PF_NO_REPO_PROMPT=1` to skip the setup.

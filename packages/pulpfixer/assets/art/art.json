@@ -1,6 +1,7 @@
 {
   "actions": {
     "repo": "octopus-repo",
+    "commit": "octopus-commit",
     "update": "coffee",
     "agent": "octopus-agent",
     "troubleshoot": "octopus-agent"

@@ -5,18 +5,22 @@ import { CYCLE_USAGE, findCheckout, runDevCycle } from '../devcycle.js';
 
 /**
  * `pf c` / `pf cycle`: the dev cycle (`./pf cycle`) for the pulpfixer checkout, also from the global pf.
- * Only works inside the pulpfixer repo; `./pf` handles it before this runs.
+ * Outside that checkout, a repo's own `cycle` command (pulpfixer.json) runs instead.
  */
 function cycleCommand(name: string): Command {
   return {
     name,
-    summary: 'Dev cycle in the pulpfixer checkout: bump, commit, publish to staging, push, update pf',
+    summary: 'Dev cycle: bump, publish, update (the pulpfixer checkout, or this repo\'s cycle command)',
     group: 'Tools',
     hidden: true, // only meaningful in one repo: keep it out of the help everywhere else (the ./pf menu lists it)
-    usage: `pf ${name} [--message <msg>] [--no-push] [--yes] [--dry-run]  (only inside the pulpfixer repo)`,
+    usage: `pf ${name} [--yes] [--dry-run]  (pulpfixer checkout, or the repo's cycle command)`,
     async run(ctx, args) {
       const root = findCheckout(ctx.workdir);
       if (!root) {
+        if (ctx.config.commands.cycle) {
+          const { runCustom } = await import('../menu.js');
+          return runCustom(ctx, 'cycle', args);
+        }
         const c = err();
         process.stderr.write(
           `${badgeLabel('error', c)} pf ${name} only works inside the pulpfixer checkout (it runs ${termLine(CYCLE_USAGE, c)}).\n`,

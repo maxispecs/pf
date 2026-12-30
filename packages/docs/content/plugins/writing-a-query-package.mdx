@@ -8,11 +8,13 @@ A query package is a plugin that holds the SQL for one job (say, revenue recogni
 
 ## Start from the template
 
-A query package lives in its own repo. `pf template apply query-package` creates one that builds, tests and publishes as it is (see [Templates](/templates)):
+For a handful of queries you only need on your machine, a [scratch action](/commands/scratch-actions) (`pf action new <name> --queries`) is quicker than a repo.
+
+A query package lives in its own repo, created in the suite's repos folder (`~/dev` by default, change it with `pf suite config set reposDir <folder>`; `--dir` picks another place). `pf template apply query-package` creates one that builds, tests and publishes as it is (see [Templates](/templates)):
 
 ```bash
 pf template apply query-package revrec --connection billing --driver mysql
-cd query-revrec
+cd ~/dev/query-revrec                      # the repos folder (pf suite config), printed by apply
 pnpm install
 pf a "write the revrec queries; the tables are in ../billing/migrations"
 pnpm test
@@ -51,6 +53,14 @@ pf revrec monthly --month 2026-10 --csv    # or --json
 pf revrec monthly --month 2026-10 --db billing-replica
 ```
 
+## Running pf in the package repo
+
+With the global pf, `cd` into the checkout and `pf` knows it is `@pulpfixer/query-revrec`. The menu leads with one entry per query, and `pf actions --all` lists them: `revrec:monthly` runs `pf revrec monthly`. A query with `writes: true` also gets `revrec:monthly:dry-run`. None is a button until `pf actions feature revrec:monthly`. The command works without `pf plugin install`, and this build wins over an installed copy.
+
+The first time, pf asks before it runs the checkout. `pf repo` remembers the answer (`~/.pf/own-trust.json`). Without a terminal an untrusted checkout is skipped. When `src` is newer than `dist`, pf runs the repo's build script first (shown, and not run under `--dry-run`). A required flag that was left off is asked for when there is a terminal: a pick when the flag has `choices`, a line otherwise. Without a terminal the command exits 2 with the usage line.
+
+This needs a `@pulpfixer/plugin-db` that provides the per-query entries. Update that dependency when an older checkout shows the command but no actions.
+
 ## Queries
 
 Each entry in `queries` has:
@@ -62,7 +72,7 @@ Each entry in `queries` has:
 | `writes` | `true` when it changes data (see below) |
 | `run(db, params, { ctx, dryRun })` | the query: return the rows (an array of objects, or what `db.query` gives); post-process them in plain TypeScript before returning |
 
-A param is `{ type?: 'string' | 'number' | 'boolean', required?, default?, help?, choices? }`. A param named `productId` is the flag `--product-id`; numbers are checked, a boolean is a bare flag (`--all`, `--no-all`), and `choices` limits the values. A missing required flag stops with the usage line.
+A param is `{ type?: 'string' | 'number' | 'boolean', required?, default?, help?, choices? }`. A param named `productId` is the flag `--product-id`; numbers are checked, a boolean is a bare flag (`--all`, `--no-all`), and `choices` limits the values. In a terminal a missing required flag is asked for (a pick when it has `choices`). Without a terminal it stops with the usage line.
 
 Rows print as a table, or as `--json` / `--csv` for a pipe. Money columns arrive as strings from MySQL (DECIMAL stays exact): convert them deliberately, not through floating point.
 
@@ -70,8 +80,14 @@ Rows print as a table, or as `--json` / `--csv` for a pipe. Money columns arrive
 
 A query that changes data must say `writes: true`. Without it, `db.exec`, `db.insert`, `db.update` and `db.deleteFrom` throw, so a read-only query cannot change anything by accident (the check follows the method, not the SQL text). A writing query:
 
-- asks for confirmation before it runs (`--yes` skips it; without a terminal it needs `--yes`);
+- asks for confirmation before it runs (`--yes` skips it; without a terminal it needs `--yes`; on a terminal the question is asked inside the [progress screen](/plugins/io#the-progress-screen), and the result is printed when you leave it. `--plain` turns the screen off; Cancel closes the connection, so the server drops the statement and rolls back);
 - under `--dry-run` runs its reads but only prints its writes (`would run ...`), so you see the statements first.
+
+`pf <package> list --json` lists the queries with their params and `writes`; `pf io` in the checkout is the [browser](/plugins/io#the-browser) that runs them.
+
+## Sagas
+
+A package can also declare [sagas](/plugins/io#sagas): `sagas: { close: { summary, params, stages: [{ id: 'fix', steps: [{ query: 'fix' }] }, { id: 'report', steps: [{ query: 'monthly' }, { run: 'node scripts/mail.mjs' }] }] } }`. `pf <package> close --month 2026-10 [--from <stage>] [--only <stage>] [--db <connection>] [--dry-run] [--yes]` runs the stages in order with one question for every step that writes (a query with `writes: true`, a `pf` or `run` step unless `writes: false`). A query step's rows are counted, not printed. Query and saga names share one name space.
 
 ## Publishing with clearance
 

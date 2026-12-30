@@ -245,3 +245,216 @@ test('the body cannot close what pf opened', async () => {
   );
   assert.equal(r.log.filter((l) => l.startsWith('close')).length, 2);
 });
+
+// ---- a monitor watching the run ----
+
+import { RunCancelled } from '../src/errors.js';
+import type { RunEvent, RunMonitor } from '@pulpfixer/kit/run-monitor';
+
+function fakeMonitor(answers: boolean[] = [true]) {
+  const controller = new AbortController();
+  const events: RunEvent[] = [];
+  const asked: string[] = [];
+  const printed: string[] = [];
+  let hold: Promise<void> | null = null;
+  let release: () => void = () => undefined;
+  const monitor: RunMonitor = {
+    screen: true,
+    signal: controller.signal,
+    emit: (e) => void events.push(e),
+    log: (line) => void events.push({ type: 'log', line }),
+    gate: () => hold ?? Promise.resolve(),
+    ask: async (q) => {
+      asked.push(q);
+      return answers.shift() ?? false;
+    },
+    stdout: (text) => void printed.push(text),
+  };
+  return {
+    printed,
+    monitor,
+    events,
+    asked,
+    cancel: () => controller.abort(),
+    pause: () => {
+      hold = new Promise<void>((res) => (release = res));
+    },
+    resume: () => {
+      hold = null;
+      release();
+    },
+    phases: () => events.filter((e): e is Extract<RunEvent, { type: 'phase' }> => e.type === 'phase').map((e) => e.phase),
+    lastCounter: (name: string) => [...events].reverse().find((e): e is Extract<RunEvent, { type: 'counter' }> => e.type === 'counter' && e.name === name),
+  };
+}
+
+/** A source of `batches` batches of 2 rows that says how many there will be and how many bytes it read. */
+function sizedAdapter() {
+  const written: Row[][] = [];
+  const closed: boolean[] = [];
+  const adapter: AnyIoAdapter = {
+    id: 'sized',
+    label: 'Sized',
+    describe: () => 'sized thing',
+    async source(c: { batches: number }) {
+      let n = 0;
+      return {
+        batches: () =>
+          (async function* () {
+            for (let i = 0; i < c.batches; i++) {
+              n = i + 1;
+              yield rows(2);
+            }
+          })(),
+        total: async () => c.batches * 2,
+        progress: () => ({ bytes: n * 10, bytesTotal: c.batches * 10 }),
+        close: async () => undefined,
+      };
+    },
+    async sink() {
+      return { write: async (b) => void written.push(b), close: async (ok) => void closed.push(ok) };
+    },
+  };
+  return { adapter, written, closed };
+}
+
+const sizedPipe = (batches: number): PipeSpec => ({
+  label: 'x copy',
+  inputs: { src: ioRef('sized', { batches }) },
+  outputs: { dest: ioRef('sized', {}) },
+  body: async ({ inputs, outputs }) => void (await from(inputs.src!).to(outputs.dest!)),
+});
+
+test('a monitor is told the phases in order and the counters with totals and bytes', async () => {
+  const s = sizedAdapter();
+  freshAdapters(s.adapter);
+  const m = fakeMonitor();
+  const report = await runPipe(sizedPipe(3), { ctx: ctx(), yes: true, monitor: m.monitor });
+  assert.deepEqual(report.read, { src: 6 });
+  assert.deepEqual(m.phases(), ['checking', 'opening', 'running', 'committing']);
+  const read = m.lastCounter('src')!;
+  assert.equal(read.rows, 6);
+  assert.equal(read.total, 6);
+  assert.equal(read.bytes, 30);
+  assert.equal(read.bytesTotal, 30);
+  assert.equal(m.lastCounter('dest')!.rows, 6);
+  assert.ok(m.events.some((e) => e.type === 'log' && e.line.includes('reads src: sized thing')), 'lines go to the monitor, not stderr');
+  assert.deepEqual(s.closed, [true]);
+});
+
+test('the confirmation is asked through the monitor; declining opens nothing', async () => {
+  const s = sizedAdapter();
+  freshAdapters(s.adapter);
+  const no = fakeMonitor([false]);
+  const report = await runPipe(sizedPipe(1), { ctx: ctx(), monitor: no.monitor });
+  assert.equal(report.ran, false);
+  assert.match(no.asked[0]!, /"x copy" writes to sized thing/);
+  assert.deepEqual(no.phases(), ['checking', 'confirming', 'cancelled']);
+  assert.deepEqual(s.written, []);
+
+  const yes = fakeMonitor([true]);
+  const ran = await runPipe(sizedPipe(1), { ctx: ctx(), monitor: yes.monitor });
+  assert.equal(ran.ran, true);
+  assert.equal(yes.asked.length, 1);
+});
+
+test('a dry run or --yes asks the monitor nothing', async () => {
+  const s = sizedAdapter();
+  freshAdapters(s.adapter);
+  const m = fakeMonitor();
+  await runPipe(sizedPipe(1), { ctx: ctx(), dryRun: true, monitor: m.monitor });
+  await runPipe(sizedPipe(1), { ctx: ctx(), yes: true, monitor: m.monitor });
+  assert.equal(m.asked.length, 0);
+});
+
+test('pause holds the run between batches until resumed', async () => {
+  const s = sizedAdapter();
+  freshAdapters(s.adapter);
+  const m = fakeMonitor();
+  m.pause();
+  let finished = false;
+  const run = runPipe(sizedPipe(2), { ctx: ctx(), yes: true, monitor: m.monitor }).then((r) => {
+    finished = true;
+    return r;
+  });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(finished, false);
+  assert.deepEqual(s.written, []);
+  m.resume();
+  const report = await run;
+  assert.equal(report.written.dest, 4);
+});
+
+test('cancel stops at the next batch, rolls the outputs back and throws RunCancelled', async () => {
+  const s = sizedAdapter();
+  freshAdapters(s.adapter);
+  const m = fakeMonitor();
+  const body: PipeSpec['body'] = async ({ inputs, outputs }) => {
+    let n = 0;
+    await from(inputs.src!)
+      .tap(() => {
+        if (++n === 1) m.cancel();
+      })
+      .to(outputs.dest!);
+  };
+  await assert.rejects(
+    runPipe({ ...sizedPipe(10), body }, { ctx: ctx(), yes: true, monitor: m.monitor }),
+    (e: unknown) => e instanceof RunCancelled,
+  );
+  assert.deepEqual(s.closed, [false], 'the output was told to discard');
+  assert.ok(s.written.length < 10);
+});
+
+test('a cancelled run into a memory sink adds nothing', async () => {
+  freshAdapters();
+  const m = fakeMonitor();
+  m.cancel();
+  const sink: Row[] = [];
+  const spec: PipeSpec = {
+    label: 'mem',
+    inputs: { src: memorySource(rows(5)) },
+    outputs: { dest: memorySink(sink) },
+    body: async ({ inputs, outputs }) => void (await from(inputs.src!).to(outputs.dest!)),
+  };
+  await assert.rejects(runPipe(spec, { ctx: ctx(), yes: true, monitor: m.monitor }), RunCancelled);
+  assert.deepEqual(sink, []);
+});
+
+test('without a monitor nothing changes: no counters, lines to say', async () => {
+  const s = sizedAdapter();
+  freshAdapters(s.adapter);
+  const lines: string[] = [];
+  await runPipe(sizedPipe(1), { ctx: ctx(), yes: true, say: (l) => lines.push(l) });
+  assert.ok(lines.some((l) => l.includes('wrote dest 2')));
+});
+
+test('the io context carries the monitor signal', async () => {
+  const r = recorder();
+  freshAdapters(r.adapter);
+  const m = fakeMonitor();
+  await runPipe(copy(r), { ctx: ctx(), yes: true, monitor: m.monitor });
+  assert.equal(r.state.openContexts[0]!.signal, m.monitor.signal);
+});
+
+test('rows a stdout sink prints go to the monitor (the view holds them), not to the screen', async () => {
+  freshAdapters();
+  const m = fakeMonitor();
+  const orig = process.stdout.write.bind(process.stdout);
+  let leaked = '';
+  process.stdout.write = ((s: string) => ((leaked += String(s)), true)) as never;
+  try {
+    await runPipe(
+      {
+        label: 'x show',
+        inputs: { src: memorySource(rows(2)) },
+        outputs: { out: ioRef('stdout', { format: 'ndjson' }) },
+        body: async ({ inputs, outputs }) => void (await from(inputs.src!).to(outputs.out!)),
+      },
+      { ctx: ctx(), yes: true, monitor: m.monitor },
+    );
+  } finally {
+    process.stdout.write = orig;
+  }
+  assert.ok(!leaked.includes('"id"'), 'nothing printed to the screen');
+  assert.equal(m.printed.join('').trim().split('\n').length, 2);
+});

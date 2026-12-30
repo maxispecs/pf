@@ -5,6 +5,8 @@ import { compareVersions } from '../util.js';
 
 export interface BannerInfo {
   version: string;
+  /** The stack (whole repo) version this pf was built from; absent for a pf with no build stamp. */
+  stack?: string | null;
   /** Repo name, when inside a repo. */
   repo?: string;
   /** Detected stack labels. */
@@ -15,12 +17,22 @@ export interface BannerInfo {
   local?: boolean;
 }
 
+/** 256-color gray of the pulpfixer signature (`pf v<version> (v<stack>)`) when `PF_BANNER_GRAY` is set. */
+const BANNER_GRAY = 245;
+
 /** The one-line banner every pf invocation prints. Goes to stderr so stdout stays pipeable. */
 export function renderBanner(info: BannerInfo, c = err()): string {
-  const parts = [`${c.bold(c.red('pf'))} ${c.bold('v' + displayVersion(info.version))}${info.local ? ' ' + c.yellow('(local)') : ''}`];
+  // The editor's repo action buttons set PF_BANNER_GRAY: the whole pulpfixer signature turns gray
+  // (no red emphasis) and the repo name is what stands out.
+  const gray = Boolean(process.env.PF_BANNER_GRAY);
+  const local = info.local ? ' ' + c.yellow('(local)') : '';
+  const sig = gray
+    ? `${c.fg(BANNER_GRAY, `pf v${displayVersion(info.version)}`)}${local}${info.stack ? ' ' + c.fg(BANNER_GRAY, `(v${displayVersion(info.stack)})`) : ''}`
+    : `${c.bold(c.red('pf'))} ${c.bold('v' + displayVersion(info.version))}${local}${info.stack ? ' ' + c.dim('(v' + displayVersion(info.stack) + ')') : ''}`;
+  const parts = [sig];
   if (info.repo) {
     const stacks = info.stacks?.length ? `  ${c.dim(info.stacks.join(', '))}` : '';
-    parts.push(`${c.cyan(info.repo)}${stacks}`);
+    parts.push(`${gray ? c.bold(c.cyan(info.repo)) : c.cyan(info.repo)}${stacks}`);
   }
   let line = parts.join(c.dim('  ·  '));
   if (info.latest && compareVersions(info.latest, info.version) > 0) {

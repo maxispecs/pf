@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { clearDbDrivers, dbDriver } from '@pulpfixer/kit/db';
 import { clearIoAdapters, ioAdapter, ioAdapterOrigin } from '@pulpfixer/kit/io';
+import { clearTextDetectors, textDetector, textDetectorOrigin } from '@pulpfixer/kit/text-detector';
 import { allCommands } from '../src/commands/index.js';
 import { loadFailures, loadInstalledPlugin, loadInstalledPlugins, loadedPlugins, registerPluginContributions, validatePlugin } from '../src/plugins/loader.js';
 import { builtinRows } from '../src/plugins/manage.js';
@@ -186,14 +187,35 @@ test('an IO adapter plugin needs api 3, is validated, and is registered with whe
   }
 });
 
-test('plugin-io, plugin-csv and plugin-pdf are built in: pf io, pf csv, pf pdf, and the db, csv, pdf, memory and stdout adapters', () => {
-  assert.deepEqual(BUILTIN_PLUGINS.map((p) => p.name).slice(-4), ['db', 'io', 'csv', 'pdf']);
+test('a text detector plugin needs api 3, is validated, and is registered with where it came from', async () => {
+  const detector = { id: 'dx', label: 'DX', describe: () => 'dx', prepare: async () => ({ detect: () => [], close: () => undefined }) };
+  const base = { name: 'x', commands: [] };
+  assert.match(validatePlugin({ default: { ...base, api: 2, textDetectors: [detector] } }) as string, /needs "api": 3/);
+  assert.match(validatePlugin({ default: { ...base, api: 3, textDetectors: 'nope' } }) as string, /array/);
+  assert.match(validatePlugin({ default: { ...base, api: 3, textDetectors: [{ ...detector, id: 'Bad' }] } }) as string, /lowercase id/);
+  assert.match(validatePlugin({ default: { ...base, api: 3, textDetectors: [{ ...detector, prepare: undefined }] } }) as string, /prepare\(\)/);
+  const plugin = validatePlugin({ default: { ...base, api: 3, textDetectors: [detector] } });
+  assert.equal(typeof plugin, 'object');
+  clearTextDetectors();
+  registerPluginContributions([plugin as never]);
+  assert.equal(textDetector('dx')?.label, 'DX');
+  assert.equal(textDetectorOrigin('dx'), 'plugin x');
+  clearTextDetectors();
+  registerPluginContributions(BUILTIN_PLUGINS, true);
+  assert.equal(textDetectorOrigin('builtin'), 'built in');
+});
+
+test('plugin-io, plugin-csv, plugin-json, plugin-pdf, plugin-excel, plugin-s3 and plugin-mxstudio are built in: pf io, pf csv, pf pdf, pf excel, pf mx, and the db, csv, json, pdf, excel, s3, mx, memory and stdout adapters', () => {
+  assert.deepEqual(BUILTIN_PLUGINS.map((p) => p.name).slice(-8), ['io', 'csv', 'json', 'pdf', 'excel', 's3', 'mount', 'mxstudio']);
+  assert.ok(allCommands().some((c) => c.name === 'mount'));
+  assert.ok(allCommands().some((c) => c.name === 'mx'));
   assert.ok(allCommands().some((c) => c.name === 'pdf'));
   assert.ok(allCommands().some((c) => c.name === 'io'));
   assert.ok(allCommands().some((c) => c.name === 'csv'));
+  assert.ok(allCommands().some((c) => c.name === 'excel'));
   clearIoAdapters();
   registerPluginContributions(BUILTIN_PLUGINS, true);
-  for (const id of ['db', 'csv', 'pdf', 'memory', 'stdout']) {
+  for (const id of ['db', 'csv', 'json', 'pdf', 'excel', 's3', 'mx', 'memory', 'stdout']) {
     assert.ok(ioAdapter(id), id);
     assert.equal(ioAdapterOrigin(id), 'built in');
   }
@@ -207,6 +229,7 @@ test('validatePlugin accepts a plugin and explains what is wrong otherwise', () 
   assert.match(validatePlugin({ default: { name: 'x' } }) as string, /no commands/);
   assert.match(validatePlugin({ default: { name: 'x', commands: [{ name: 'y' }] } }) as string, /run\(\)/);
   assert.match(validatePlugin({ default: { name: 'x', api: 99, commands: [] } }) as string, /plugin API 99/);
+  assert.match(validatePlugin({ default: { name: 'x', commands: [], own: 'nope' } }) as string, /own must be a function/);
 });
 
 test('installed plugins load from ~/.pf/plugins and add commands; failures are reported, not thrown', async () => {

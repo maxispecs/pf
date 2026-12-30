@@ -1,0 +1,71 @@
+---
+title: Mount plugin
+---
+
+# Mount plugin
+
+The built-in `mount` plugin shows an S3 bucket as a folder on your Mac, so it appears in Finder like any other volume. It does not implement a filesystem: it keeps a list of **named mounts** and runs [`rclone nfsmount`](https://rclone.org/commands/rclone_nfsmount/) for you. `nfsmount` needs no kernel extension (no macFUSE).
+
+```bash
+brew install rclone          # once
+pf mount add                 # pick the exchange bucket or an AWS profile, name the mount
+pf mount up docs             # the bucket is now a folder: open ~/mnt/docs
+pf mount down docs
+```
+
+`pf mount up` works on macOS only. `add`, `list`, `rm` and `status` work anywhere.
+
+## Mounts
+
+A mount is a name, a bucket (and optionally a folder inside it), an AWS profile and the folder it is shown on. Mounts are saved in `plugins.mount.mounts` of `~/.pf/config.json`.
+
+| Field | Meaning |
+|-------|---------|
+| `name` | lowercase letters, digits and dashes. It is also the volume name Finder shows |
+| `bucket` | the S3 bucket |
+| `prefix` | a folder in the bucket (saved with a trailing `/`), or empty for the bucket root |
+| `profile` | a profile of `~/.aws/config` (SSO, role and key profiles all work) |
+| `region` | optional; otherwise the profile's region |
+| `dir` | the folder to mount on. Default `~/mnt/<name>`; `PF_MOUNT_DIR` changes the parent |
+| `readOnly` | `true` unless the mount was added with `--write` |
+
+**Nothing secret is saved.** pf stores the profile *name* only. When it mounts, rclone gets the remote as a connection string (`:s3,provider=AWS,env_auth=true,region=…:bucket/folder`) and `AWS_PROFILE` set to the profile, so no rclone config file is written and credentials are resolved by the AWS SDK as usual. Other `AWS_*` credential variables in your shell are removed for the rclone process so they cannot override the profile you chose.
+
+## Where the suggestions come from
+
+`pf mount add` in a terminal starts from a list built on [`@pulpfixer/plugin-aws`](/plugins/aws):
+
+1. the **exchange bucket** you set up with `pf s3 --setup` (bucket, profile, folder and region filled in),
+2. the profiles pf has registered (`pf` profiles that point at an AWS profile),
+3. the other profiles in `~/.aws/config`.
+
+For a profile with no bucket, pf asks for the bucket name. It does not list buckets for you.
+
+## Commands
+
+```bash
+pf mount [list] [--json]
+pf mount add [<name>] [--bucket b] [--profile p] [--prefix folder] [--region r] [--dir folder] [--write] [--dry-run]
+pf mount up [<name>...] [--dry-run]
+pf mount down [<name>...] [--dry-run]
+pf mount rm <name>
+pf mount status [--json]
+```
+
+- `add` asks for what is missing in a terminal; without one it needs a name, `--bucket` and `--profile`. Adding a name that exists updates it.
+- `up` creates the folder (mode 0700) and mounts. With no name it mounts every mount that is down (in a terminal with several, you tick which). It refuses a folder that is not empty, because a mount would hide what is in it. `--dry-run` shows the rclone command and changes nothing.
+- `down` unmounts with `diskutil unmount`. If something still uses the folder it says so and prints the forced command.
+- `rm` forgets a mount. It refuses while the mount is up, and never touches the folder or the bucket.
+- `status` shows whether rclone is installed and which mounts are up, read from the system's `mount` list, so it cannot go stale.
+
+`--json` prints `{ "schema": 1, "mounts": [...] }`.
+
+## What a mounted bucket is
+
+S3 is object storage, so the folder is an emulation:
+
+- It is **read-only unless you add the mount with `--write`**. A write is a whole-object upload; a crash in the middle can leave the old object or an incomplete one, depending on rclone's cache.
+- Listing a large folder, renaming and saving in place are slower than on a disk. It is good for browsing and copying files; do not run builds, databases or anything that needs file locking from it.
+- The mount keeps running after `pf` exits and until you run `pf mount down` or restart.
+
+There are **no agent or MCP tools** for mounts: bucket contents are user data.

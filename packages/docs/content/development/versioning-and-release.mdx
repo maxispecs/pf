@@ -22,7 +22,7 @@ pnpm ver bump packages/kit packages/pulpfixer minor   # several targets; the sta
 - Bump a package only when its own files changed. A core change that depends on a new kit change bumps both.
 - After adding or removing a package, run `pnpm ver init` (`--prune` for removals).
 
-The packages that get versions are `packages/pulpfixer`, `packages/kit`, `packages/plugin-aws`, `packages/plugin-db`, `packages/plugin-io`, `packages/plugin-csv`, `packages/plugin-pdf`, `packages/db-postgres`, `packages/db-mysql`, `packages/plugin-system`, `packages/plugin-yubikey`, `packages/preset-cursor`, `packages/preset-suite`, `packages/ext-bg-tone`, `packages/template-query-package`, `packages/template-pipe-package`, `packages/template-io-adapter` and `packages/docs`.
+The packages that get versions are `packages/pulpfixer`, `packages/kit`, `packages/plugin-aws`, `packages/plugin-cri`, `packages/plugin-db`, `packages/plugin-io`, `packages/plugin-csv`, `packages/plugin-json`, `packages/plugin-pdf`, `packages/db-postgres`, `packages/db-mysql`, `packages/db-dynamodb`, `packages/plugin-system`, `packages/plugin-yubikey`, `packages/plugin-chrome`, `packages/preset-cursor`, `packages/preset-obsidian`, `packages/suite`, `packages/ext-pulpfixer-vscode`, `packages/template-query-package`, `packages/template-pipe-package`, `packages/template-io-adapter` and `packages/docs`.
 
 ## Release
 
@@ -43,4 +43,6 @@ Never publish unless you were asked to.
 
 ## The dev cycle
 
-`./pf cycle [--message m] [--no-push] [--yes] [--dry-run]` in the checkout bumps changed packages (core goes along), commits, runs `pnpm run publish:cellars`, pushes with `pf git push` (the primary remote, then the backup remotes; `--no-push` skips it, and a failed push does not stop the update but makes the cycle exit 1), then runs `pf u --yes` so the global pf updates itself.
+`./pf cycle [--message m] [--no-push] [--yes] [--dry-run]` in the checkout bumps changed packages (core goes along), commits, runs `pnpm run publish:cellars`, pushes with `pf git push` (the primary remote, then the backup remotes; `--no-push` skips it, and a failed push does not stop the update but makes the cycle exit 1), then runs `pf u --yes` so the global pf updates itself. `--yes` skips every prompt: the confirmation, and the commit message (the suggested one is used unless `--message` is given). The **cycle** button of the Repo Identity card runs `pf cycle --yes`, so a click never stops at a question.
+
+In the checkout's root, the `pf` menu has a **workbench** entry in the **Agent** group, next to `agent` and `troubleshoot`. It opens a submenu of the tools registered in `workbench/pulpfixer.json` (`wb-new`, `wb-promote`, `ddb-check`), each run from `workbench/`. From a terminal they ask for what is missing: `wb-new` a name, `wb-promote` which scratch tool, where it goes and what it does, `ddb-check` which saved connection. With arguments (or without a terminal) they take flags as before.

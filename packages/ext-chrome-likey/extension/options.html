@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Likey: settings</title>
+    <link rel="icon" href="icons/icon-32.png" />
+    <link rel="stylesheet" href="common.css" />
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <header>
+      <img src="icons/icon-32.png" alt="" width="24" height="24" />
+      <h1>Likey settings</h1>
+    </header>
+
+    <main>
+      <section>
+        <h2>pf</h2>
+        <label class="toggle">
+          <input id="pf-sync" type="checkbox" />
+          <span>Also save to pf</span>
+        </label>
+        <p class="muted">
+          Everything you save, annotate or delete here is also written to pf's state folder (<code>~/.pf/likey</code>), the same place for every browser
+          profile that turns this on. Likey keeps its own copy in this profile either way. It needs pf's helper, which
+          <code>pf suite enable likey</code> registers, and Chrome asks you once to let Likey talk to it.
+        </p>
+        <div class="row">
+          <button id="sync-now" type="button" class="secondary">Sync now</button>
+          <span id="sync-result" role="status" aria-live="polite"></span>
+        </div>
+        <p id="status" class="muted"></p>
+      </section>
+    </main>
+    <script src="options.js"></script>
+  </body>
+</html>

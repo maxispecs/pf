@@ -49,21 +49,24 @@ export function sgr(hex: string, base: 38 | 48, full: boolean): string {
   return full ? `${base};2;${r};${g};${b}` : `${base};5;${xterm256(r, g, b)}`;
 }
 
-/** One terminal row in color. Cells with the same colors share one escape sequence. */
-function paintRow(i: number, full: boolean, half: boolean): string {
-  const [CHARS, FG, BG] = half ? [TRAVOLTA_HALF_CHARS, TRAVOLTA_HALF_FG, TRAVOLTA_HALF_BG] : [TRAVOLTA_CHARS, TRAVOLTA_FG, TRAVOLTA_BG];
-  const chars = CHARS[i]!;
+/** One terminal row in color from its characters and per-cell colors (6 hex digits each, `------` for none). Cells with the same colors share one escape sequence. */
+export function paintCells(chars: string, FG: string, BG: string, full: boolean): string {
   let res = '';
   let last = '';
   for (let x = 0; x < chars.length; x++) {
-    const fg = FG[i]!.slice(x * 6, x * 6 + 6);
-    const bg = BG[i]!.slice(x * 6, x * 6 + 6);
+    const fg = FG.slice(x * 6, x * 6 + 6);
+    const bg = BG.slice(x * 6, x * 6 + 6);
     const codes = ['0', ...(fg === '------' ? [] : [sgr(fg, 38, full)]), ...(bg === '------' ? [] : [sgr(bg, 48, full)])].join(';');
     if (codes !== last) res += `\x1b[${codes}m`;
     res += chars[x];
     last = codes;
   }
   return `${res}\x1b[0m`;
+}
+
+function paintRow(i: number, full: boolean, half: boolean): string {
+  const [CHARS, FG, BG] = half ? [TRAVOLTA_HALF_CHARS, TRAVOLTA_HALF_FG, TRAVOLTA_HALF_BG] : [TRAVOLTA_CHARS, TRAVOLTA_FG, TRAVOLTA_BG];
+  return paintCells(CHARS[i]!, FG[i]!, BG[i]!, full);
 }
 
 /**

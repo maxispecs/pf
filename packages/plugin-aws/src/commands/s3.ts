@@ -6,7 +6,7 @@ import { badgeLabel, termLine } from '@pulpfixer/kit/ui/text';
 import { ask } from '@pulpfixer/kit/ui/prompt';
 import { interactive, takeFlag, takeOption } from '@pulpfixer/kit/util';
 import { cpArgv, s3Uri } from '../aws.js';
-import { loadExchange, saveExchange, uploadKey } from '../exchange.js';
+import { isBucketName, loadExchange, saveExchange, uploadKey } from '../exchange.js';
 import { needAws, needBucket } from './shared.js';
 
 function showConfig(): void {
@@ -21,15 +21,13 @@ function showConfig(): void {
   for (const [k, v] of rows) process.stdout.write(`  ${c.dim(k.padEnd(8))} ${v}\n`);
 }
 
-const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
-
 /** Ask for each setting, starting from what is saved. Null when cancelled. */
 async function wizard(): Promise<{ bucket: string; profile: string; prefix: string; region: string } | null> {
   const cur = loadExchange({});
   const bucket = await ask('Exchange bucket', {
     ...(cur.bucket ? { initial: cur.bucket } : {}),
     placeholder: 'my-exchange-bucket',
-    validate: (v) => (BUCKET_RE.test(v) ? null : 'enter a valid S3 bucket name (3-63 chars: lowercase letters, digits, . and -)'),
+    validate: (v) => (isBucketName(v) ? null : 'enter a valid S3 bucket name (3-63 chars: lowercase letters, digits, . and -)'),
   });
   if (bucket === null) return null;
   const profile = await ask('AWS profile', { initial: cur.profile, validate: (v) => (v ? null : 'a profile name is required') });

@@ -8,7 +8,7 @@ import { interactive } from '@pulpfixer/kit/util';
 import { APPS, findApp, type AppAdapter, type AppState } from './apps/index.js';
 import { fetchExtension, type ExtensionInfo } from './extensions.js';
 import { parseJsonc, sameJson, setTopLevelKeys } from './jsonc.js';
-import { describePlan, isEmptyPlan, planPreset, settingsToWrite, type Plan, type VsixChange } from './plan.js';
+import { describePlan, isEmptyPlan, planPreset, settingsToWrite, type Plan, type RetireChange, type VsixChange } from './plan.js';
 import { fetchPreset, mergeIncluded, presetPackage, type FetchedPreset, type Preset } from './presets.js';
 
 export const short = (v: string): string => v.replace(/^(\d+\.\d+)\.0$/, '$1');
@@ -51,7 +51,7 @@ export function fetchPackages(names: string[], offline: boolean, say: (title: st
 const MAX_INCLUDE_DEPTH = 4;
 
 /** Print which package a fetched preset came from. */
-function sayFetched(fetched: FetchedPreset, indent = ''): void {
+export function sayFetched(fetched: FetchedPreset, indent = ''): void {
   const c = out();
   const where = fetched.source === 'registry' ? `latest from the registry${fetched.previous ? `, was v${short(fetched.previous)}` : ''}` : 'cached copy';
   process.stdout.write(`${indent}${c.bold(`${presetPackage(fetched.name)} v${short(fetched.version)}`)} ${c.dim(`(${where})`)}\n`);
@@ -81,20 +81,31 @@ export function resolveIncludes(fetched: FetchedPreset, offline: boolean, chain:
 }
 
 /** Fetch a preset, read the app it configures and work out the plan. Prints why when it cannot. */
-export function prepare(name: string, offline: boolean): Target | null {
-  const c = out();
+export function prepare(name: string, offline: boolean, extra: { packages?: string[] } = {}): Target | null {
   const first = fetchPreset(name, { offline });
   if ('error' in first) {
     fail(first.error);
     return null;
   }
+  return prepareFetched(first, offline, extra);
+}
+
+/** The rest of `prepare` for a preset that is already fetched: includes, the app, its state and the plan. */
+export function prepareFetched(first: FetchedPreset, offline: boolean, extra: { packages?: string[] } = {}): Target | null {
+  const c = out();
+  const name = first.name;
   sayFetched(first);
   const resolved = resolveIncludes(first, offline);
   if (typeof resolved === 'string') {
     fail(resolved);
     return null;
   }
-  const fetched: FetchedPreset = { ...first, preset: resolved };
+  const packages = [...new Set([...resolved.packages, ...(extra.packages ?? [])])];
+  const fetched: FetchedPreset = { ...first, preset: { ...resolved, packages } };
+  if (fetched.preset.app === 'obsidian') {
+    fail(`${presetPackage(name)} configures Obsidian vaults: use pf suite enable obsidian`);
+    return null;
+  }
   const app = findApp(fetched.preset.app);
   if (!app) {
     fail(`this pf has no adapter for "${fetched.preset.app}" (apps: ${APPS.map((a) => a.id).join(', ')}). Run: pf update`);
@@ -110,9 +121,9 @@ export function prepare(name: string, offline: boolean): Target | null {
     return null;
   }
   for (const p of state.problems) process.stderr.write(`${badgeLabel('warning', err())} ${p}\n`);
-  const { packages, errors } = fetchPackages(fetched.preset.packages, offline, (title, how) => process.stdout.write(`${c.bold(title)} ${c.dim(`(${how})`)}\n`));
-  const plan = planPreset(fetched.preset, { extensions: state.extensions, extensionVersions: state.extensionVersions, settings: state.settings }, packages);
-  return { fetched, app, state, settings: state.settings, packages, packageErrors: errors, plan };
+  const got = fetchPackages(fetched.preset.packages, offline, (title, how) => process.stdout.write(`${c.bold(title)} ${c.dim(`(${how})`)}\n`));
+  const plan = planPreset(fetched.preset, { extensions: state.extensions, extensionVersions: state.extensionVersions, settings: state.settings }, got.packages);
+  return { fetched, app, state, settings: state.settings, packages: got.packages, packageErrors: got.errors, plan };
 }
 
 /** Write the plan's settings into the app's settings file, keeping a backup of the old one. */
@@ -153,6 +164,15 @@ export async function installVsix(app: AppAdapter, state: AppState, v: VsixChang
   return installFailed(res) ? `${v.id}: ${lastLineOf(res.output) || `exit ${res.code}`}` : null;
 }
 
+/** Uninstall an extension a suite extension replaces. One that is already gone counts as done. Returns an error message, or null. */
+export async function uninstallReplaced(app: AppAdapter, state: AppState, r: RetireChange): Promise<string | null> {
+  const argv = app.uninstallArgv(state, r.id);
+  if (!argv) return `${r.id}: ${app.label} has no command line launcher, uninstall it by hand`;
+  const res = await captureAsync({ argv }, { timeout: 2 * 60_000, maxBytes: 4_000 });
+  if (/is not installed/i.test(res.output)) return null;
+  return res.code !== 0 || /failed/i.test(res.output) ? `${r.id}: ${lastLineOf(res.output) || `exit ${res.code}`} (uninstall it by hand: ${argv.join(' ')})` : null;
+}
+
 export async function applyPreset(t: Target, o: { yes: boolean; dryRun: boolean }): Promise<number> {
   const c = out();
   const r = reporter(c);
@@ -165,7 +185,7 @@ export async function applyPreset(t: Target, o: { yes: boolean; dryRun: boolean 
     r.ok(`${app.label} already matches the preset`);
     return 0;
   }
-  if ((plan.install.length || plan.vsix.length) && t.state.extensions === null) r.warn('extensions are skipped: they could not be read');
+  if ((plan.install.length || plan.vsix.length || plan.retire.length) && t.state.extensions === null) r.warn('extensions are skipped: they could not be read');
 
   if (o.dryRun) {
     for (const id of plan.install) {
@@ -174,6 +194,10 @@ export async function applyPreset(t: Target, o: { yes: boolean; dryRun: boolean 
     }
     for (const v of plan.vsix) {
       const argv = app.installVsixArgv(t.state, v.file);
+      if (argv) await runCmd({ argv }, { dryRun: true });
+    }
+    for (const x of plan.retire) {
+      const argv = app.uninstallArgv(t.state, x.id);
       if (argv) await runCmd({ argv }, { dryRun: true });
     }
     if (plan.settings.length) r.info(`would set ${plan.settings.length} setting${plan.settings.length === 1 ? '' : 's'} in ${t.state.settingsPath} (a backup is kept)`);
@@ -214,14 +238,31 @@ export async function applyPreset(t: Target, o: { yes: boolean; dryRun: boolean 
     } else r.ok(id);
   }
   let vsixDone = 0;
+  const vsixFailed = new Set<string>();
   for (const v of plan.vsix) {
     r.step(`${v.installed === null ? 'installing' : 'updating'} ${v.id} v${v.latest}`);
     const problem = await installVsix(app, t.state, v);
     if (problem) {
       r.fail(problem);
       fails++;
+      vsixFailed.add(v.id);
     } else {
       r.ok(`${v.id} v${v.latest}`);
+      vsixDone++;
+    }
+  }
+  for (const x of plan.retire) {
+    if (vsixFailed.has(x.by)) {
+      r.warn(`${x.id} kept: ${x.by} did not install`);
+      continue;
+    }
+    r.step(`uninstalling ${x.id} (replaced by ${x.by})`);
+    const problem = await uninstallReplaced(app, t.state, x);
+    if (problem) {
+      r.fail(problem);
+      fails++;
+    } else {
+      r.ok(`${x.id} uninstalled`);
       vsixDone++;
     }
   }
